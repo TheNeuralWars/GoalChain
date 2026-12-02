@@ -39,7 +39,10 @@ export function LandingPage() {
 
   return (
     <div className="landing-page">
+      {/* Skip link for keyboard navigation - appears when focused */}
+      <a href="#main-content" className="skip-link">Skip to main content</a>
       <section className="hero">
+        <a id="main-content"></a>
         <div className="hero-bg" aria-hidden="true">
           <img
             src="/assets/img/hero-neo-veridia.webp"
