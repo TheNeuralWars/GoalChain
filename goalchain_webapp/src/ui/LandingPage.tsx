@@ -96,11 +96,11 @@ export function LandingPage() {
           </div>
           <button
             className="expand-btn"
-            dataExpand
-            ariaExpanded={false}
-            ariaControls="how-play"
-            dataMore="How it works"
-            dataLess="Hide steps"
+            data-expand
+            aria-expanded={false}
+            aria-controls="how-play"
+            data-more="How it works"
+            data-less="Hide steps"
           >
             <span className="lbl">How it works</span> <span className="chev">&#9662;</span>
           </button>
@@ -159,7 +159,7 @@ export function LandingPage() {
           <p className="muted small">
             Board updated recently. Some entries are provisional.
           </p>
-          <div className="live-board" dataLiveFeed dataMax="6" ariaLive="polite">
+          <div className="live-board" data-live-feed data-max="6" aria-live="polite">
             <p className="muted">Loading the live board&hellip;</p>
           </div>
           <div className="btn-row" style={{ marginTop: '1.5rem' }}>
