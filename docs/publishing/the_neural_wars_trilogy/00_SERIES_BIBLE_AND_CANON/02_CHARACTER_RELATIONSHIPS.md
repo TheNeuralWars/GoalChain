@@ -156,9 +156,9 @@
 - **Sierra Catalano**: *Diplomatic Contact* - Provides medical support and extraction corridors while maintaining non-intervention policies.
 - **Alliance Territory**: *Representative* - Maintains Alliance interests and policies regarding Neo-Citania transformation.
 
-#### **Eli Roth & Mira Roth** - Alliance Citizens
+#### **Owen Roth & Mira Roth** - Alliance Citizens (v7.1: "Eli Roth" renamed "Owen Roth", approved 2026-12-04)
 **Role**: Alliance Perspective on Transformation  
-**Key Traits**: Eli: fears change, represents safety-first mindset; Mira: developing sensitivity, represents next generation potential  
+**Key Traits**: Owen: fears change, represents safety-first mindset; Mira: developing sensitivity, represents next generation potential  
 
 **Relationships:**
 - **Neo-Citania Transformation**: *Observers/Potential Participants* - Represent different approaches to consciousness evolution (fear vs. curiosity).

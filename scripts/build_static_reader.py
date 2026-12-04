@@ -8,6 +8,12 @@ import glob
 import json
 import re
 
+# RETIRED 2026-12-04 (Nico-approved TNW launch plan): the legacy reader shipped AI narration and the
+# pre-v7 draft. /go/reader/ and /reader.html now redirect to /book.html#sample. See
+# archive/legacy-2026/reader/README.md. Set READER_LEGACY=1 only to rebuild the archived copy.
+if os.environ.get("READER_LEGACY") != "1":
+    raise SystemExit("build_static_reader.py is retired (2026-12-04): reader pages redirect to /book.html#sample")
+
 # Repo-relative paths so the export is reproducible off-VPS (issue #879).
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 base_trilogy = os.path.join(REPO_ROOT, "docs", "publishing", "the_neural_wars_trilogy")
