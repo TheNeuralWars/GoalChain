@@ -1,0 +1,60 @@
+{
+  "_comment": "[for Feb 8 sprint] Reader-facing copy guard for The Neural Wars launch (plan: shared-memory plans/TNW_LAUNCH_PLAN_2026-12.md, Part B #1). Each rule: pattern (case-insensitive regex), reason, severity (block|warn). Store/marketplace names are added after the lawyer answers.",
+  "rules": [
+    {
+      "id": "canon-neo-veridia",
+      "pattern": "Neo[- ]Veridia",
+      "reason": "Pre-v7 city name; canon is Neo-Citania",
+      "severity": "block"
+    },
+    {
+      "id": "canon-kora-sister",
+      "pattern": "Kora[^.]{0,80}\\bsister\\b|\\bsister\\b[^.]{0,80}Kora",
+      "reason": "Kora Vega is not Mileo's sister in v7 canon",
+      "severity": "block"
+    },
+    {
+      "id": "canon-void-voice",
+      "pattern": "Voice of the Void",
+      "reason": "Not in v7 canon",
+      "severity": "block"
+    },
+    {
+      "id": "policy-ai-voices",
+      "pattern": "\\bAI voices?\\b|\\bTTS\\b|text[- ]to[- ]speech",
+      "reason": "Project rule: no AI voices; copy must not advertise them (fix the asset, then the copy)",
+      "severity": "block"
+    },
+    {
+      "id": "brand-hard-scifi",
+      "pattern": "hard sci[- ]?fi",
+      "reason": "Repositioned as dystopian / biopunk techno-thriller (plan D3)",
+      "severity": "warn"
+    },
+    {
+      "id": "brand-world-cup",
+      "pattern": "World Cup",
+      "reason": "Football funnel decoupled from the book funnel (plan D1)",
+      "severity": "warn"
+    },
+    {
+      "id": "trust-17k-74k",
+      "pattern": "17\\s?k\\b[^.]{0,40}74\\s?k|17,000[^.]{0,40}74,000",
+      "reason": "Expansion boast hurts reviewer trust (plan D11); disclose AI use honestly elsewhere",
+      "severity": "block"
+    },
+    {
+      "id": "legal-invest",
+      "pattern": "play[- ]to[- ]earn|buyback|burn mechanism|\\binvest(ment|ors?)?\\b|revenue[- ]share",
+      "reason": "No investment / revenue-share language (lawyer pending)",
+      "severity": "block",
+      "allow_if_preceded_by": "(never|not|no|nor|nothing|without)\\b[^.]{0,60}$"
+    },
+    {
+      "id": "jargon-gate",
+      "pattern": "Gate [0-9] Signed",
+      "reason": "Internal process jargon on reader-facing pages",
+      "severity": "warn"
+    }
+  ]
+}
