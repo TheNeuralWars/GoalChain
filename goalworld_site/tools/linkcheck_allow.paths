@@ -1,0 +1,5 @@
+# URL paths that are real live pages but not files in dist/ or the deployed tree —
+# they are served by separate app containers routed by the front proxy, so a static
+# file check cannot see them. One path per line; verified live 2026-12-08 (HTTP 200).
+/hermes-demo/
+/blast-radius/
