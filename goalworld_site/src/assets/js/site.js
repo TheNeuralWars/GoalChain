@@ -36,49 +36,36 @@
 
   var boards = document.querySelectorAll("[data-live-feed]");
   if (!boards.length) return;
-  var LABEL = { wip: "In progress", submitted: "Submitted", shipped: "Live", hold: "On hold" };
-  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
-  function fmtDeadline(d) {
-    if (!d) return "";
-    try { return new Date(d).toLocaleString("en-GB", { timeZone: "Europe/Rome", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " Rome"; } catch (e) { return d; }
+  /* Rendering lives in live-feed-render.js (shared with build.mjs): the board is
+     already filled at build time, and this fetch only refreshes it when the
+     runtime /data/live-feed.json actually changed — no layout shift, no
+     screen-reader re-announcement of identical content. */
+  function boardOpts(board) {
+    return { detail: board.hasAttribute("data-detail"), max: board.dataset.max || "99", kind: board.dataset.kind || "" };
   }
+  /* Trust boundary: the feed is same-origin, studio-controlled /data/live-feed.json;
+     every interpolated value is escaped inside live-feed-render.js (renderBoardHtml). */
   fetch("/data/live-feed.json", { cache: "no-cache" }).then(function (r) {
     if (!r.ok) throw new Error(r.status); return r.json();
   }).then(function (data) {
-    var order = { wip: 0, submitted: 1, shipped: 2, hold: 3 };
-    var items = (data.items || []).slice().sort(function (a, b) { return (order[a.status] - order[b.status]) || String(b.updated).localeCompare(String(a.updated)); });
+    var R = self.GWLiveFeed;
+    if (!R) throw new Error("live-feed-render missing");
     boards.forEach(function (board) {
-      var max = parseInt(board.dataset.max || "99", 10);
-      var filter = board.dataset.kind;
-      var list = items.filter(function (i) { return !filter || i.kind === filter; }).slice(0, max);
-      if (board.hasAttribute("data-detail")) {
-        board.innerHTML = list.map(function (i) {
-          return '<details class="live-item status-' + esc(i.status) + '" data-kind="' + esc(i.kind) + '" data-status="' + esc(i.status) + '"><summary>' +
-            '<div class="live-meta"><span class="live-dot"></span>' + esc(LABEL[i.status] || i.status) + ' · <span class="live-kind">' + esc(i.kind) + "</span>" + (i.provisional ? ' · <span class="faint">provisional</span>' : "") + "</div>" +
-            "<h3>" + esc(i.title) + "</h3><p>" + esc(i.blurb) + '</p><p class="more">Details <span class="chev" aria-hidden="true">&#9662;</span></p></summary><div class="live-body">' +
-            (i.deadline ? '<p class="live-deadline">Deadline: ' + esc(fmtDeadline(i.deadline)) + "</p>" : "") +
-            '<p class="live-upd">Updated ' + esc(i.updated) + (i.provisional ? " · provisional, may change" : "") + "</p>" +
-            (i.url ? '<p style="margin-top:.6rem"><a href="' + esc(i.url) + '" rel="noopener">Open project &rarr;</a></p>' : '<p class="faint" style="margin-top:.6rem">No public link yet.</p>') +
-            "</div></details>";
-        }).join("");
-        board.setAttribute("aria-busy", "false");
-        return;
-      }
-      board.innerHTML = list.map(function (i) {
-        var tag = i.url ? "a" : "div";
-        var href = i.url ? ' href="' + esc(i.url) + '"' : "";
-        return "<" + tag + ' class="live-item reveal in status-' + esc(i.status) + '"' + href + ">" +
-          '<div class="live-meta"><span class="live-dot"></span>' + esc(LABEL[i.status] || i.status) +
-          ' · <span class="live-kind">' + esc(i.kind) + "</span>" + (i.provisional ? ' · <span class="faint">provisional</span>' : "") + "</div>" +
-          "<h3>" + esc(i.title) + "</h3><p>" + esc(i.blurb) + "</p>" +
-          (i.deadline ? '<p class="live-deadline">Deadline: ' + esc(fmtDeadline(i.deadline)) + "</p>" : "") +
-          '<p class="live-upd">Updated ' + esc(i.updated) + "</p></" + tag + ">";
-      }).join("");
+      var html = R.renderBoardHtml(boardOpts(board), data);
+      var probe = document.createElement("div");
+      probe.innerHTML = html;
+      if (probe.innerHTML !== board.innerHTML) board.innerHTML = html;
       board.setAttribute("aria-busy", "false");
     });
     document.querySelectorAll("[data-live-updated]").forEach(function (e) { e.textContent = data.updated || ""; });
   }).catch(function () {
-    boards.forEach(function (b) { b.innerHTML = '<p class="muted">Live board unavailable right now — follow <a href="https://x.com/nicopez">@nicopez</a> for updates.</p>'; b.setAttribute("aria-busy", "false"); });
+    /* Keep build-time content when the refresh fails; only fall back to the
+       unavailable message if the board never rendered anything. */
+    boards.forEach(function (b) {
+      if (b.querySelector(".live-item")) { b.setAttribute("aria-busy", "false"); return; }
+      b.innerHTML = '<p class="muted">Live board unavailable right now — follow <a href="https://x.com/nicopez">@nicopez</a> for updates.</p>';
+      b.setAttribute("aria-busy", "false");
+    });
   });
 })();
 
@@ -106,6 +93,7 @@
     sts.forEach(function (b) { b.addEventListener("click", function () { st.status = b.dataset.fStatus; press(sts, b); apply(); }); });
     var fb = document.querySelector("[data-live-feed]");
     if (fb && "MutationObserver" in window) new MutationObserver(apply).observe(fb, { childList: true });
+    apply(); // the board may already hold build-time items (no mutation will fire)
   }
 
   // Roadmap stage tabs

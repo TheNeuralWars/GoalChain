@@ -7,6 +7,11 @@ Walks dist/*.html, resolves every href/src, and verifies:
   - anchors (#frag) exist in the target document
   - external http(s) links respond (HEAD/GET) when --external is passed
 
+Routes served by app containers via the front proxy (e.g. /hermes-demo/,
+/blast-radius/ — real pages, just not files in any repo tree) can be listed in
+tools/linkcheck_allow.paths (one URL path per line, # comments); those resolve as
+OK without a local file.
+
 Usage:
   python3 tools/check_links.py <dist_dir> [--external] [--base http://127.0.0.1:8787]
 """
@@ -47,6 +52,13 @@ def main():
     merge_root = default_merge if os.path.isdir(default_merge) else None
     if "--merge-root" in sys.argv:
         merge_root = os.path.abspath(sys.argv[sys.argv.index("--merge-root") + 1])
+    allow = set()
+    allow_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linkcheck_allow.paths")
+    if os.path.isfile(allow_file):
+        for line in open(allow_file, encoding="utf8"):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                allow.add(line.rstrip("/"))
     base = "http://127.0.0.1:8787"
     if "--base" in sys.argv:
         base = sys.argv[sys.argv.index("--base") + 1].rstrip("/")
@@ -122,6 +134,10 @@ def main():
                 if found:
                     checked += 1
                     continue
+            if not found and val.rstrip("/") in allow:
+                # app-container route (see tools/linkcheck_allow.paths)
+                checked += 1
+                continue
             if not found:
                 errors.append(f"{rel}: {attr} -> {val}  (MISSING)")
                 continue

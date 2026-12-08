@@ -13,6 +13,9 @@
  *   - JSON-LD (schema.org) per page: WebPage everywhere, Organization + WebSite on
  *     the home page, FAQPage on /faq generated from the visible <details> Q&As
  *     (validated at build time — the build fails if the schema would drift)
+ *   - [data-live-feed] boards rendered from src/data/live-feed.json at build time
+ *     (shared templates: src/assets/js/live-feed-render.js) so no layout shift at
+ *     runtime; site.js refreshes from /data/live-feed.json when the data changed
  *
  * Page files start with a meta comment:
  *   <!-- meta {"slug":"about","title":"…","description":"…","nav":"ABOUT","preload":"…"} -->
@@ -45,6 +48,41 @@ function fill(tpl, vars) {
   return tpl.replace(/\{\{([A-Z_]+)\}\}/g, (all, key) =>
     Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : all
   );
+}
+
+// ---- live board (rendered at build time) ----
+// The [data-live-feed] boards ship filled into the HTML so the page never grows
+// ~2000px after load (CLS on /live was 0.39) and the project list is readable
+// without JS. site.js keeps refreshing from /data/live-feed.json at runtime and
+// re-renders only when that data differs. Templates live in one shared file so
+// the build output can never drift from the runtime renderer.
+function loadLiveRenderer() {
+  // Executes our own checked-in renderer source verbatim (no external input is
+  // interpolated into the function body) so Node can load it regardless of the
+  // surrounding package "type"; the browser loads the same file as a classic script.
+  const src = readFileSync(join(SRC, "assets/js/live-feed-render.js"), "utf8");
+  const mod = { exports: {} };
+  new Function("module", "exports", "self", src)(mod, mod.exports, undefined);
+  if (typeof mod.exports.renderBoardHtml !== "function") throw new Error("live-feed-render.js: renderBoardHtml missing");
+  return mod.exports;
+}
+
+function prerenderLive(body, feed, R) {
+  let out = body.replace(/<span data-live-updated[^>]*>[^<]*<\/span>/g, `<span data-live-updated>${R.esc(feed.updated || "")}</span>`);
+  let boards = 0;
+  out = out.replace(/<div class="live-board"([^>]*data-live-feed[^>]*)>([\s\S]*?)<\/div>/g, (all, attrs) => {
+    boards++;
+    const opts = {
+      detail: /data-detail/.test(attrs),
+      max: (attrs.match(/data-max="([^"]*)"/) || [])[1] || "99",
+      kind: (attrs.match(/data-kind="([^"]*)"/) || [])[1] || "",
+    };
+    const html = R.renderBoardHtml(opts, feed);
+    return `<div class="live-board"${attrs.replace('aria-busy="true"', 'aria-busy="false"')}>${html}</div>`;
+  });
+  const declared = (body.match(/data-live-feed/g) || []).length;
+  if (boards !== declared) throw new Error(`live board prerender: matched ${boards} of ${declared} [data-live-feed] boards (placeholder markup changed?)`);
+  return out;
 }
 
 // ---- JSON-LD structured data (schema.org) ----
@@ -141,6 +179,10 @@ function build() {
   const pageFiles = readdirSync(join(SRC, "pages")).filter((f) => f.endsWith(".html"));
   const pages = pageFiles.map((f) => parsePage(join(SRC, "pages", f)));
 
+  const feedPath = join(SRC, "data/live-feed.json");
+  const feed = existsSync(feedPath) ? JSON.parse(readFileSync(feedPath, "utf8")) : null;
+  const liveR = feed ? loadLiveRenderer() : null;
+
   const sitemap = [];
   for (const { meta, body } of pages) {
     const slug = meta.slug;
@@ -148,13 +190,14 @@ function build() {
     const canonical = isHome ? `${ORIGIN}/` : `${ORIGIN}/${slug}.html`;
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
+    const bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
       CANONICAL: canonical,
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
-      BODY: body,
+      BODY: bodyOut,
       ...nav,
     });
 

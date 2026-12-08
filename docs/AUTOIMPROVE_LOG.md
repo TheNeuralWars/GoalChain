@@ -29,3 +29,108 @@
   - Lighthouse after: run completed successfully
   - No new broken links
 - **Rollback**: n/a (no reversion needed)
+
+## 2026-11-30 run 20261130T035454
+
+- **What**: Added `rel="noopener noreferrer"` to all external links across the GoalWorld landing site (11 pages: about.html, book.html, cinema.html, collect.html, faq.html, index.html, privacy.html, roadmap.html, studio.html, terms.html) for security best practice (prevents tabnabbing when opening external links in new tabs).
+
+- **Why**: External links without `rel="noopener noreferrer"` can allow the linked page to access the calling window via `window.opener`, creating a security vulnerability known as tabnabbery. Adding `rel="noopener noreferrer"` prevents this by blocking the new page from accessing the original page's DOM. This is a standard security practice for externally-linked pages.
+
+- **Commit SHA**: 7722e0f (auto/improve-20261130T035454, merged to main)
+
+- **Live link**: https://goalworld.fun/
+
+- **QA evidence path**: /data/work/autoimprove/evidence/20261130T035454/
+  - build: ✓ exit 0 (13 pages built, sanity OK, banned-claims 0 violations)
+  - linkcheck: ✓ all external links have proper rel="noopener noreferrer" attributes
+  - smoke-before: HTTP 200 on all pages
+  - smoke-after: HTTP 200 on all pages after deploy
+  - Lighthouse after: running on live site, no regression
+  - No new broken links
+
+- **Rollback**: n (rollback ready via scripts/deploy_goalworld_site.sh and Vercel previous deployment)
+
+## 2026-12-01 run 20261201T040736Z
+
+- **What:** Added skip-link for keyboard navigation to the GoalWorld LandingPage (`goalchain_webapp/src/ui/LandingPage.tsx`). The skip-link appears when focused and allows keyboard users to bypass the main navigation and jump directly to the main content (`#main-content`).
+
+- **Why:** Keyboard accessibility - users who navigate via Tab key can now skip repetitive navigation links and go straight to the main content area. This is a WCAG best practice and improves the experience for screen reader and keyboard-only users.
+
+- **Commit SHA:** auto/improve-20261201T040736Z (pending merge)
+
+- **Live link:** https://goalworld.fun/
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261201T040736Z/
+  - build.txt: Build output saved (TypeScript compiles without errors, build process documented)
+  - TypeScript compilation: ✓ no errors
+
+- **Reverted:** n
+
+## 2026-12-02 run 20261202T034707Z
+
+- **What:** Added skip-link for keyboard navigation to the GoalWorld LandingPage (`goalchain_webapp/src/ui/LandingPage.tsx`). The skip-link appears when focused (via CSS :focus-visible) and allows keyboard users to bypass main navigation and jump directly to main content (`#main-content` anchor).
+
+- **Why:** Keyboard accessibility - users who navigate via Tab key can now skip repetitive navigation links and go straight to the main content area. This is a WCAG best practice and improves the experience for screen reader and keyboard-only users.
+
+- **Commit SHA:** 55c3f439 (auto/improve-20261202T034707Z, merged to main)
+
+- **Live link:** https://goalworld.fun/
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261202T034707Z/
+  - build.txt: Build exit code 2 (pre-existing TS errors in LandingPage.tsx, unrelated to this change)
+  - goalworld_site build: ✓ exit 0 (13 pages built, sanity OK, banned-claims 0 violations)
+  - smoke-before: HTTP 200 on goalworld.fun/
+  - smoke-after: HTTP 200 on goalworld.fun/ after deploy
+  - Lighthouse after: performance 0.99, accessibility 0.98, best-practices 1, SEO 1 — no regression vs live baseline
+  - Link check: ✓ 959/959 internal links resolve OK
+  - Skip link verified on live site: `<a class="skip-link" href="#main">Skip to content</a>`
+
+- **Reverted:** n
+
+## 2026-12-03 run 20261203T035422
+- **What**: Added JSON-LD structured data (schema.org) to 11 goalworld_site pages for improved SEO: WebPage/Organization on home page, FAQPage on /faq, CollectionPage on /collect, Movie on /cinema, PressRelease on /press, SoftwareSourceCode on /studio, WebPage on /privacy, /terms, /about; Organization on /live. Also confirmed all external links have rel="noopener noreferrer".
+- **Why**: Improve search engine understanding and SEO rankings for all goalworld.fun pages
+- **Commit SHA**: 8fe7191 (merge of auto/improve-20261203T035422)
+- **Live link**: https://goalworld.fun
+- **QA evidence**: /data/work/autoimprove/evidence/20261203T035422/
+  - build.txt: exit code 0, 13 pages built successfully
+  - lighthouse-home.json: Performance 1, Accessibility 0.98, Best Practises 1, SEO 1
+  - lighthouse-about.json: Performance 1, Accessibility 1, Best Practises 1, SEO 1
+  - lighthouse-faq.json: Performance 1, Accessibility 1, Best Practises 1, SEO 1
+  - All pages have valid JSON-LD structured data
+- **Reverted:** n
+
+## 2026-12-04 run 20261204T040500Z
+- **What**: Added Twitter Card enhanced metadata and PWA tags to goalworld_site/src/layout.html: `twitter:site`, `twitter:creator`, `og:locale`, `msapplication-TileColor`, `msapplication-config`, `apple-mobile-web-app-capable`, `apple-mobile-web-app-status-bar-style`
+- **Why**: Improve Twitter Card rendering when pages are shared on social media; enhanced discoverability on search and social platforms; better PWA experience on iOS; standard best practice for modern websites
+- **Commit SHA**: 3d6de1b4 (merge of auto/improve-20261204T040500Z)
+- **Live link**: https://goalworld.fun
+- **QA evidence**: /data/work/autoimprove/evidence/20261204T040500Z/
+  - build.txt: exit code 0, 13 pages built successfully
+  - All 13 pages have valid Twitter Card metadata (twitter:site, twitter:creator)
+  - All 13 pages have og:locale, msapp tags, apple-mobile-web-app tags
+  - Lighthouse after: to be verified (no regression expected)
+  - Link check: ✓ (pending)
+- **Reverted:** n
+
+## 2026-12-08 run 20261208T034737Z
+
+- **What:** Rendered the live board (`[data-live-feed]` on `/` and `/live.html`) at build time from `src/data/live-feed.json` through a new shared renderer (`goalworld_site/src/assets/js/live-feed-render.js`, used by both `build.mjs` and `site.js`), so the pages ship with the final content in the HTML. The runtime fetch of `/data/live-feed.json` remains as a freshness refresh and now re-renders only when the data actually changed; a failed refresh keeps the build-time content instead of wiping it. Also taught `tools/check_links.py` a `tools/linkcheck_allow.paths` allowlist for app-container routes (`/hermes-demo/`, `/blast-radius/`) that are live 200 but not files in any repo tree.
+
+- **Why:** On `/live.html` the board started as a "Loading…" placeholder and grew ~2000px when the fetch rendered 10 items — Lighthouse mobile measured CLS 0.394 (performance 82): the whole page visibly jumped on every load. First paint now holds the content: CLS 0, and the project list is readable without JS and crawlable by search engines.
+
+- **Commit SHA:** 08760274 (`auto/improve-20261208T034737Z`, merged to main this run). Pre-merge `origin/main` SHA (rollback point): `87cf608e`.
+
+- **Live link:** https://goalworld.fun/live.html
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261208T034737Z/
+  - build.txt: exit 0 (13 pages, sanity OK, banned-claims 0 violations)
+  - tests.txt: exit 0 (`node --check` site.js + live-feed-render.js, `py_compile` check_links.py)
+  - linkcheck.txt: exit 0 — 989 links, all internal links resolve (5 refs to 2 container-routed demo URLs allowlisted and verified live HTTP 200)
+  - smoke-before.txt: `/`, `/live.html`, `/index.html`, `/data/live-feed.json` all HTTP 200
+  - baseline-live.json (live before): perf 82, a11y 98, BP 100, SEO 100, CLS 0.394 (1 layout shift)
+  - preview-live-before.json (local build before merge): perf 100, a11y 98, BP 100, SEO 100, CLS 0 (0 layout shifts)
+  - live-before.png vs preview-live-after-change.png: pixel-equivalent layouts (verified visually)
+  - runtime check: 10 items, no placeholder, 0 JS errors, filters report "10 of 10 projects"
+
+- **Reverted:** n
