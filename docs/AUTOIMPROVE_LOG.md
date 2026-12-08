@@ -133,4 +133,10 @@
   - live-before.png vs preview-live-after-change.png: pixel-equivalent layouts (verified visually)
   - runtime check: 10 items, no placeholder, 0 JS errors, filters report "10 of 10 projects"
 
+  - runtime-check.txt: CDP check on live + preview — GWLiveFeed defined, fetch 200, runtime render byte-identical to shipped content (skip-render active: no DOM churn, no SR re-announcement)
+  - smoke-after.txt: `/`, `/live.html`, `/live/`, `/index.html`, `/data/live-feed.json` all HTTP 200; `/live.html` grew 8,278 -> 14,630 bytes with the 10 feed items in the HTML and no placeholder
+  - lighthouse-live-after.json (live after): perf 100 (was 82), a11y 98, BP 100, SEO 100, agentic 100 (was 82), CLS 0.013 (was 0.394) — no audit regressed except max-potential-fid 1 -> 0.97 (diagnostic; categories all equal or better)
+  - lighthouse-home-after.json: perf 100, a11y 98, BP 100, SEO 100, CLS 0 — unchanged vs baseline
+  - live-after.png: layout identical to live-before.png
+
 - **Reverted:** n
