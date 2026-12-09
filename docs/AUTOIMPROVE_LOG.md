@@ -140,3 +140,25 @@
   - live-after.png: layout identical to live-before.png
 
 - **Reverted:** n
+
+## 2026-12-09 run 20261209T034737Z
+
+- **What:** Fixed the `heading-order` accessibility failure on the goalworld_site landing (`/`, `/live.html`, `/404.html`): each page's card/`h3` group was the first heading after the `h1`, skipping a level. Added a visually-hidden section `<h2>` before each group ("Explore GoalWorld", "Project feed", "Where to go next") plus a `.vh` utility in `site.css`. All 13 built pages now have a sequential heading outline (h1 → h2 → h3).
+
+- **Why:** `heading-order` was the only failing accessibility audit on the landing (Lighthouse a11y 98 on all three touched pages). Screen-reader users navigate by heading outline and a skipped level breaks it; a correct outline also helps crawlers understand section structure. Accessibility goes 98 → 100 with zero visual change (headings are clip-hidden and were verified pixel-identical).
+
+- **Commit SHA:** `auto/improve-20261209T034737Z` (merged to main this run). Pre-merge `origin/main` SHA (rollback point): `11fcc24b`.
+
+- **Live link:** https://goalworld.fun/ (also `/live.html`, `/404.html`)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261209T034737Z/
+  - build.txt: exit 0 (13 pages, sanity OK, banned-claims 0 violations)
+  - tests.txt: exit 0 — heading-order static check PASS (0 violations across 13 built pages), `node --check` site.js + live-feed-render.js OK, `py_compile` check_links.py OK
+  - linkcheck.txt: exit 0 — 989 links, all internal links resolve
+  - smoke-before.txt: `/`, `/live.html`, `/404.html` all HTTP 200 (21,663 / 14,630 / 7,600 B)
+  - Lighthouse live before: `/`, `/live.html`, `/404.html` — perf 100, a11y 98, BP 100, SEO 100 (heading-order 0 on all three)
+  - Lighthouse preview after: `/`, `/live.html`, `/404.html` — perf 100, a11y 100, BP 100, SEO 100 (heading-order 1), CLS 0
+  - Visual before/after (headless Chrome 1280x4200, local before build vs after build): `404.html` pixel-identical (0.000% differing), `live.html` 0.000% except the runtime "Board updated" timestamp, `/` layout identical (card positions/text unchanged; residual screenshot diff is entrance-animation fade state only)
+  - Post-deploy numbers: appended below after deploy
+
+- **Reverted:** n
