@@ -78,6 +78,22 @@ a { color: inherit; }
 }
 .skip-link:focus { left: 0; }
 
+/* Visually hidden section headings: keep the document outline sequential for
+   screen readers without changing the visual design (h2 renders much larger
+   than card h3s). */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 :focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;
