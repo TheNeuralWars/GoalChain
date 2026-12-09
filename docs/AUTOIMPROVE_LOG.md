@@ -147,7 +147,7 @@
 
 - **Why:** `heading-order` was the only failing accessibility audit on the landing (Lighthouse a11y 98 on all three touched pages). Screen-reader users navigate by heading outline and a skipped level breaks it; a correct outline also helps crawlers understand section structure. Accessibility goes 98 → 100 with zero visual change (headings are clip-hidden and were verified pixel-identical).
 
-- **Commit SHA:** `auto/improve-20261209T034737Z` (merged to main this run). Pre-merge `origin/main` SHA (rollback point): `11fcc24b`.
+- **Commit SHA:** merge `ae4359f5` (feature `8098993e`, `auto/improve-20261209T034737Z`, PR #962). Pre-merge `origin/main` SHA (rollback point): `11fcc24b`.
 
 - **Live link:** https://goalworld.fun/ (also `/live.html`, `/404.html`)
 
@@ -159,6 +159,13 @@
   - Lighthouse live before: `/`, `/live.html`, `/404.html` — perf 100, a11y 98, BP 100, SEO 100 (heading-order 0 on all three)
   - Lighthouse preview after: `/`, `/live.html`, `/404.html` — perf 100, a11y 100, BP 100, SEO 100 (heading-order 1), CLS 0
   - Visual before/after (headless Chrome 1280x4200, local before build vs after build): `404.html` pixel-identical (0.000% differing), `live.html` 0.000% except the runtime "Board updated" timestamp, `/` layout identical (card positions/text unchanged; residual screenshot diff is entrance-animation fade state only)
-  - Post-deploy numbers: appended below after deploy
+  - smoke-after.txt: `/`, `/live.html`, `/404.html` all HTTP 200 (21,705 / 14,667 / 7,641 B) with the new hidden section headings present on each page
+  - lighthouse-root-after2.json (live after): perf 100, a11y 100, BP 100, SEO 100 (re-run; the single run with perf 99 was TBT variance 80 -> 100 ms, confirmed noise at 50 ms on re-run — the change adds one clip-hidden element and zero JS)
+  - lighthouse-live-after.json (live after): perf 100, a11y 100, BP 100, SEO 100, CLS 0.014 (runtime feed refresh, same as the 2026-12-08 live baseline 0.013)
+  - lighthouse-404-after.json (live after): perf 100, a11y 100, BP 100, SEO 100, CLS 0
+  - heading-order now passes on all three live pages (0 -> 1)
+  - live-root-after.png / live-live-after.png / live-404-after.png: live screenshots after deploy
+
+- **Rollback:** merge `ae4359f5` (feature `8098993e`); landing rollback tarball `/data/work/goalworld-site-backups/_site_public/20261209T040528Z-ae4359f5.tar.gz` via `scripts/deploy_goalworld_site.sh rollback`. Not needed — production verified healthy.
 
 - **Reverted:** n
