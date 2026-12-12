@@ -23,6 +23,16 @@
     <meta name="twitter:description" content="GoalWorld play app: football meets DeFi on Solana — matchday fixtures, predictions, squads, NFT market and staking." />
     <meta name="twitter:image" content="https://goalworld.fun/assets/img/og-image.jpg" />
     <link rel="preload" href="/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Hero art for the landing route (LCP): preload so the browser discovers it
+         from the initial document instead of after the SPA renders. -->
+    <link
+      rel="preload"
+      as="image"
+      href="/assets/img/hero-neo-veridia-800.webp"
+      imagesrcset="/assets/img/hero-neo-veridia-800.webp 800w, /assets/img/hero-neo-veridia.webp 1600w"
+      imagesizes="100vw"
+      fetchpriority="high"
+    />
     <title>GoalChain Dashboard | Alpha</title>
   </head>
   <body>

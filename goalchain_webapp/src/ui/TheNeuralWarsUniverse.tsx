@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 
 export interface CharacterDossier {
   id: string;
@@ -1230,8 +1231,8 @@ export function TheNeuralWarsUniverse({ onOpenReader }: TheNeuralWarsUniversePro
                   <p style={{ fontSize: '0.88rem', color: '#94a3b8', marginBottom: '1.5rem', lineHeight: 1.5 }}>
                     Pase On-Chain verificado que otorga regalías perpetuas de ventas Web2 y acceso VIP ilimitado.
                   </p>
-                  <a
-                    href="/go/play"
+                  <Link
+                    to="/coleccion"
                     style={{
                       display: 'block',
                       background: 'linear-gradient(135deg, #a855f7, #38bdf8)',
@@ -1245,7 +1246,7 @@ export function TheNeuralWarsUniverse({ onOpenReader }: TheNeuralWarsUniversePro
                     }}
                   >
                     Mintear en GoalWorld ➔
-                  </a>
+                  </Link>
                 </div>
               </div>
             </div>

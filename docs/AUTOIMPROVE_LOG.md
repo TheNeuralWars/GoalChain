@@ -169,3 +169,26 @@
 - **Rollback:** merge `ae4359f5` (feature `8098993e`); landing rollback tarball `/data/work/goalworld-site-backups/_site_public/20261209T040528Z-ae4359f5.tar.gz` via `scripts/deploy_goalworld_site.sh rollback`. Not needed — production verified healthy.
 
 - **Reverted:** n
+
+## 2026-12-12 run 20261212T034737Z
+
+- **What:** Repaired the broken play-app landing (play.goalworld.fun `/`, the growth/onboarding page) end to end, and added a friendly 404 fallback. The landing was a half-finished port of the goalworld_site landing: 36 of its 37 CSS classes had no stylesheet anywhere in the webapp (hero CTAs rendered as jammed unstyled text), its hero/feature art was missing from `public/`, its live board was stuck on "Loading the live board…" forever, and 6 links dead-ended on blank pages. Shipped: `src/ui/landing.css` (design-system port from `goalworld_site/src/assets/css/site.css`, every selector scoped under `.landing-page` so generic names like `.card`/`.grid`/`.muted` cannot leak into the SPA; `@keyframes pulse` renamed `landing-pulse` to avoid a global name collision), the 4 referenced webp assets, the missing behaviors (How-it-works expand toggle, scroll reveal via IntersectionObserver with reduced-motion fallback, live board rendered at build time from `goalworld_site/src/data/live-feed.json` — goalworld.fun serves that JSON without CORS headers so a runtime cross-origin fetch cannot work), dead-link fixes (`/book.html#sample`, `/cinema.html`, `/faq.html`, `/live.html`, `/roadmap.html` → `https://goalworld.fun/…`; `#book2` → `https://x.com/nicopez`; self-referencing "Play Matchday" buttons → SPA `/estadio`; `TheNeuralWarsUniverse` `/go/play` → `/coleccion`), a `NotFound` catch-all route with en/es i18n (any unmatched URL used to render nothing at all — Lighthouse failed with NO_FCP on a typo'd URL), and a hero-art preload in `index.html` for LCP discovery.
+
+- **Why:** The landing is the first thing new visitors see and its primary CTAs ("Read Fractured Code — free", "FAQ", "Full roadmap", "Watch the trailer") resolved to blank pages inside the SPA, and the page itself rendered unstyled with broken images — a direct conversion/growth hit. Unknown or stale shared links dead-ended in an empty screen with no way back.
+
+- **Commit SHA:** feature `e6658438` (`auto/improve-20261212T034737Z`; merged to main this run — merge SHA in the post-deploy follow-up entry below). Pre-merge `origin/main` SHA (rollback point): `8bcf5b34`. Webapp rollback: `git revert -m 1 <merge>` + push (Vercel redeploys previous good build).
+
+- **Live link:** https://play.goalworld.fun/ (also `/no-such-page` and every unmatched route → NotFound)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261212T034737Z/
+  - build.txt: exit 0 (`tsc && vite build`)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync, 697 keys), `tsc` clean
+  - linkcheck.txt: all 7 introduced/changed external URLs HTTP 200, `#sample` anchor exists on book.html, SPA routes `/estadio` `/club` `/coleccion` defined
+  - smoke-before.txt: play.goalworld.fun 200 (2,267 B), goalworld.fun 200 (21,705 B)
+  - Lighthouse live BEFORE (baseline): `/` perf 91, a11y 100, BP 100, SEO 100; `/no-such-page` failed NO_FCP (page painted nothing) — `bogus-before.png` shows a fully blank gradient
+  - Lighthouse local preview AFTER (pre-merge, 3 runs): perf 95/97/95, a11y 100, BP 96, SEO 100; LCP 1.7 s (2.4 s before the hero preload), TBT 180–240 ms (live baseline 390 ms), CLS 0. BP 96 = local-preview-only `/_vercel/insights/script.js` console artifact (Vercel injects the real script on deploys; verified live BP after deploy)
+  - Lighthouse preview `/no-such-page` AFTER: perf 98, a11y 100, SEO 100 — the catch-all now paints content
+  - Visual before/after: `landing-before.png` (unstyled jammed text, broken images) → `preview-root-after.png` (hero art, pill CTAs, cards/grid); `bogus-before.png` (blank) → `preview-bogus-after.png` ("Page not found" + Back to home / Fixtures / My Club)
+  - Live-board render: 6 items from `live-feed.json`, caption "Board updated 2026-11-03…" from the JSON's own `updated` field (no invented data)
+
+- **Reverted:** n

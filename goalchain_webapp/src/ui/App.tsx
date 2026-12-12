@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom';
 
 import { LanguageProvider, useTranslation } from '../i18n/index';
 import type { TranslationKeys } from '../i18n/translations';
@@ -91,6 +91,41 @@ function RouteFallback() {
     <div role="status" style={{ color: '#64748b', padding: '2rem', textAlign: 'center' }}>
       {t('route_loading')}
     </div>
+  );
+}
+
+// Catch-all: any URL that matches no route renders this instead of a blank
+// page (the Vercel SPA rewrite serves index.html for every path, so typos and
+// stale shared links used to dead-end in an empty screen).
+function NotFound() {
+  const { t } = useTranslation();
+  const linkStyle: React.CSSProperties = {
+    display: 'inline-block',
+    padding: '0.65rem 1.35rem',
+    borderRadius: '999px',
+    border: '1px solid rgba(255, 255, 255, 0.14)',
+    color: '#f4f4f6',
+    textDecoration: 'none',
+    fontWeight: 700,
+    fontSize: '0.95rem',
+  };
+  const primaryStyle: React.CSSProperties = {
+    ...linkStyle,
+    background: 'linear-gradient(120deg, #f1c26b, #e5a93c 55%, #d98a3a)',
+    color: '#14100a',
+    border: '1px solid transparent',
+  };
+  return (
+    <PlayPage titleKey="route_notfound_title" align="center">
+      <p style={{ color: 'rgba(240, 240, 245, 0.78)', maxWidth: '46ch', margin: '0 auto 1.5rem' }}>
+        {t('route_notfound_body')}
+      </p>
+      <nav aria-label={t('route_notfound_title')} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', justifyContent: 'center' }}>
+        <Link to="/" style={primaryStyle}>{t('route_notfound_home')}</Link>
+        <Link to="/estadio" style={linkStyle}>{t('nav_fixtures')}</Link>
+        <Link to="/club" style={linkStyle}>{t('nav_myclub')}</Link>
+      </nav>
+    </PlayPage>
   );
 }
 
@@ -207,6 +242,7 @@ function App() {
                     <Route path="/read" element={<ReaderPage />} />
                     <Route path="/studio" element={<AuthorStudio />} />
                     <Route path="/editorial" element={<AuthorStudio />} />
+                    <Route path="*" element={<NotFound />} />
                   </Route>
                 </Routes>
               </React.Suspense>

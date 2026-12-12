@@ -300,6 +300,9 @@ export type TranslationKeys = {
   route_home: string;
   route_loading: string;
   route_marketing: string;
+  route_notfound_body: string;
+  route_notfound_home: string;
+  route_notfound_title: string;
   route_presskit: string;
   route_staking: string;
   route_goalworld: string;
