@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from '../i18n/index';
 import { useWalletGate } from '../wallet/gate';
+import './landing.css';
+// Build-time live board data (goalworld.fun serves it without CORS headers, so a
+// runtime cross-origin fetch would fail). Single source: goalworld_site/src/data/.
+import liveFeed from '../../../goalworld_site/src/data/live-feed.json';
 
 const HOW_IT_WORKS = [
   {
@@ -34,11 +38,93 @@ const QUICK_LINKS = [
   { label: 'Staking', href: '/staking' },
 ];
 
+/* ---- live board (mirrors goalworld_site/src/assets/js/live-feed-render.js) ---- */
+type LiveFeedItem = (typeof liveFeed)['items'][number];
+
+const LIVE_LABEL: Record<string, string> = {
+  wip: 'In progress',
+  submitted: 'Submitted',
+  shipped: 'Live',
+  hold: 'On hold',
+};
+
+const LIVE_STATUS_ORDER: Record<string, number> = {
+  wip: 0,
+  submitted: 1,
+  shipped: 2,
+  hold: 3,
+};
+
+function fmtDeadline(d: string): string {
+  if (!d) return '';
+  try {
+    return (
+      new Date(d).toLocaleString('en-GB', {
+        timeZone: 'Europe/Rome',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }) + ' Rome'
+    );
+  } catch {
+    return d;
+  }
+}
+
+function itemsFor(data: { items: LiveFeedItem[] }, max: number): LiveFeedItem[] {
+  return data.items
+    .slice()
+    .sort(
+      (a, b) =>
+        LIVE_STATUS_ORDER[a.status] - LIVE_STATUS_ORDER[b.status] ||
+        String(b.updated).localeCompare(String(a.updated)),
+    )
+    .slice(0, max);
+}
+
+// data-max="6" on the board element
+const LIVE_BOARD_ITEMS = itemsFor(liveFeed, 6);
+
+const EXPAND_MORE = 'How it works';
+const EXPAND_LESS = 'Hide steps';
+
 export function LandingPage() {
   const { t } = useTranslation();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [howOpen, setHowOpen] = useState(false);
+
+  // Scroll reveal: .reveal elements start at opacity 0 (landing.css) — add .in
+  // as they enter the viewport (site.js semantics), or immediately when the
+  // user prefers reduced motion / IntersectionObserver is unavailable.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const els = Array.from(root.querySelectorAll<HTMLElement>('.reveal'));
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || typeof IntersectionObserver === 'undefined') {
+      els.forEach((el) => el.classList.add('in'));
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: '0px 0px -8% 0px' },
+    );
+    els.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
 
   return (
-    <div className="landing-page">
+    <div className="landing-page" ref={rootRef}>
       <section className="hero">
         <div className="hero-bg" aria-hidden="true">
           <img
@@ -63,19 +149,19 @@ export function LandingPage() {
             take shape.
           </p>
           <div className="btn-row btn-row-2">
-            <a className="btn btn-primary" href="/book.html#sample">
-              Read Fractured Code &mdash; free
+            <a className="btn btn-primary" href="https://goalworld.fun/book.html#sample">
+              Read Fractured Code — free
             </a>
-            <a className="btn btn-secondary" href="https://play.goalworld.fun/">
+            <Link className="btn btn-secondary" to="/estadio">
               Play Matchday <span className="tag-mono">DEVNET</span>
-            </a>
-            <a className="btn-link" href="/cinema.html">
-              &#9654; Watch the trailer
+            </Link>
+            <a className="btn-link" href="https://goalworld.fun/cinema.html">
+              ▶ Watch the trailer
             </a>
           </div>
           <p className="notify-pill rise-2">
             <strong>Coming soon:</strong> Book 2, <em>Earth's New Song</em> (in production).
-            <a href="#book2">Follow @nicopez on X for updates &rarr;</a>
+            <a href="https://x.com/nicopez">Follow @nicopez on X for updates →</a>
           </p>
         </div>
       </section>
@@ -89,37 +175,39 @@ export function LandingPage() {
             runs on Solana Devnet — free to play, no real money, no real transactions.
           </p>
           <div className="btn-row">
-            <a className="btn btn-primary" href="https://play.goalworld.fun/">
+            <Link className="btn btn-primary" to="/estadio">
               Play Matchday
-            </a>
-            <a className="btn btn-secondary" href="/faq.html">FAQ</a>
+            </Link>
+            <a className="btn btn-secondary" href="https://goalworld.fun/faq.html">FAQ</a>
           </div>
           <button
             className="expand-btn"
             data-expand
-            aria-expanded={false}
+            aria-expanded={howOpen}
             aria-controls="how-play"
-            data-more="How it works"
-            data-less="Hide steps"
+            data-more={EXPAND_MORE}
+            data-less={EXPAND_LESS}
+            onClick={() => setHowOpen((open) => !open)}
           >
-            <span className="lbl">How it works</span> <span className="chev">&#9662;</span>
+            <span className="lbl">{howOpen ? EXPAND_LESS : EXPAND_MORE}</span>{' '}
+            <span className="chev">▾</span>
           </button>
-          <div className="expand-panel" id="how-play">
+          <div className={howOpen ? 'expand-panel open' : 'expand-panel'} id="how-play">
             <div>
               <ol className="roadmap-list" style={{ listStyle: 'decimal', paddingLeft: '1.2rem', marginTop: '1rem' }}>
                 <li>
-                  <b>Connect & register</b> &mdash; Phantom wallet, username, avatar,
+                  <b>Connect & register</b> — Phantom wallet, username, avatar,
                     role (Manager, Scout or Trader).
                 </li>
                 <li>
-                  <b>Build your club</b> &mdash; assemble a squad from the Genesis
+                  <b>Build your club</b> — assemble a squad from the Genesis
                     collection.
                 </li>
                 <li>
-                  <b>Play the matches</b> &mdash; tactics, stamina, substitutions.
+                  <b>Play the matches</b> — tactics, stamina, substitutions.
                 </li>
                 <li>
-                  <b>Call the World Cup</b> &mdash; fill the bracket and save your
+                  <b>Call the World Cup</b> — fill the bracket and save your
                     Pick'Em.
                 </li>
               </ol>
@@ -157,13 +245,42 @@ export function LandingPage() {
           <p className="kicker">Live from the studio</p>
           <h2>What we're shipping right now</h2>
           <p className="muted small">
-            Board updated recently. Some entries are provisional.
+            Board updated {liveFeed.updated}. Some entries are provisional.
           </p>
           <div className="live-board" data-live-feed data-max="6" aria-live="polite">
-            <p className="muted">Loading the live board&hellip;</p>
+            {LIVE_BOARD_ITEMS.map((item) => (
+              <div key={item.id} className={`live-item status-${item.status}`}>
+                <div className="live-meta">
+                  <span className="live-dot" />
+                  {LIVE_LABEL[item.status] || item.status}
+                  {' · '}
+                  <span className="live-kind">{item.kind}</span>
+                  {item.provisional ? (
+                    <>
+                      {' · '}
+                      <span className="faint">provisional</span>
+                    </>
+                  ) : null}
+                </div>
+                <h3>
+                  {item.url ? (
+                    <a href={item.url} target="_blank" rel="noopener noreferrer">
+                      {item.title}
+                    </a>
+                  ) : (
+                    item.title
+                  )}
+                </h3>
+                <p className="small muted">{item.blurb}</p>
+                {item.deadline ? (
+                  <p className="live-deadline">Deadline: {fmtDeadline(item.deadline)}</p>
+                ) : null}
+                <p className="live-upd">Updated {item.updated}</p>
+              </div>
+            ))}
           </div>
           <div className="btn-row" style={{ marginTop: '1.5rem' }}>
-            <a className="btn btn-ghost" href="/live.html">All projects &rarr;</a>
+            <a className="btn btn-ghost" href="https://goalworld.fun/live.html">All projects →</a>
           </div>
         </div>
       </section>
@@ -175,7 +292,7 @@ export function LandingPage() {
           <div className="grid grid-3" style={{ marginTop: '2rem' }}>
             <div className="card reveal">
               <span className="video-tag" style={{ color: '#4ade80' }}>
-                Now &middot; live
+                Now · live
               </span>
               <ul className="roadmap-list">
                 <li><b>Canon</b> Fractured Code (G2 signed off, Chapter 1 sample live).</li>
@@ -185,7 +302,7 @@ export function LandingPage() {
             </div>
             <div className="card reveal">
               <span className="video-tag" style={{ color: 'var(--green)' }}>
-                Next &middot; in production
+                Next · in production
               </span>
               <ul className="roadmap-list">
                 <li><b>Canon</b> Book 1 release preparation; Book 2 in production.</li>
@@ -195,7 +312,7 @@ export function LandingPage() {
             </div>
             <div className="card reveal">
               <span className="video-tag" style={{ color: 'var(--cyan)' }}>
-                Later &middot; exploring
+                Later · exploring
               </span>
               <ul className="roadmap-list">
                 <li><b>Canon</b> Lore archive and audio formats.</li>
@@ -205,7 +322,7 @@ export function LandingPage() {
             </div>
           </div>
           <div className="btn-row" style={{ marginTop: '1.5rem' }}>
-            <a className="btn btn-ghost" href="/roadmap.html">Full roadmap &rarr;</a>
+            <a className="btn btn-ghost" href="https://goalworld.fun/roadmap.html">Full roadmap →</a>
           </div>
         </div>
       </section>
