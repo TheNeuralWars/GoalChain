@@ -192,3 +192,5 @@
   - Live-board render: 6 items from `live-feed.json`, caption "Board updated 2026-11-03…" from the JSON's own `updated` field (no invented data)
 
 - **Reverted:** n
+
+  - **Post-deploy (live, after merge `38c4c002`, Vercel `Vercel – goalchain_webapp` success):** smoke-after.txt — `/`, `/no-such-page`, `/estadio` all 200; hero art live (35,184 B); live CSS bundle contains the scoped `landing-page`/`landing-pulse` rules; NotFound copy present in the live `en` locale chunk. Lighthouse live after: `/` perf 91 (= baseline 91), a11y 100, BP 100, SEO 100, LCP 1.3 s (design renders the hero art now; baseline 0.9 s was the broken image-less page), TBT 390 ms (= baseline), CLS 0. `/no-such-page`: NO_FCP failure → perf 99, a11y 100, BP 100, SEO 100 (`lighthouse-bogus-after.json`, `live-bogus-after.png`). The preview-only BP 96 console artifact (local `/_vercel/insights/script.js`) is confirmed gone on live (BP 100). No category regressed vs live baseline.
