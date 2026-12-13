@@ -194,3 +194,23 @@
 - **Reverted:** n
 
   - **Post-deploy (live, after merge `38c4c002`, Vercel `Vercel – goalchain_webapp` success):** smoke-after.txt — `/`, `/no-such-page`, `/estadio` all 200; hero art live (35,184 B); live CSS bundle contains the scoped `landing-page`/`landing-pulse` rules; NotFound copy present in the live `en` locale chunk. Lighthouse live after: `/` perf 91 (= baseline 91), a11y 100, BP 100, SEO 100, LCP 1.3 s (design renders the hero art now; baseline 0.9 s was the broken image-less page), TBT 390 ms (= baseline), CLS 0. `/no-such-page`: NO_FCP failure → perf 99, a11y 100, BP 100, SEO 100 (`lighthouse-bogus-after.json`, `live-bogus-after.png`). The preview-only BP 96 console artifact (local `/_vercel/insights/script.js`) is confirmed gone on live (BP 100). No category regressed vs live baseline.
+
+## 2026-12-13 run 20261213T034704Z
+
+- **What:** Gave play.goalworld.fun an honest, crawlable discovery surface. Shipped a real static `public/sitemap.xml` (7 public routes: `/`, `/estadio`, `/club`, `/coleccion`, `/dashboard`, `/reader`, `/presskit` — all defined in the SPA router and live-verified) — until now `https://play.goalworld.fun/sitemap.xml` returned the SPA `index.html` with HTTP 200 and `text/html` (a soft response for crawlers) because the SPA rewrite caught the path. Pointed `public/robots.txt`'s `Sitemap:` at the app's own sitemap (it referenced `https://goalworld.fun/sitemap.xml`, a different host whose URLs don't cover the app). Replaced stale/overclaiming document metadata in `goalchain_webapp/index.html` (title "GoalChain Dashboard | Alpha", description "football meets DeFi on Solana — … NFT market and staking") with brand-consistent honest copy (title "GoalWorld Play — Football Manager on Solana Devnet", description "Build your club, pick your squad and predict matchday results in GoalWorld Play — a playable football-manager demo on Solana Devnet. No real funds."), aligned og:/twitter: title + description, added `twitter:site @nicopez` (parity with goalworld.fun). Updated `public/manifest.json` (name "GoalWorld Play" / short_name "GoalWorld"; description dropped the "DeFi yield" claim) and `public/llms.txt` (description + Club section now say the NFT market/staking views are simulated). No invented data: every claim mirrors the in-app `dev_mode_warning` ("All parameters, card yields, and token balances shown are for simulation and testing purposes only. No real capital is used.").
+
+- **Why:** The play app is the growth/onboarding surface. Crawlers and link-unfurlers hitting `/sitemap.xml` got an HTML page with a 200; robots.txt pointed search engines at another host's sitemap; and the share/search snippets promised "Alpha", "DeFi yield" and "NFT market and staking" — claims the product itself labels simulated, contradicting the honest Devnet posture of the landing and goalworld.fun ("no token sale / no yield"). Accurate snippets plus a real sitemap protect trust and make the app's public routes discoverable.
+
+- **Commit SHA:** feature `auto/improve-20261213T034704Z`, merged to main this run (merge SHA + post-deploy numbers in the follow-up entry below). Pre-merge `origin/main` SHA (rollback point): `5ee519e9`. Webapp rollback: `git revert -m 1 <merge>` + push (Vercel redeploys the previous good build).
+
+- **Live link:** https://play.goalworld.fun/ (sitemap: https://play.goalworld.fun/sitemap.xml)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261213T034704Z/
+  - build.txt: exit 0 (`tsc && vite build`)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync) + 13/13 static SEO-surface checks on `dist/` (sitemap is XML with 7 own-host URLs, robots points at own sitemap, title + twitter:site updated, no stale "GoalChain Dashboard"/"DeFi yield"/unqualified market-staking claims, manifest valid JSON, meta description 147 chars)
+  - linkcheck.txt: exit 0 — 16/16 (all 7 sitemap routes defined in `src/ui/App.tsx` and live HTTP 200; changed-file URLs resolve 200)
+  - smoke-before.txt (live, pre-deploy): `/sitemap.xml` = 2,684 B `text/html` (SPA shell — the defect), title "GoalChain Dashboard | Alpha", robots Sitemap -> goalworld.fun; all 7 routes HTTP 200
+  - Lighthouse live BEFORE (baseline): perf 89, a11y 100, BP 100, SEO 100 (FCP 0.9 s, LCP 1.2 s, CLS 0)
+  - Lighthouse preview AFTER (pre-merge, `vite preview`): perf 98, a11y 100, SEO 100 (document-title, meta-description and robots-txt audits pass); BP 96 = local-preview-only `/_vercel/insights/script.js` 404 console artifact (same as the 2026-12-12 run; Vercel injects the real script on deploys — live BP verified after deploy)
+
+- **Reverted:** n

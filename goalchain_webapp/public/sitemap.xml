@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GoalWorld Play — https://play.goalworld.fun
+     Public app routes (all resolve via the SPA catch-all to the app shell).
+     Keep in sync with public/llms.txt "App sections". -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://play.goalworld.fun/</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/estadio</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/club</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/coleccion</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/dashboard</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/reader</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://play.goalworld.fun/presskit</loc>
+    <lastmod>2026-12-13</lastmod>
+    <priority>0.6</priority>
+  </url>
+</urlset>
