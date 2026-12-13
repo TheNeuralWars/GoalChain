@@ -2,4 +2,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://goalworld.fun/sitemap.xml
+Sitemap: https://play.goalworld.fun/sitemap.xml

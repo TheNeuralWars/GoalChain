@@ -1,7 +1,7 @@
 {
-  "name": "GoalChain Dashboard",
-  "short_name": "GoalChain",
-  "description": "Solana-powered football manager with DeFi yield and Genesis NFT squad",
+  "name": "GoalWorld Play",
+  "short_name": "GoalWorld",
+  "description": "Playable football-manager demo on Solana Devnet — squads, matchday predictions and a simulated economy. No real funds.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0a0a0f",

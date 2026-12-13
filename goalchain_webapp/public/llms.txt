@@ -1,14 +1,15 @@
 # GoalWorld Play
 
-> The play app for GoalWorld — football meets DeFi on Solana: matchday fixtures,
-> predictions, a full match simulator, squads, an NFT market and staking.
-> Early Solana Devnet demo. Connect a Solana wallet (for example Phantom) to
+> The play app for GoalWorld — football manager on Solana Devnet: matchday
+> fixtures, predictions, a full match simulator, squads and a simulated NFT
+> market. Early Solana Devnet demo — the economy is simulated and no real
+> funds move. Connect a Solana wallet (for example Phantom) to
 > create a manager account.
 
 ## App sections
 
 - [Matchday](https://play.goalworld.fun/estadio): live fixtures, predictions and the match simulator.
-- [Club](https://play.goalworld.fun/club): squad gallery, NFT market, trading and staking.
+- [Club](https://play.goalworld.fun/club): squad gallery, simulated NFT market, trading and staking views.
 - [Dashboard](https://play.goalworld.fun/dashboard): your manager dashboard.
 - [Create account](https://play.goalworld.fun/crear-usuario): connect a wallet, pick a manager name, and start.
 - [Reader](https://play.goalworld.fun/reader): read the GoalWorld books in-app.
