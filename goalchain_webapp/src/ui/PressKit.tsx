@@ -189,7 +189,7 @@ export function PressKit() {
               marginBottom: '1rem',
               padding: '1rem'
             }}>
-              <img src={logo.path} alt={logo.name} width={logo.w} height={logo.h} style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
+              <img src={logo.path} alt={logo.name} width={logo.w} height={logo.h} decoding="async" style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ width: '100%', textAlign: 'left' }}>
               <h3 style={{ fontWeight: '700', fontSize: '1rem', marginTop: '1.33em', marginBottom: '0.25rem' }}>{logo.name}</h3>
@@ -242,7 +242,7 @@ export function PressKit() {
               marginBottom: '1rem',
               overflow: 'hidden'
             }}>
-              <img src={player.path} alt={player.name} width={player.w} height={player.h} style={{ maxHeight: '110%', maxWidth: '100%', objectFit: 'contain' }} />
+              <img src={player.path} alt={player.name} width={player.w} height={player.h} decoding="async" style={{ maxHeight: '110%', maxWidth: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ width: '100%', textAlign: 'left' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
