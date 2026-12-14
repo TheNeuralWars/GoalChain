@@ -268,7 +268,7 @@ export const LayeredNftCard: React.FC<LayeredNftCardProps> = ({
               <span className="player-flag">{getCountryFlag(player.country)}</span>
             </div>
             <div className="bottom-info">
-              <h3 className="player-name-text">{player.name}</h3>
+              <h2 className="player-name-text">{player.name}</h2>
               <div className="player-real-identity">{player.real_name || 'Verified Athlete'}</div>
               <div className="biometric-strip">
                 <span>📏 {player.physical?.h || '1.80m'}</span>

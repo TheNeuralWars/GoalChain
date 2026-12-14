@@ -7,18 +7,20 @@ export function PressKit() {
   const [activeTab, setActiveTab] = usePersistentTab<'all' | 'players' | 'backgrounds' | 'logos'>('presskit-tabs', 'all');
 
   const logos = [
-    { name: 'GoalChain 3D Logo Clean', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/logo_3d_clean.png', desc: 'Transparent 3D render logo' },
-    { name: 'GoalChain Standard SVG', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/logo.svg', desc: 'Vector logo format' },
-    { name: 'Solana Logo', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/solana_logo.png', desc: 'Official Solana partner badge' }
+    { name: 'GoalChain 3D Logo Clean', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/logo_3d_clean.png', desc: 'Transparent 3D render logo', w: 1024, h: 1024 },
+    { name: 'GoalChain Standard SVG', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/logo.svg', desc: 'Vector logo format', w: 100, h: 100 },
+    { name: 'Solana Logo', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/solana_logo.png', desc: 'Solana brand mark', w: 512, h: 512 }
   ];
 
+  // Showcase mirrors the canonical Genesis Squad roster (public/assets/data/players.json)
+  // with art from docs/assets/img/nfts/transparent — names, ids and rarities must match it.
   const players = [
-    { name: 'Lionel Satoshi', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/001_lionel_satoshi.png', rarity: 'MYTHIC' },
-    { name: 'Cristiano Holdaldo', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/157_cristiano_holdaldo.png', rarity: 'MYTHIC' },
-    { name: 'Dibu De-Fi', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/002_dibu_de_fi.png', rarity: 'LEGENDARY' },
-    { name: 'Pedri Protocol', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/106_pedri_p2p.png', rarity: 'RARE' },
-    { name: 'Neymar NFT', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/034_neymar_nft.png', rarity: 'LEGENDARY' },
-    { name: 'Angel Di Merkle', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/006_angel_di_merkle.png', rarity: 'RARE' }
+    { name: 'Lionel Satoshi', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/001_Lionel_Satoshi.png', rarity: 'mythic', w: 864, h: 1152 },
+    { name: 'Cristiano Siu-toshi', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/067_Cristiano_Siu-toshi.png', rarity: 'mythic', w: 864, h: 1152 },
+    { name: 'Dibu DeFi', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/002_Dibu_DeFi.png', rarity: 'epic', w: 864, h: 1152 },
+    { name: 'Pedri Liquidity', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/046_Pedri_Liquidity.png', rarity: 'legendary', w: 864, h: 1152 },
+    { name: 'Neymar NFT', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/034_Neymar_NFT.png', rarity: 'mythic', w: 864, h: 1152 },
+    { name: 'Lautaro Liquidity', path: 'https://raw.githubusercontent.com/TheNeuralWars/GoalChain/main/docs/assets/img/nfts/transparent/006_Lautaro_Liquidity.png', rarity: 'epic', w: 864, h: 1152 }
   ];
 
   const backgrounds = [
@@ -187,10 +189,10 @@ export function PressKit() {
               marginBottom: '1rem',
               padding: '1rem'
             }}>
-              <img src={logo.path} alt={logo.name} style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
+              <img src={logo.path} alt={logo.name} width={logo.w} height={logo.h} style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ width: '100%', textAlign: 'left' }}>
-              <h4 style={{ fontWeight: '700', fontSize: '1rem', marginBottom: '0.25rem' }}>{logo.name}</h4>
+              <h3 style={{ fontWeight: '700', fontSize: '1rem', marginTop: '1.33em', marginBottom: '0.25rem' }}>{logo.name}</h3>
               <p style={{ color: '#64748b', fontSize: '0.85rem', marginBottom: '1rem' }}>{logo.desc}</p>
               <a
                 href={logo.path}
@@ -240,19 +242,19 @@ export function PressKit() {
               marginBottom: '1rem',
               overflow: 'hidden'
             }}>
-              <img src={player.path} alt={player.name} style={{ maxHeight: '110%', maxWidth: '100%', objectFit: 'contain' }} />
+              <img src={player.path} alt={player.name} width={player.w} height={player.h} style={{ maxHeight: '110%', maxWidth: '100%', objectFit: 'contain' }} />
             </div>
             <div style={{ width: '100%', textAlign: 'left' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                <h4 style={{ fontWeight: '700', fontSize: '1rem' }}>{player.name}</h4>
+                <h3 style={{ fontWeight: '700', fontSize: '1rem', margin: '1.33em 0' }}>{player.name}</h3>
                 <span style={{
                   fontSize: '0.7rem',
-                  fontWeight: '700',
+                  fontWeight: 700,
                   padding: '0.15rem 0.4rem',
                   borderRadius: '4px',
-                  background: player.rarity === 'MYTHIC' ? '#f59e0b' : player.rarity === 'LEGENDARY' ? '#a855f7' : '#3b82f6',
+                  background: player.rarity === 'mythic' ? '#b45309' : player.rarity === 'legendary' ? '#7e22ce' : '#1d4ed8',
                   color: '#fff'
-                }}>{player.rarity}</span>
+                }}>{player.rarity.toUpperCase()}</span>
               </div>
               <p style={{ color: '#64748b', fontSize: '0.85rem', marginBottom: '1rem' }}>Transparent custom character render</p>
               <a
@@ -307,7 +309,7 @@ export function PressKit() {
               <video src={bg.path} autoPlay loop muted playsInline style={{ height: '100%', width: '100%', objectFit: 'cover' }} />
             </div>
             <div style={{ width: '100%', textAlign: 'left' }}>
-              <h4 style={{ fontWeight: '700', fontSize: '1rem', marginBottom: '0.25rem' }}>{bg.name}</h4>
+              <h3 style={{ fontWeight: '700', fontSize: '1rem', marginTop: '1.33em', marginBottom: '0.25rem' }}>{bg.name}</h3>
               <p style={{ color: '#64748b', fontSize: '0.85rem', marginBottom: '1rem' }}>{bg.type}</p>
               <a
                 href={bg.path}
