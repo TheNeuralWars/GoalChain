@@ -457,46 +457,52 @@ export function KindleReader({
   const renderChapterContent = (markdownText: string) => {
     const rawParagraphs = markdownText.split('\n\n');
     let validParaCount = 0;
+    // Heading-outline guard (a11y "heading-order"): a rendered heading may drop at
+    // most one level below the previous one. Visual styles stay keyed to the
+    // markdown level, so clamping never changes how the chapter looks.
+    let lastHeadingLevel = 0;
+    const headingStyles: Record<number, React.CSSProperties> = {
+      1: {
+        fontSize: `${fontSize * 1.8}px`,
+        fontWeight: 900,
+        color: activeTheme.accent,
+        marginTop: '1em',
+        marginBottom: '0.4em',
+        lineHeight: 1.25,
+        letterSpacing: '-0.02em',
+        borderBottom: `1px solid ${activeTheme.border}`,
+        paddingBottom: '0.4em',
+      },
+      2: {
+        fontSize: `${fontSize * 1.35}px`,
+        fontWeight: 700,
+        color: activeTheme.text,
+        marginTop: '1.4em',
+        marginBottom: '0.5em',
+      },
+      3: {
+        fontSize: `${fontSize * 1.15}px`,
+        fontWeight: 600,
+        color: activeTheme.muted,
+        marginTop: '1em',
+        marginBottom: '0.4em',
+      },
+    };
 
     return rawParagraphs.map((para, idx) => {
       const trimmed = para.trim();
       if (!trimmed) return null;
 
-      if (trimmed.startsWith('# ')) {
+      const headingMatch = trimmed.match(/^(#{1,3}) /);
+      if (headingMatch) {
+        const mdLevel = headingMatch[1].length;
+        const level = lastHeadingLevel === 0 ? mdLevel : Math.min(mdLevel, lastHeadingLevel + 1);
+        lastHeadingLevel = level;
+        const HeadingTag = `h${level}` as 'h1' | 'h2' | 'h3';
         return (
-          <h1
-            key={idx}
-            style={{
-              fontSize: `${fontSize * 1.8}px`,
-              fontWeight: 900,
-              color: activeTheme.accent,
-              marginTop: '1em',
-              marginBottom: '0.4em',
-              lineHeight: 1.25,
-              letterSpacing: '-0.02em',
-              borderBottom: `1px solid ${activeTheme.border}`,
-              paddingBottom: '0.4em',
-            }}
-          >
-            {trimmed.replace('# ', '')}
-          </h1>
-        );
-      }
-
-      if (trimmed.startsWith('## ')) {
-        return (
-          <h2
-            key={idx}
-            style={{
-              fontSize: `${fontSize * 1.35}px`,
-              fontWeight: 700,
-              color: activeTheme.text,
-              marginTop: '1.4em',
-              marginBottom: '0.5em',
-            }}
-          >
-            {trimmed.replace('## ', '')}
-          </h2>
+          <HeadingTag key={idx} style={headingStyles[mdLevel]}>
+            {trimmed.replace(/^#{1,3} /, '')}
+          </HeadingTag>
         );
       }
 
@@ -516,23 +522,6 @@ export function KindleReader({
           >
             ✦ ✦ ✦
           </div>
-        );
-      }
-
-      if (trimmed.startsWith('### ')) {
-        return (
-          <h3
-            key={idx}
-            style={{
-              fontSize: `${fontSize * 1.15}px`,
-              fontWeight: 600,
-              color: activeTheme.muted,
-              marginTop: '1em',
-              marginBottom: '0.4em',
-            }}
-          >
-            {trimmed.replace('### ', '')}
-          </h3>
         );
       }
 
@@ -684,6 +673,7 @@ export function KindleReader({
           {/* Book Dropdown */}
           <select
             value={selectedBook.id}
+            aria-label="Seleccionar libro"
             onChange={(e) => {
               const b = THE_NEURAL_WARS_BOOKS.find((x) => x.id === e.target.value);
               if (b) {
@@ -962,9 +952,10 @@ export function KindleReader({
             {/* Voice Dropdown for Browser Engine */}
             {ttsEngine === 'browser' && availableVoices.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ fontSize: '0.75rem', color: activeTheme.muted }}>Voz:</span>
+                <span id="kr-voice-label" style={{ fontSize: '0.75rem', color: activeTheme.muted }}>Voz:</span>
                 <select
                   value={selectedVoiceURI}
+                  aria-labelledby="kr-voice-label"
                   onChange={(e) => {
                     setSelectedVoiceURI(e.target.value);
                     if (speechState === 'playing') {

@@ -69,6 +69,7 @@ export const GenesisCollectionGallery: React.FC = () => {
         />
         <select
           value={rarity}
+          aria-label="Filtrar por rareza"
           onChange={(e) => setRarity(e.target.value)}
           style={{ 
             padding: '10px 14px', 

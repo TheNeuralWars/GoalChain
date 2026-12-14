@@ -1720,9 +1720,10 @@ input:checked + .slider-red:before {
   border: 1px solid rgba(20, 241, 149, 0.2);
 }
 
-.welcome-hero h1 {
+.welcome-hero h1,
+.welcome-hero h2 {
   font-size: 2.2rem;
-  margin-bottom: 0.75rem;
+  margin: 0.67em 0 0.75rem;
   line-height: 1.2;
 }
 

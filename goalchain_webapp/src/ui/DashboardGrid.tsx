@@ -20,7 +20,7 @@ export function DashboardGrid() {
       <div className="welcome-hero glass-card portal-fade-in">
         <div className="welcome-hero-content">
           <div className="welcome-hero-badge">🏆 SPORTSFI PROTOCOL V2.0</div>
-          <h1>
+          <h2>
             {user ? (
               <>
                 {t('dashboard_welcome', { avatar: user.avatar, username: user.username })}
@@ -28,7 +28,7 @@ export function DashboardGrid() {
             ) : (
               t('dashboard_welcome_default')
             )}
-          </h1>
+          </h2>
           <p className="welcome-hero-sub">
             {t('dashboard_description')}
           </p>
