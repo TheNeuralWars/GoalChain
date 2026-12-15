@@ -216,3 +216,35 @@
 - **Reverted:** n
 
   - **Post-deploy (live, after merge `b8107e52`):** Vercel `Vercel – goalchain_webapp` success (deployment `Hq3s49ssQ1p4Skus8aZR64yr9Kyz`; `Vercel – goal-chain` success too) — live ~3 min after push. smoke-after.txt: `/sitemap.xml` now `200 application/xml`, 1,201 B, 7 `<loc>` entries (was `text/html` 2,684 B SPA shell); `/` 200 with title "GoalWorld Play — Football Manager on Solana Devnet" + `twitter:site @nicopez`; `/robots.txt` 200 self-referential; `/manifest.json` name "GoalWorld Play"; all 7 sitemap routes + `/llms.txt` 200. Lighthouse live after: perf 88 (run 1) / 93 (run 2, TBT 480 -> 330 ms — run-to-run variance; live-before 89, TBT 460 ms), a11y 100, BP 100, SEO 100 in every run (document-title, meta-description, robots-txt audits pass) — no category regression vs live baseline. goalworld.fun landing untouched — no landing deploy this run. Rollback if ever needed: `git revert -m 1 b8107e52` + push (Vercel redeploys the previous good build `e6658438`-era deployment).
+
+## 2026-12-14 run 20261214T034752Z (backfilled 2026-12-15 from commits + evidence dir — the run merged but never wrote its log entry)
+
+- **What:** Webapp public-route accessibility + press-kit polish pass (PR #966 `d1841f19`, PR #967 `6cda3577`): heading-order fixes (PressKit card headings h4→h3, DashboardGrid welcome h1→h2, LayeredNftCard player name h3→h2, KindleReader markdown renderer clamps heading levels), `select-name` aria-labels (reader book selector, gallery rarity filter, voice selector via visible label), press-kit rarity-pill color-contrast 2.1–4.0:1 → 5.0–7.0:1, explicit width/height on press-kit images (unsized-images), and `decoding="async"` on press-kit images (perf; `loading="lazy"` was tried and reverted — it inflates Lantern-simulated LCP).
+- **Why:** Clear the failing accessibility audit class (heading-order, select-name, color-contrast, unsized-images) on the public routes of play.goalworld.fun.
+- **Commit SHA:** merge `5fe7fe62` (#966) + `0a723254` (#967). Rollback: `git revert -m 1` + push.
+- **Live link:** https://play.goalworld.fun/presskit (also /dashboard, /coleccion, /reader)
+- **QA evidence:** /data/work/autoimprove/evidence/20261214T034752Z/ — build3.txt/tests2.txt exit 0; live-after Lighthouse: /coleccion /dashboard /presskit /reader all a11y 100; screenshots live-before/after per page.
+- **Reverted:** n
+
+## 2026-12-15 run 20261215T034752Z
+
+- **What:** Lazy-loaded Puter.js on the reader with a single-injection singleton loader. `KindleReader.tsx` injected `https://js.puter.com/v2/` (~175 KB, ~87% unused — the top unused-JS item on `/reader`) on every mount for the opt-in AI neural voice; the `window.puter` guard did not prevent a second injection when the component remounted while the first script was still loading, and running puter.js twice re-defines the `puter-dialog` custom element (uncaught `NotSupportedError` — the intermittent best-practices 96 on `/reader`; a live Chromium check this run showed **2 puter script tags on a plain /reader load**). Shipped: a module-level `loadPuterScript()` singleton (one `<script data-gw-puter>` tag, shared promise, 6 s timeout → browser-TTS fallback), called only when the listener opens the audio panel with the AI engine selected and awaited before the first AI playback (plus a cancel check after the await and `setIsTtsLoading` cleanup on fallback). Reading a chapter now downloads no puter code at all.
+
+- **Why:** `/reader` is the "Read Fractured Code — free" funnel endpoint. Every reader visit paid ~175 KB of third-party JS that is only needed for an optional voice feature (unused-JS est. savings 158 KB, the largest single item on the page), and the double-injection produced a real uncaught error in production.
+
+- **Commit SHA:** merge `03431afa` (PR #968, feature `a824a109`, `auto/improve-20261215T034752Z`). Pre-merge `origin/main` SHA (rollback point): `0a723254`. Webapp rollback: `git revert -m 1 03431afa` + push (Vercel redeploys the previous good build).
+
+- **Live link:** https://play.goalworld.fun/reader
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261215T034752Z/
+  - build.txt: exit 0 (`tsc && vite build`)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), `tsc --noEmit` clean, 9/9 static checks (single injection guard, no eager mount-time injection, preload gated on audio panel + AI engine, loader awaited before AI playback, browser fallback preserved, timeout guard)
+  - runtime-check.txt (preview, Chromium): exit 0, 7/7 — 0 puter tags on plain load; exactly 1 tag after opening the audio panel; still exactly 1 after SPA remount churn while loading; `window.puter.ai.txt2speech` available; zero `puter-dialog` double-define errors (known /_vercel/ local-preview artifact excluded and noted)
+  - runtime-check-live.txt (live after deploy): exit 0, 7/7 — same results on production
+  - linkcheck.txt: PASS — link surface unchanged (JS behavior only; no URLs added/removed; `js.puter.com/v2/` resolves 200 as before)
+  - smoke-before.txt / smoke-after.txt: `/reader`, `/`, `/sitemap.xml` all HTTP 200 with correct titles; live bundle went `KindleReader-EZ2DcwbR.js` → `KindleReader-bu1pnOMS.js` (gwPuter marker present, old `document.head.appendChild` eager pattern gone)
+  - Visual: `live-before-reader.png` vs `preview-after-reader.png` pixel-identical (0.016% differing pixels in one 34×37 px AA-noise region); `live-after-reader.png` renders the chapter (6,719 chars) with 0 puter tags
+  - Lighthouse `/reader` live BEFORE: perf 73, a11y 100, BP 100, SEO 100, LCP 5.2 s, TBT 340 ms (12-14 runs saw intermittent BP 96 from the puter-dialog error)
+  - Lighthouse `/reader` preview AFTER (2 runs): perf 77/79, a11y 100, BP 96, SEO 100, LCP 4.6–4.7 s, TBT 260–300 ms — BP 96 = the known local-preview-only `/_vercel/insights/script.js` artifact (documented in the 2026-12-12/13 runs; live serves the real script)
+  - Lighthouse `/reader` live AFTER: perf 84, a11y 100, BP 100, SEO 100, LCP 4.1 s, TBT 190 ms, zero puter requests on load, zero console errors — every category equal or better vs live baseline
+- **Reverted:** n
