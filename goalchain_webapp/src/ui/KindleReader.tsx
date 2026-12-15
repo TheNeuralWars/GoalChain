@@ -4,6 +4,49 @@ import { THE_NEURAL_WARS_BOOKS, BookData, ChapterData } from './booksData';
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
 
+// Puter.js powers the optional AI neural voice (puter.ai.txt2speech). It weighs
+// ~175 KB and is only needed if the listener picks the AI engine, so it is loaded
+// on demand and at most once per page: a single <script data-gw-puter> tag shared
+// by every mount (the reader can mount twice — route + portal tab — and two live
+// tags make puter.js re-run customElements.define('puter-dialog') and throw).
+let puterScriptPromise: Promise<boolean> | null = null;
+
+function loadPuterScript(timeoutMs = 6000): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if ((window as any).puter) return Promise.resolve(true);
+  if (puterScriptPromise) return puterScriptPromise;
+  puterScriptPromise = new Promise<boolean>((resolve) => {
+    const head =
+      document.head || document.getElementsByTagName('head')[0] || document.documentElement;
+    const existing = head.querySelector<HTMLScriptElement>('script[data-gw-puter]');
+    const timer = window.setTimeout(() => settle(Boolean((window as any).puter)), timeoutMs);
+    function settle(ok: boolean) {
+      window.clearTimeout(timer);
+      if (!ok) puterScriptPromise = null; // allow a later retry
+      resolve(ok);
+    }
+    const onLoad = () => settle(Boolean((window as any).puter));
+    const onError = () => {
+      existing?.remove();
+      settle(false);
+    };
+    if (existing) {
+      // Another mount already injected the tag; wait for it instead of adding a copy.
+      existing.addEventListener('load', onLoad, { once: true });
+      existing.addEventListener('error', onError, { once: true });
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://js.puter.com/v2/';
+      script.async = true;
+      script.dataset.gwPuter = '1';
+      script.addEventListener('load', onLoad, { once: true });
+      script.addEventListener('error', onError, { once: true });
+      head.appendChild(script);
+    }
+  });
+  return puterScriptPromise;
+}
+
 interface KindleReaderProps {
   initialBookId?: string;
   initialChapterIndex?: number;
@@ -71,15 +114,13 @@ export function KindleReader({
     if (savedSize) setFontSize(Number(savedSize));
   }, []);
 
-  // Dynamically load Puter.js if available
+  // Preload Puter.js only when the listener opens the audio panel with the AI
+  // engine selected — reading a chapter never pays the 175 KB download.
   useEffect(() => {
-    if (typeof window !== 'undefined' && !(window as any).puter) {
-      const script = document.createElement('script');
-      script.src = 'https://js.puter.com/v2/';
-      script.async = true;
-      document.head.appendChild(script);
+    if (isAudioOpen && ttsEngine === 'ai') {
+      void loadPuterScript();
     }
-  }, []);
+  }, [isAudioOpen, ttsEngine]);
 
   // Populate SpeechSynthesis Voices
   useEffect(() => {
@@ -215,8 +256,12 @@ export function KindleReader({
         .replace(/—/g, ' ')
         .trim();
 
+      // AI engine: make sure Puter.js is available (it is fetched on demand) and
+      // fall back to the browser engine if it cannot be loaded in time.
+      const puterReady = ttsEngine === 'ai' ? await loadPuterScript() : false;
+      if (isCanceledRef.current) return;
       const puterObj = (window as any).puter;
-      if (puterObj && puterObj.ai && puterObj.ai.txt2speech && ttsEngine === 'ai') {
+      if (puterReady && puterObj && puterObj.ai && puterObj.ai.txt2speech) {
         try {
           setIsTtsLoading(true);
           const voiceModel = currentLang === 'es' ? 'es-ES-AlvaroNeural' : 'en-US-JennyNeural';
@@ -249,6 +294,7 @@ export function KindleReader({
       }
 
       // Browser Fallback
+      setIsTtsLoading(false);
       playWithBrowser(index);
     };
 
