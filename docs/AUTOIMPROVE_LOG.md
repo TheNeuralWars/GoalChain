@@ -248,3 +248,29 @@
   - Lighthouse `/reader` preview AFTER (2 runs): perf 77/79, a11y 100, BP 96, SEO 100, LCP 4.6–4.7 s, TBT 260–300 ms — BP 96 = the known local-preview-only `/_vercel/insights/script.js` artifact (documented in the 2026-12-12/13 runs; live serves the real script)
   - Lighthouse `/reader` live AFTER: perf 84, a11y 100, BP 100, SEO 100, LCP 4.1 s, TBT 190 ms, zero puter requests on load, zero console errors — every category equal or better vs live baseline
 - **Reverted:** n
+
+## 2026-12-16 run 20261216T034707Z
+
+- **What:** Split the reader's 365 kB `booksData.ts` chapter corpus out of the `/reader` critical chunk. The whole two-book text (70 chapters, ES+EN) was bundled inline into `KindleReader-*.js` (368 kB raw / 141 kB gzip — the largest non-Solana chunk in the app), and since the LCP `<h1>` renders from the chapter markdown, every reader visit downloaded the entire corpus before first paint. Shipped: metadata-only `booksData.ts` (20.7 kB — ids/titles/readTime/wordCount/audioTrack), 70 per-(book, language, chapter) lazy content modules under `src/ui/booksContent/` (2–13 kB each) with a cached typed loader (`loadChapterContent` / `prefetchChapterContent`), `KindleReader` merging text in when the chapter chunk lands (Loading state + stale-response guard), adjacent-chapter prefetch at idle for instant page turns, and body + chapter-end nav painted together. The body/nav-together detail was forced by QA: the first preview run regressed CLS 0 → 0.284 because the mounted end-nav ("Siguiente Capítulo ▶") got pushed down when the text painted; gating the whole body region on content-ready fixed it (CLS 0 confirmed before merge).
+
+- **Why:** `/reader` is the "Read Fractured Code — free" funnel endpoint. It paid 141 kB gzip (est. 300+ kB of the 368 kB chunk unused on first paint — only one chapter is ever shown) and LCP 4.1 s gated on it. The split also removes the double-injection-era weight class: the reader bundle is now 42 kB raw / 10.9 kB gzip (−92% gzip) + one 2–13 kB chapter chunk per chapter actually read.
+
+- **Commit SHA:** merge `ab72a115` (feature `5c8522b8`, `auto/improve-20261216T034707Z`, PR #970). Pre-merge `origin/main` SHA (rollback point): `90baff30`. Webapp rollback: `git revert -m 1 ab72a115` + push (Vercel redeploys the previous good build).
+
+- **Live link:** https://play.goalworld.fun/reader
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261216T034707Z/
+  - build.txt: exit 0 (`tsc && vite build`; two passes — second after the CLS fix)
+  - tests.txt / static-checks.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), 12/12 static checks (metadata carries 0 content fields; 70 loader entries 17/17/18/18 per book|lang; loader imports all resolve; metadata chapter ids == loader ids; the 2 known content consumers merge correctly)
+  - Content fidelity: 70/70 chapters byte-identical to the pre-split artifact (333,058 content bytes; book-level + chapter metadata rows identical)
+  - runtime-check.txt (vite preview + headless Chromium): 13/13 — h1 + body render from lazy chunk; ch-0-es fetched on load, ch-1-es prefetched at idle; page turn + ES→EN switch fetch their own chunks and render; zero console errors / zero unexpected 404s (only the documented local-preview `/_vercel/insights/script.js` artifact)
+  - runtime-check-live.txt (production after deploy): 13/13 — same results live
+  - linkcheck.txt: PASS — link surface unchanged (chapter content byte-identical)
+  - smoke-before.txt / smoke-after.txt: `/reader`, `/`, `/sitemap.xml`, `/no-such-page` all HTTP 200; live main bundle `index-BuRL4rG5.js` → `index-CDqN48WE.js`; live reader chunk `KindleReader-bu1pnOMS.js` (375 kB) → `KindleReader-GiC3Kodk.js` (42,569 B); live chapter chunk `the-neural-wars-book-1-es-ch-0-BIwR5k6l.js` 200 (6,854 B) with the real chapter text
+  - Lighthouse `/reader` live BEFORE (baseline): perf 80, a11y 100, BP 100, SEO 100, LCP 4.1 s, TBT 330 ms, CLS 0, unused-JS 113 KiB
+  - Lighthouse preview AFTER (pre-merge, 2 runs after the CLS fix): perf 87/90, a11y 100, SEO 100, LCP 3.1 s, TBT 240–290 ms, CLS 0 (BP 96 = the known local-preview-only `/_vercel/insights/script.js` artifact, documented in the 2026-12-12/13/15 runs)
+  - Lighthouse `/reader` live AFTER (2 runs): perf 89/86, a11y 100, BP 100, SEO 100, LCP 3.2/3.5 s, TBT 240/270 ms, CLS 0 — every category equal or better vs the live baseline; unused-JS remains the wallet-stack idle warm-up (unchanged this run)
+
+- **Reverted:** n
+
+- **Proposal for a future run (not done here):** the wallet stack idle warm-up (`WalletGateProvider` `prefetchOnIdle`, auto-improve 2026-11-21) pulls `solana-core` + `wallet-adapter` (~161 kB gzip, 113 kB unused per Lighthouse) plus the wallet-adapter UI's Google-Fonts DM Sans (37 kB woff2) on EVERY page, including `/reader`. It was added deliberately to fix a click-swallowing provider-swap remount, so it should not be simply removed: a candidate fix is to skip the warm-up on routes with no wallet surface or re-time it to user intent while keeping the remount-before-interaction guarantee.
