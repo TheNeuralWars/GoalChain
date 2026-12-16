@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { THE_NEURAL_WARS_BOOKS, BookData, ChapterData } from './booksData';
+import { THE_NEURAL_WARS_BOOKS, BookData, ChapterData, LoadedChapter } from './booksData';
+import { loadChapterContent, prefetchChapterContent } from './booksContent';
+import { prefetchOnIdle } from './routeChunk';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
@@ -102,7 +104,50 @@ export function KindleReader({
   const [scrollProgress, setScrollProgress] = useState<number>(0);
 
   const chapters = selectedBook.chapters[currentLang] || selectedBook.chapters.es;
-  const currentChapter: ChapterData = chapters[currentChapterIndex] || chapters[0];
+  const currentChapterMeta: ChapterData = chapters[currentChapterIndex] || chapters[0];
+  // Chapter TEXT lives in per-chapter lazy chunks (see ./booksContent) so the
+  // reader bundle itself stays tiny and paints the shell immediately; the text
+  // is merged in below once its chunk has loaded.
+  const [chapterContent, setChapterContent] = useState<string>('');
+  const [isContentLoading, setIsContentLoading] = useState<boolean>(true);
+  const currentChapter: LoadedChapter = { ...currentChapterMeta, content: chapterContent };
+
+  // Fetch the current chapter's text whenever the book, language or chapter
+  // changes. A stale response never overwrites a newer selection.
+  useEffect(() => {
+    let alive = true;
+    setIsContentLoading(true);
+    setChapterContent('');
+    loadChapterContent(selectedBook.id, currentLang, currentChapterMeta.id)
+      .then((text) => {
+        if (!alive) return;
+        setChapterContent(text);
+        setIsContentLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setIsContentLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBook.id, currentLang, currentChapterMeta.id]);
+
+  // Warm the neighbouring chapters on idle so page turns feel instant.
+  useEffect(() => {
+    prefetchOnIdle(
+      [-1, 1].map((delta) => {
+        const neighbour = chapters[currentChapterIndex + delta];
+        return {
+          prefetch: () => {
+            if (neighbour) prefetchChapterContent(selectedBook.id, currentLang, neighbour.id);
+          },
+        };
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBook.id, currentLang, currentChapterIndex, chapters]);
 
   // Restore preferences from localStorage
   useEffect(() => {
@@ -1297,8 +1342,20 @@ export function KindleReader({
             </div>
           </div>
 
-          {/* Render Chapter Body */}
-          {renderChapterContent(currentChapter.content)}
+          {/* Render Chapter Body (text arrives in a lazy chunk per chapter) */}
+          {isContentLoading ? (
+            <p
+              role="status"
+              style={{ color: activeTheme.muted, textAlign: 'center', padding: '2rem 0' }}
+            >
+              Loading chapter…
+            </p>
+          ) : (
+            // Body + end navigation paint together once the chapter's content
+            // chunk lands — mounting the nav before the text would push it down
+            // and register a layout shift (CLS).
+            <>
+              {renderChapterContent(currentChapter.content)}
 
           {/* Chapter End Navigation Buttons */}
           <div
@@ -1355,6 +1412,8 @@ export function KindleReader({
               </div>
             )}
           </div>
+            </>
+          )}
         </article>
       </main>
     </div>
