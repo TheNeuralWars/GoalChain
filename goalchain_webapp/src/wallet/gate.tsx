@@ -9,7 +9,9 @@ import React, {
 } from 'react';
 
 import { prefetchOnIdle } from '../ui/routeChunk';
+import { isWalletFreeRoute } from './warmupPolicy';
 import { ScrollRestore } from '../ui/tabMemory';
+import { useLocation } from 'react-router-dom';
 
 /**
  * Wallet gate — the only wallet-related module in the eager bundle.
@@ -37,6 +39,12 @@ export interface WalletGateState {
   stackReady: boolean;
   /** Load the wallet chunk if not loaded yet. Idempotent, safe to call often. */
   ensure: () => void;
+  /**
+   * Warm the wallet chunk WITHOUT flipping `status` (the route-aware idle
+   * warm-up uses this; a later ensure()/openModal() keeps working unchanged).
+   * Idempotent, safe to call often.
+   */
+  warmup: () => void;
   /** Open the wallet picker modal (loads the wallet stack on first call). */
   openModal: () => void;
 }
@@ -86,6 +94,21 @@ export function WalletGateProvider({ children }: { children: React.ReactNode }) 
       });
   }, []);
 
+  // Warm the stack without flipping `status`: used by the route-aware idle
+  // warm-up (WalletGateBridge). Same import as ensure() — the module cache
+  // dedupes concurrent/repeated calls; a later ensure()/openModal() is a no-op
+  // once the stack is registered.
+  const warmup = useCallback(() => {
+    if (statusRef.current !== 'idle') return;
+    import('./WalletProviders')
+      .then(() => {
+        setStackReady(true);
+      })
+      .catch(() => {
+        /* offline blip: stay idle; a later hover/click retries via ensure() */
+      });
+  }, []);
+
   const openModal = useCallback(() => {
     if (openerRef.current) {
       openerRef.current();
@@ -122,35 +145,13 @@ export function WalletGateProvider({ children }: { children: React.ReactNode }) 
       connected: walletState.connected,
       stackReady,
       ensure,
+      warmup,
       openModal,
       register,
       publishWalletState,
     }),
-    [status, walletState, stackReady, ensure, openModal, register, publishWalletState],
+    [status, walletState, stackReady, ensure, warmup, openModal, register, publishWalletState],
   );
-
-  // Warm the wallet stack once the browser is idle (auto-improve 2026-11-21).
-  // The provider tree swap is a one-time full app remount (see
-  // WalletGateBridge) — routing it to idle time means it happens before the
-  // user interacts, so no click is ever swallowed and no UI state is lost.
-  // Idle timing keeps the download out of the critical phase (same lesson as
-  // routeChunk's prefetchOnIdle: eager-at-boot measurably delays FCP/LCP);
-  // `timeoutMs` guarantees the warm-up even on pages that stay busy.
-  useEffect(() => {
-    prefetchOnIdle([
-      {
-        prefetch: () => {
-          import('./WalletProviders')
-            .then(() => {
-              setStackReady(true);
-            })
-            .catch(() => {
-              /* offline blip: stay idle; a later hover/click retries via ensure() */
-            });
-        },
-      },
-    ]);
-  }, []);
 
   return <WalletGateContext.Provider value={value}>{children}</WalletGateContext.Provider>;
 }
@@ -211,13 +212,29 @@ export function WalletRequired({
  *      (null) would blank the whole app, and the remount would land
  *      mid-interaction, swallowing the click that triggered the wallet load
  *      (observed as "Market tab needs a second click on first visit").
- *   2. The provider warms the chunk at idle (prefetchOnIdle), so the swap —
- *      and with it the one remount — happens before user interaction.
+ *   2. On wallet-relevant routes the bridge warms the chunk at idle
+ *      (prefetchOnIdle, auto-improve 2026-11-21, route-scoped 2026-12-18), so
+ *      the swap — and with it the one remount — happens before user
+ *      interaction. Wallet-free routes (reader/studio/presskit — see
+ *      wallet/warmupPolicy.ts) skip the warm-up entirely and load the stack
+ *      only on wallet intent (Connect hover/focus/click, or a <WalletRequired>
+ *      panel mounting).
  * Portal sub-tabs are additionally session-sticky (ui/tabMemory.ts) so no tab
  * selection is ever lost to the remount.
  */
 export function WalletGateBridge({ children }: { children: React.ReactNode }) {
   const gate = useWalletGate();
+  const { pathname } = useLocation();
+
+  // Route-aware idle warm-up (see the NOTE above). Re-evaluated on SPA
+  // navigation: entering a wallet-relevant route starts the warm-up at idle,
+  // exactly like a direct entry to that route; wallet-free routes stay clean.
+  // prefetchOnIdle/gate.warmup are idempotent, so repeat visits are no-ops.
+  useEffect(() => {
+    if (isWalletFreeRoute(pathname)) return;
+    prefetchOnIdle([{ prefetch: gate.warmup }]);
+  }, [pathname, gate.warmup]);
+
   if (!gate.stackReady) return <>{children}</>;
   return (
     <React.Suspense fallback={null}>
