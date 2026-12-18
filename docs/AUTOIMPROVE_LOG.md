@@ -274,3 +274,34 @@
 - **Reverted:** n
 
 - **Proposal for a future run (not done here):** the wallet stack idle warm-up (`WalletGateProvider` `prefetchOnIdle`, auto-improve 2026-11-21) pulls `solana-core` + `wallet-adapter` (~161 kB gzip, 113 kB unused per Lighthouse) plus the wallet-adapter UI's Google-Fonts DM Sans (37 kB woff2) on EVERY page, including `/reader`. It was added deliberately to fix a click-swallowing provider-swap remount, so it should not be simply removed: a candidate fix is to skip the warm-up on routes with no wallet surface or re-time it to user intent while keeping the remount-before-interaction guarantee.
+
+## 2026-12-18 run 20261218T034752Z
+
+- **What:** Scoped the wallet-stack idle warm-up to wallet-relevant routes (the follow-up proposal recorded by the 2026-12-16 run). The lazy `WalletProviders` stack (solana-core 418 kB raw / 121 kB gzip + wallet-adapter 137 kB / 44 kB gzip + the wallet-adapter UI's Google-Fonts DM Sans CSS + a 37 kB woff2) was warmed at idle on EVERY route (auto-improve 2026-11-21). Measured on live before this run: a plain `/reader`, `/presskit` or `/studio` visit downloaded all 4–5 wallet requests with zero interaction — pure waste on the reading/media surfaces whose content modules import no wallet APIs. Shipped: `src/wallet/warmupPolicy.ts` (pure route policy — `/reader*`, `/read`, `/studio`, `/editorial`, `/presskit` are wallet-free; unknown routes keep today's warm behavior as the safe default), `gate.tsx` gains a `warmup()` API (loads the stack WITHOUT flipping `status`) and the idle warm-up moved from the boot-time provider effect into the router-aware `WalletGateBridge`, re-evaluated on SPA navigation and gated on the policy. The 2026-11-21 remount-before-interaction guarantee is kept on wallet-relevant routes; wallet-free routes load the stack only on wallet intent (Connect hover/focus preload or click with queue-and-replay modal, or a `<WalletRequired>` panel mounting `ensure()`). Added a durable check `npm run check:wallet-warmup` (policy unit tests + static wiring guards, 33 checks).
+
+- **Why:** `/reader` is the "Read Fractured Code — free" funnel endpoint and `/presskit` is the media surface; both (and `/studio`) paid ~200 kB of third-party JS + a Google-Fonts round-trip per visit for a header Connect button no reader touches. Bonus: the one-time full-app provider remount (2026-11-21 swap) no longer fires at all on reading sessions.
+
+- **Commit SHA:** merge `c453c8c7` (feature `677624e9`, `auto/improve-20261218T034752Z`, PR #972). Pre-merge `origin/main` SHA (rollback point): `417a74b2`. Webapp rollback: `git revert -m 1 c453c8c7` + push (Vercel redeploys the previous good build). Landing untouched — no landing deploy this run.
+
+- **Live link:** https://play.goalworld.fun/reader (also `/presskit`, `/studio`)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261218T034752Z/
+  - build.txt: exit 0 (`tsc && vite build`)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), `check:wallet-warmup` 33/33 (policy cases + wiring guards; note included on the one intermediate check-script iteration that failed on a comment match, fixed before the green run)
+  - linkcheck.txt: PASS — 0 new URLs in the diff, link surface unchanged, touched routes 200 live after deploy
+  - smoke-before.txt / smoke-after.txt: `/reader`, `/`, `/presskit`, `/sitemap.xml`, `/no-such-page` all HTTP 200 before and after; live main bundle `index-CDqN48WE.js` → `index-Ds5cU7La.js`, wallet chunk `WalletProviders-D-w1vitc.js` → `WalletProviders-CyrJrxM5.js` (still lazy)
+  - Runtime probes (headless Chromium via CDP, `wallet-probe.mjs`, saved per scenario baseline/preview/live):
+    - live BEFORE: `/reader`, `/presskit`, `/studio` each downloaded 4 wallet-stack requests at idle with zero interaction (WalletProviders + wallet-adapter JS + wallet-adapter CSS + DM Sans Google-Fonts CSS; the 37 kB gstatic woff2 follows)
+    - live AFTER: `/reader`, `/presskit`, `/studio` plain loads = **0 wallet requests**, 0 console/page errors, 0 unexpected 404s
+    - one-click Connect on `/reader` (no hover, touch-like): wallet modal opens (`modalVisible: true`), stack loads on demand (6 requests) — queue-and-replay flow works without the warm-up
+    - `/estadio` plain load still warms the stack at idle (5 requests incl. the woff2) — guarantee preserved on wallet-relevant routes
+    - SPA nav `/reader` → `/club` loads the stack on the wallet route and renders "My Club & Manager"
+    - preview runs show the documented local-preview-only `/_vercel/insights/script.js` SyntaxError artifact (Vercel injects the real script on deploys; live runs show 0 page errors)
+  - Lighthouse `/reader` live BEFORE (baseline): perf 92, a11y 100, BP 100, SEO 100, FCP 1.0 s, LCP 2.6 s, TBT 250 ms, CLS 0
+  - Lighthouse `/reader` preview AFTER (2 runs, pre-merge): perf 96/93, a11y 100, SEO 100, LCP 2.8–3.0 s, TBT 40–150 ms, CLS 0 (BP 96 = the local-preview `/_vercel/insights` artifact)
+  - Lighthouse `/reader` live AFTER (2 runs): perf 96/99, a11y 100, BP 100, SEO 100, FCP 0.9–1.0 s, LCP 2.3–2.4 s, TBT 40–150 ms, CLS 0 — every category equal or better vs baseline
+  - Lighthouse `/presskit` live BEFORE→AFTER: perf 63→71, a11y 100, BP 100, SEO 100 (unchanged), TBT 490→250 ms; LCP 75.5→74.6 s is a pre-existing page characteristic (late LCP element), unchanged by this run
+  - Lighthouse network accounting `/reader`: 21→15 requests, wallet-related transfer 0 (before: the 37 kB DM Sans woff2 + Google-Fonts CSS + 3 lazy chunks)
+  - Visual: `runtime-check-reader-plain-preview.png` vs `runtime-baseline-reader-live.png` — layout pixel-equivalent; only difference is the header button label ("Connect Wallet" pre-stack vs the post-warm-up wallet-adapter "Select Wallet"), same one-click flow verified
+
+- **Reverted:** n
