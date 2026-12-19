@@ -305,3 +305,30 @@
   - Visual: `runtime-check-reader-plain-preview.png` vs `runtime-baseline-reader-live.png` — layout pixel-equivalent; only difference is the header button label ("Connect Wallet" pre-stack vs the post-warm-up wallet-adapter "Select Wallet"), same one-click flow verified
 
 - **Reverted:** n
+
+## 2026-12-19 run 20261219T034752Z
+
+- **What:** Stopped `/presskit` from downloading ~17 MB of eager gallery media. The page renders ~140 px preview cards but fetched every full-resolution original from `raw.githubusercontent.com` on load: 6 autoplaying background/stadium MP4s (~12 MB) plus 9 large PNGs (~3.4 MB) — measured 16.9 MB per visit. On simulated throttling the LCP element became connection-bound and wildly unstable (live Lighthouse this run: LCP 74.7 s in 2 of 3 baseline runs; the 2026-12-18 run recorded the same 75.5 s "late LCP" pathology and left it as pre-existing). Shipped: 15 small same-origin previews in `/assets/presskit/` (194 KB total — webp thumbs for the 6 players/3 logos, webp poster frames for the 6 loops) generated reproducibly by `goalchain_webapp/scripts/gen-presskit-thumbs.sh` (PIL + ffmpeg from the canonical `docs/assets` sources); `LoopVideo` renders each background loop as poster + `preload="none"` with the MP4 streaming only while the card is on screen (IntersectionObserver play/pause — the loops still animate when scrolled into view); the 15 Download buttons keep the full-resolution originals unchanged. Added a durable gate `npm run check:presskit` (27 checks: asset existence/weights, no eager media, viewport-gated playback, full-res download links preserved, sized `<img>` per the 2026-12-14 CLS lesson).
+
+- **Why:** `/presskit` is the creator/media surface (the "Clipper & Creator Resources" funnel). Every visit burned 16.5 MB of page weight and saturated the connection with 6 cross-origin MP4s nobody had scrolled to, making LCP flip between 2 s and 75 s run to run — and costing mobile users real data. Also fixes the fragility of preview rendering depending on raw.githubusercontent availability/latency.
+
+- **Commit SHA:** merge `f22fdde5` (feature `7e1fd4a6`, `auto/improve-20261219T034752Z`, PR #974). Pre-merge `origin/main` SHA (rollback point): `b02f77a1`. Webapp rollback: `git revert -m 1 f22fdde5` + push (Vercel redeploys the previous good build). Landing untouched — no landing deploy this run.
+
+- **Live link:** https://play.goalworld.fun/presskit
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261219T034752Z/
+  - build.txt: exit 0 (`tsc && vite build`)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), `check:wallet-warmup` 33/33, `check:presskit` 27/27 (note included: two intermediate check-script iterations failed on my own expectation counts — 15 full-res URLs not 12, 3 source `href` maps not 15 runtime links — script fixed before the green run; no product code involved)
+  - linkcheck.txt: PASS 22/22 — 6 full-res download samples 206, ZIP CTA 206, all 15 new preview URLs 200; download surface unchanged
+  - smoke-before.txt (live, pre-deploy): `/presskit`, `/`, `/sitemap.xml` all 200
+  - smoke-after.txt (live, post-deploy): `/presskit`, `/`, `/sitemap.xml`, `/no-such-page` all 200; sample preview assets live 200 with exact byte sizes
+  - Runtime probes (headless Chromium via CDP, `presskit-probe.mjs`, baseline/preview/live):
+    - live BEFORE (baseline): phase-1 load fetched 8 MP4 requests + 9 full-res PNGs, 0 preview assets, all 6 videos autoplaying off-screen
+    - preview AFTER: phase-1 load = 0 MP4, 0 full-res, 15 preview assets; scroll to loops → MP4s stream on demand (10 requests), 6/6 videos with posters + `preload="none"` playing in view; 15 download links intact; only the documented local-preview `/_vercel/insights/script.js` 404 artifact
+    - live AFTER: same as preview — 0 MP4 / 0 full-res on load, 15 previews, loops stream on scroll, 0 console errors, 0 page errors, 0 unexpected 404s
+  - Visual: `runtime-check-presskit-preview-top.png` (hero, tabs, logo thumbs render) and `runtime-check-presskit-preview.png` (all 6 loop cards show poster frames, no blank boxes); `runtime-baseline-presskit-live.png` is the pre-change live reference
+  - Lighthouse `/presskit` live BEFORE (3 runs): perf 97/74/70, LCP 2.2/74.7/74.7 s, TBT 150–270 ms, CLS 0, page weight ~16.5 MB (the 2-of-3 LCP pathology)
+  - Lighthouse `/presskit` preview AFTER (2 runs, pre-merge): perf 94/94, LCP 3.2/3.2 s, TBT 30–40 ms, CLS 0, a11y 100, SEO 100 (BP 96 = the known local-preview-only `/_vercel/insights/script.js` artifact, documented in the 2026-12-12/13/15/16/18 runs)
+  - Lighthouse `/presskit` live AFTER (2 runs): perf 98/94, LCP 2.1/2.6 s, TBT 140/190 ms, CLS 0, BP 100, a11y 100, SEO 100 — the 74.7 s LCP pathology is gone run over run; page weight 16,507 KiB → 449 KiB (−97%); no category regressed vs the live baseline
+
+- **Reverted:** n
