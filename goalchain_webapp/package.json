@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
     "check:wallet-warmup": "node scripts/check-wallet-warmup.mjs",
+    "check:presskit": "node scripts/check-presskit-assets.mjs",
     "smoke:devnet": "bash scripts/smoke-devnet.sh"
   },
   "dependencies": {
