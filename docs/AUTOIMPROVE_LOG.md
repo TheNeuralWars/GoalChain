@@ -332,3 +332,27 @@
   - Lighthouse `/presskit` live AFTER (2 runs): perf 98/94, LCP 2.1/2.6 s, TBT 140/190 ms, CLS 0, BP 100, a11y 100, SEO 100 — the 74.7 s LCP pathology is gone run over run; page weight 16,507 KiB → 449 KiB (−97%); no category regressed vs the live baseline
 
 - **Reverted:** n
+
+## 2026-12-20 run 20261220T034752Z
+
+- **What:** Per-route static head-meta shells for the public routes of play.goalworld.fun. Until now every route was served the identical 2,907 B HTML shell — `<title>`, meta description, og:/twitter: tags and og:url all said the home page (there was no `rel=canonical` anywhere) — so a shared /reader or /presskit link unfurled with the home card on X/Discord/Slack/Telegram (none of them execute the SPA) and all 7 sitemap routes had one generic search snippet. Shipped: `src/seo/routeMeta.json` (single honest English copy table for the 7 public routes), `scripts/gen-route-shells.mjs` (runs after `vite build`; emits `dist/<route>.html` shells from the built index.html with per-route title/description/og/twitter + canonical, keeps the SPA bootstrap body untouched, fails hard on drift), `vercel.json` exact rewrites `/estadio|/club|/coleccion|/dashboard|/reader|/presskit` → their `.html` shells ahead of the SPA catch-all (the filesystem serves the `.html` twin URLs directly), `src/seo/routeSeo.ts` + `RouteSeoEffects` in `App.tsx` (document.title follows the route on SPA navigation; direct loads of `.html` twin URLs redirect to the clean route — `/classic-dashboard.html` explicitly untouched), `scripts/serve-dist.mjs` (production-equivalent local routing for QA: filesystem → vercel.json rewrites → SPA catch-all, with a no-op stub for the production-injected `/_vercel/insights/script.js`), and a durable gate `npm run check:route-meta` (123 checks: sitemap↔table parity, English-only copy + snippet budgets, home meta ↔ index.html drift guard, vercel rewrite wiring/order, shell output, runtime routing incl. twin URLs and today's unchanged soft-200 for unknown paths).
+
+- **Why:** `/reader` ("Read Fractured Code — free") and `/presskit` ("Clipper & Creator Kit") are the growth funnel endpoints; shares of them advertised the generic home card and search saw 7 URLs with identical generic snippets. Copy is honest-only — every description keeps the "demo on Solana Devnet — no real funds" framing; no invented figures or claims.
+
+- **Commit SHA:** merge `9be15e07` (feature `43243117`, `auto/improve-20261220T034752Z`, PR #976). Pre-merge `origin/main` SHA (rollback point): `53e3f801`. Webapp rollback: `git revert -m 1 9be15e07` + push (Vercel redeploys the previous good build). Landing untouched — no landing deploy this run.
+
+- **Live link:** https://play.goalworld.fun/reader (also /presskit, /estadio, /club, /coleccion, /dashboard)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261220T034752Z/
+  - build.txt: exit 0 (`tsc && vite build && gen-route-shells`; 7 shells generated)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), `check:wallet-warmup` 33/33, `check:presskit` 27/27, `check:route-meta` 123/123 (note included: the first preview probe run flagged 4 "Unexpected token '<'" page errors — root-caused as the documented local-preview `/_vercel/insights` artifact, not product code; fixed properly in the QA server (no-op JS stub for `/_vercel/*`) and in the probe (errors attributed by URL) before the green run)
+  - Runtime probes (headless Chromium via CDP, `route-meta-probe.mjs`): preview 14/14 and live-after 14/14 — per-route document.title, canonical + og:title served at the clean URLs, `/reader.html` → `/reader` SPA redirect, SPA nav `/` → `/club` updates the tab title, 0 page errors, 0 console errors
+  - Visual: `runtime-baseline-live.png` vs `runtime-check-preview.png` (/reader) — pixel-identical (0.000% differing pixels of 780×493); head-only change
+  - linkcheck.txt: PASS — shared og:image 200, all 7 canonical targets 200, 0 new external URLs introduced
+  - smoke-before.txt (live, pre-deploy): all 7 routes + /no-such-page served the identical 2,907 B home shell (the bug, captured)
+  - smoke-after.txt (live, post-deploy, ~3 min after push): each of the 7 routes serves its own `<title>`/og:title/rel=canonical (2,922–2,973 B); `/reader.html` 200 with reader meta; `/classic-dashboard.html` 200 unchanged (164 KB); `/sitemap.xml` + `/robots.txt` unchanged 200; `/no-such-page` keeps today's soft-200 + home canonical (behavior unchanged)
+  - Lighthouse `/reader` live BEFORE→AFTER (2 runs): perf 94 → 98/97, a11y 100, BP 100, SEO 100, LCP 2.5 → 2.3–2.4 s, TBT 210 → 50–130 ms, CLS 0; document-title / meta-description / canonical audits pass
+  - Lighthouse `/presskit` live BEFORE→AFTER (2 runs): perf 96 → 97/93 (run-to-run variance), a11y 100, BP 100, SEO 100, CLS 0 — no category regressed vs the live baseline
+  - Lighthouse preview AFTER (pre-merge, via serve-dist): reader/presskit a11y 100, BP 100, SEO 100 (perf 82/82 is the local throttling artifact; live numbers are the gate)
+
+- **Reverted:** n
