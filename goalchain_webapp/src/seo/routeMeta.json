@@ -1,0 +1,41 @@
+{
+  "siteUrl": "https://play.goalworld.fun",
+  "defaultTitle": "GoalWorld Play — Football Manager on Solana Devnet",
+  "routes": [
+    {
+      "path": "/",
+      "title": "GoalWorld Play — Football Manager on Solana Devnet",
+      "description": "Build your club, pick your squad and predict matchday results in GoalWorld Play — a playable football-manager demo on Solana Devnet. No real funds."
+    },
+    {
+      "path": "/estadio",
+      "title": "Stadium Portal — fixtures & matchday predictions | GoalWorld Play",
+      "description": "Fixtures, live AI commentary and matchday predictions — the GoalWorld Play football demo on Solana Devnet. No real funds."
+    },
+    {
+      "path": "/club",
+      "title": "My Club & Manager — squad and roster | GoalWorld Play",
+      "description": "Register your Genesis Manager, manage your squad and player cards — the GoalWorld Play football-manager demo on Solana Devnet. No real funds."
+    },
+    {
+      "path": "/coleccion",
+      "title": "Genesis Squad gallery — player cards | GoalWorld Play",
+      "description": "Browse your Genesis Squad player-card gallery — the GoalWorld Play football-manager demo on Solana Devnet. No real funds."
+    },
+    {
+      "path": "/dashboard",
+      "title": "Manager dashboard — squad & fixtures | GoalWorld Play",
+      "description": "Manage your Genesis Squad and follow fixtures and matchday results — the GoalWorld Play demo on Solana Devnet. No real funds."
+    },
+    {
+      "path": "/reader",
+      "title": "Read Fractured Code free — The Neural Wars | GoalWorld Play",
+      "description": "Read Fractured Code — Book 1 of The Neural Wars — free in your browser. A biopunk techno-thriller about grief, memory and control."
+    },
+    {
+      "path": "/presskit",
+      "title": "Clipper & Creator Kit — logos, art & clips | GoalWorld Play",
+      "description": "Logos, character art, keyframes and video loops from The Neural Wars — download the clipper & creator kit on GoalWorld Play."
+    }
+  ]
+}

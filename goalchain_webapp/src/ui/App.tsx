@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, useParams, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useParams, Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { LanguageProvider, useTranslation } from '../i18n/index';
 import type { TranslationKeys } from '../i18n/translations';
 import { UserProvider } from '../contexts/UserContext';
 import { WalletGateProvider, WalletGateBridge, WalletRequired } from '../wallet/gate';
+import { ROUTE_META, matchRouteMeta, normalizeRoutePath } from '../seo/routeSeo';
 
 import { PlayLayout } from './PlayLayout';
 import { DashboardGrid } from './DashboardGrid';
@@ -129,12 +130,37 @@ function NotFound() {
   );
 }
 
+// Keeps the running SPA consistent with the static per-route head shells
+// (scripts/gen-route-shells.mjs): the tab title follows the route on
+// client-side navigation, and direct loads of the shell twin URLs
+// (`/reader.html`, …) redirect to the clean route so both URLs share one
+// canonical path. `/classic-dashboard.html` is a real static page and is
+// never touched.
+function RouteSeoEffects() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const { pathname, search, hash } = location;
+    if (pathname.endsWith('.html') && pathname !== '/classic-dashboard.html') {
+      const clean = normalizeRoutePath(pathname);
+      if (matchRouteMeta(clean)) {
+        navigate(clean + search + hash, { replace: true });
+        return;
+      }
+    }
+    const entry = matchRouteMeta(pathname);
+    document.title = entry ? entry.title : ROUTE_META.defaultTitle;
+  }, [location, navigate]);
+  return null;
+}
+
 function App() {
   return (
     <LanguageProvider>
       <UserProvider>
         <WalletGateProvider>
           <BrowserRouter>
+            <RouteSeoEffects />
             <WalletGateBridge>
               <React.Suspense fallback={<RouteFallback />}>
                 <Routes>

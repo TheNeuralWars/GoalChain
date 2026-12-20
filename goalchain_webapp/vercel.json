@@ -9,12 +9,45 @@
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     }
   ],
   "rewrites": [
-    { "source": "/classic-dashboard.html", "destination": "/classic-dashboard.html" },
-    { "source": "/((?!classic-dashboard\\.html).*)", "destination": "/index.html" }
+    {
+      "source": "/classic-dashboard.html",
+      "destination": "/classic-dashboard.html"
+    },
+    {
+      "source": "/estadio",
+      "destination": "/estadio.html"
+    },
+    {
+      "source": "/club",
+      "destination": "/club.html"
+    },
+    {
+      "source": "/coleccion",
+      "destination": "/coleccion.html"
+    },
+    {
+      "source": "/dashboard",
+      "destination": "/dashboard.html"
+    },
+    {
+      "source": "/reader",
+      "destination": "/reader.html"
+    },
+    {
+      "source": "/presskit",
+      "destination": "/presskit.html"
+    },
+    {
+      "source": "/((?!classic-dashboard\\.html).*)",
+      "destination": "/index.html"
+    }
   ]
 }

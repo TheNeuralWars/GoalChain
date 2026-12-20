@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && node scripts/gen-route-shells.mjs",
     "preview": "vite preview",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
     "check:wallet-warmup": "node scripts/check-wallet-warmup.mjs",
     "check:presskit": "node scripts/check-presskit-assets.mjs",
+    "check:route-meta": "node scripts/check-route-meta.mjs",
     "smoke:devnet": "bash scripts/smoke-devnet.sh"
   },
   "dependencies": {
