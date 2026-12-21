@@ -122,8 +122,11 @@ class TestBookFunnel(unittest.TestCase):
         self.assertIn("waitlist", self.book_doc.ids)
         waitlist_forms = [f for f in self.book_doc.forms if "data-kit-endpoint" in f]
         self.assertEqual(1, len(waitlist_forms), "Expected one waitlist form with data-kit-endpoint attribute")
-        # Explicit placeholder ready for Kit Free wiring
-        self.assertEqual("", waitlist_forms[0]["data-kit-endpoint"])
+        # Wired to Kit Free form 10366763
+        self.assertEqual("https://app.kit.com/forms/10366763/subscriptions", waitlist_forms[0]["data-kit-endpoint"])
+        self.assertEqual("https://app.kit.com/forms/10366763/subscriptions", waitlist_forms[0].get("action"))
+        self.assertEqual("post", waitlist_forms[0].get("method"))
+        self.assertIn("check your email to confirm", self.site_js)
 
         # Email input + ARC checkbox
         email_inputs = [i for i in self.book_doc.inputs if i.get("type") == "email"]

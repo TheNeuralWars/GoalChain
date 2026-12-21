@@ -292,19 +292,30 @@
     body.append("fields[lang]", "en");
     body.append("fields[arc_interest]", wantsArc ? "yes" : "no");
 
+    var okMsg = wantsArc
+      ? "Almost there — check your email to confirm your subscription. You are on the 2027 waitlist with ARC interest noted once you click the confirmation link."
+      : "Almost there — check your email to confirm your subscription. Click the confirmation link to join the 2027 waitlist.";
+    function done() {
+      form.reset();
+      setStatus("status-success", [okMsg]);
+    }
+
     fetch(endpoint, {
       method: "POST",
       body: body,
       headers: { Accept: "application/json" }
     })
       .then(function (res) {
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        form.reset();
-        setStatus("status-success", [
-          wantsArc
-            ? "You are on the 2027 waitlist with ARC interest noted. Please check your inbox to confirm your email."
-            : "You are on the 2027 waitlist. Please check your inbox to confirm your email."
-        ]);
+        if (!res.ok && res.type !== "opaque") throw new Error("HTTP " + res.status);
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (data && data.status && data.status !== "success" && data.status !== "quarantined") {
+            throw new Error("Kit status " + data.status);
+          }
+          done();
+        });
+      }, function () {
+        // CORS-blocked read: retry as an opaque no-cors POST (Kit still records it)
+        return fetch(endpoint, { method: "POST", mode: "no-cors", body: body }).then(done);
       })
       .catch(function () {
         var xFallback = makeLink("https://x.com/nicopez", "@nicopez on X", true);
