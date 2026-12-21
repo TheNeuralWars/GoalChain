@@ -141,6 +141,16 @@ class TestBookFunnel(unittest.TestCase):
         self.assertIn("data-kit-endpoint", self.site_js)
         self.assertIn("goalworld.fun/book", self.site_js)
         self.assertIn("@nicopez", self.site_js)
+        # Kit Free payload includes required attribution and ARC fields
+        self.assertIn('"email_address"', self.site_js)
+        self.assertIn('"fields[source]", "book-page"', self.site_js)
+        self.assertIn('"fields[funnel]", "fc-v71-2027"', self.site_js)
+        self.assertIn('"fields[lang]", "en"', self.site_js)
+        self.assertRegex(
+            self.site_js,
+            r'"fields\[arc_interest\]",\s*wantsArc\s*\?\s*"yes"\s*:\s*"no"',
+            "Missing fields[arc_interest] yes/no mapping in site.js",
+        )
 
     def test_author_credit_and_release_policy(self):
         self.assertIn("Nico Pez", self.book_text)
@@ -171,6 +181,22 @@ class TestBookFunnel(unittest.TestCase):
         self.assertIn("Sierra Catalano", self.book_text)
         self.assertIn("Darius Thorne", self.book_text)
         self.assertIn("Owen Roth", self.book_text)
+        # Owen Roth canon: Western Sector Council Chief Containment Engineer outside perimeter fence
+        self.assertRegex(
+            self.book_text,
+            r"Owen Roth[^.]{0,180}Chief Containment Engineer[^.]{0,120}Western Sector Council",
+            "Owen Roth must be described as Chief Containment Engineer for the Western Sector Council",
+        )
+        self.assertRegex(
+            self.book_text,
+            r"Owen Roth[^.]{0,220}perimeter fence",
+            "Owen Roth must be placed outside Neo-Citania's perimeter fence",
+        )
+        self.assertNotRegex(
+            self.book_text,
+            re.compile(r"Sector 14[^.]{0,140}Owen Roth", re.IGNORECASE),
+            "Owen Roth must NOT be placed inside Sierra Catalano's Sector 14 underground",
+        )
         self.assertNotRegex(self.book_text, re.compile(r"\bEli Roth\b", re.IGNORECASE))
         self.assertNotRegex(self.book_text, re.compile(r"Voice of the Void", re.IGNORECASE))
         self.assertNotRegex(self.book_text, re.compile(r"hard sci[- ]?fi", re.IGNORECASE))
@@ -178,17 +204,59 @@ class TestBookFunnel(unittest.TestCase):
 
     def test_honest_ai_disclosure_and_brand_separation(self):
         self.assertIn("craft", self.book_doc.ids)
-        self.assertIn("brand-separation", self.book_doc.ids)
+        self.assertIn("publisher", self.book_doc.ids)
+        self.assertNotIn("brand-separation", self.book_doc.ids)
         self.assertIn("Honest Craft & AI Disclosure", self.book_text)
         self.assertIn("Made with AI", self.book_text)
-        self.assertRegex(self.book_text, r"human-authored", "Missing human-authored novel disclosure")
-        self.assertRegex(self.book_text, r"captioned visual", "Missing honest captioned visual draft disclosure")
-        self.assertIn("GoalWorld Studio vs. GoalChain Lab", self.book_text)
-        self.assertRegex(self.book_text, r"zero crypto.*zero wallet|zero wallet", "Missing zero-wallet book reassurance")
-        # Brand separation also present on about page and shared footer
+        # P0 authorship consistency: no unqualified human-authored claim contradicting about.html
+        self.assertNotRegex(
+            self.book_text,
+            re.compile(r"100%\s*human[- ]authored|\bhuman[- ]authored\b", re.IGNORECASE),
+            "book.html must not contain unqualified human-authored claims",
+        )
+        self.assertRegex(
+            self.book_text,
+            re.compile(r"written\s+(?:and|&)\s+directed\s+by\s+Nico\s+Pez", re.IGNORECASE),
+            "Missing unified written & directed by Nico Pez attribution on book.html",
+        )
+        self.assertRegex(self.book_text, re.compile(r"captions[- ]only", re.IGNORECASE))
+        self.assertIn("no synthetic narration", self.book_text)
+        # about.html aligned with book.html and drops retired heading
+        self.assertNotIn("One creator, a crew of agents", self.about_text)
+        self.assertRegex(
+            self.about_text,
+            re.compile(r"Written\s*&\s*directed\s+by\s+Nico\s+Pez", re.IGNORECASE),
+            "about.html must align with book.html authorship disclosure",
+        )
+        self.assertIn("Made with AI", self.about_text)
+        self.assertRegex(self.about_text, re.compile(r"captions[- ]only", re.IGNORECASE))
+
+        # P1 brand-separation purity: /book is a 100% pure GoalWorld story & cinema studio funnel
+        self.assertIn("Published by GoalWorld", self.book_text)
+        self.assertRegex(
+            self.book_text,
+            r"zero accounts or plugins required",
+            "Missing clean zero-accounts/plugins reader reassurance on book.html",
+        )
+        for forbidden in (
+            r"\bGoalChain\b",
+            r"\bSolana\b",
+            r"\bMatchday\b",
+            r"\bDevnet\b",
+            r"crypto\s+wallet",
+            r"\bcrypto\b",
+            r"\bwallet\b",
+            r"\bblockchain\b",
+            r"play\.goalworld\.fun",
+        ):
+            rx = re.compile(forbidden, re.IGNORECASE)
+            self.assertNotRegex(self.book_html, rx, f"dist/book.html raw HTML must not contain {forbidden}")
+            self.assertNotRegex(self.book_text, rx, f"dist/book.html visible text must not contain {forbidden}")
+
+        # GoalWorld vs GoalChain technical lab note stays only on about.html; shared footer is clean
         self.assertRegex(self.about_text, r"GoalWorld.*GoalChain", "Missing brand separation note in about.html")
-        self.assertIn("footer-brand-sep", self.index_html)
-        self.assertIn("footer-brand-sep", self.book_html)
+        self.assertNotIn("footer-brand-sep", self.index_html)
+        self.assertNotIn("footer-brand-sep", self.book_html)
 
     def test_sticky_cta_decoupled_on_book_only(self):
         # /book sticky mobile CTA: Read Ch. 1 free + Join waitlist (no play.goalworld.fun)

@@ -287,10 +287,10 @@
 
     var body = new FormData();
     body.append("email_address", email);
-    if (wantsArc) {
-      body.append("arc_interest", "yes");
-      body.append("fields[arc_interest]", "yes");
-    }
+    body.append("fields[source]", "book-page");
+    body.append("fields[funnel]", "fc-v71-2027");
+    body.append("fields[lang]", "en");
+    body.append("fields[arc_interest]", wantsArc ? "yes" : "no");
 
     fetch(endpoint, {
       method: "POST",

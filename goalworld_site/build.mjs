@@ -195,14 +195,29 @@ function build() {
       slug === "book"
         ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>'
         : '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
+    const ogImageAlt =
+      slug === "book"
+        ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
+        : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
+    const footerExploreExtra =
+      slug === "book"
+        ? ""
+        : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
+    const footerCommunityExtra =
+      slug === "book"
+        ? ""
+        : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
       CANONICAL: canonical,
+      OG_IMAGE_ALT: ogImageAlt,
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
       BODY: bodyOut,
       STICKY_CTA: stickyCta,
+      FOOTER_EXPLORE_EXTRA: footerExploreExtra,
+      FOOTER_COMMUNITY_EXTRA: footerCommunityExtra,
       ...nav,
     });
 
