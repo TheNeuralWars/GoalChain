@@ -17,7 +17,7 @@
     <meta property="og:image" content="https://goalworld.fun/assets/img/og-image.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema." />
+    <meta property="og:image:alt" content="{{OG_IMAGE_ALT}}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="{{TITLE}}" />
     <meta name="twitter:description" content="{{DESC}}" />
@@ -66,7 +66,7 @@
     </header>
 
     <main id="main">{{BODY}}</main>
-    <div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>
+    {{STICKY_CTA}}
 
     <footer class="site-footer">
       <div class="wrap">
@@ -77,8 +77,8 @@
               <span>Goal<span class="dim">World</span></span>
             </a>
             <p class="muted" style="margin-top: 0.9rem; max-width: 36ch">
-              An independent story studio. Books first, then the screen. Home of The Neural Wars &mdash;
-              built in the open by Nico Pez and an AI crew.
+              An independent story &amp; cinema studio. Books first, then the screen. Home of The Neural Wars
+              by Nico Pez.
             </p>
           </div>
           <div>
@@ -88,15 +88,13 @@
               <li><a href="/cinema.html">AI Cinema</a></li>
               <li><a href="/studio.html">Studio &amp; authors</a></li>
               <li><a href="/collect.html">Collectors &amp; creators</a></li>
-              <li><a href="/about.html">About &amp; Lore</a></li>
-              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>
+              <li><a href="/about.html">About &amp; Lore</a></li>{{FOOTER_EXPLORE_EXTRA}}
             </ul>
           </div>
           <div>
             <h2 class="footer-h">Community &amp; Legal</h2>
             <ul>
-              <li><a href="https://x.com/nicopez">X &middot; @nicopez</a></li>
-              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>
+              <li><a href="https://x.com/nicopez">X &middot; @nicopez</a></li>{{FOOTER_COMMUNITY_EXTRA}}
               <li><a href="/faq.html">FAQ</a></li>
               <li><a href="/press.html">Press kit</a></li>
               <li><a href="mailto:nico@goalworld.fun">nico@goalworld.fun</a></li>
