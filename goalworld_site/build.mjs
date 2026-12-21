@@ -191,6 +191,10 @@ function build() {
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
     const bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
+    const stickyCta =
+      slug === "book"
+        ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>'
+        : '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
@@ -198,6 +202,7 @@ function build() {
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
       BODY: bodyOut,
+      STICKY_CTA: stickyCta,
       ...nav,
     });
 

@@ -147,3 +147,178 @@
     });
   }
 })();
+
+/* 2026-12 P0 Book Funnel: Chapter 1 reading progress bar, ARC pre-selection,
+   and honest Kit-Free-ready waitlist form handler. */
+(function () {
+  // 1. Chapter 1 reading progress bar (progressive enhancement)
+  var bar = document.querySelector("[data-reading-progress]");
+  if (bar) {
+    var targetSel = bar.getAttribute("data-reading-progress");
+    var target = targetSel ? document.querySelector(targetSel) : null;
+    var fill = bar.querySelector("[data-progress-fill]");
+    var label = bar.querySelector("[data-progress-label]");
+    var rafId = 0;
+
+    var updateProgress = function () {
+      rafId = 0;
+      if (!target || !fill) return;
+      var rect = target.getBoundingClientRect();
+      var vh = window.innerHeight || document.documentElement.clientHeight || 1;
+      var headerOffset = 110;
+      var totalScrollable = Math.max(1, target.offsetHeight - vh * 0.55);
+      var scrolled = headerOffset - rect.top;
+      var pct = Math.max(0, Math.min(100, Math.round((scrolled / totalScrollable) * 100)));
+      fill.style.width = pct + "%";
+      bar.setAttribute("aria-valuenow", String(pct));
+      if (label) {
+        if (pct === 0) label.textContent = "0% · ~7 min excerpt";
+        else if (pct >= 100) label.textContent = "Chapter 1 complete · 100%";
+        else label.textContent = pct + "% read";
+      }
+    };
+
+    var scheduleProgress = function () {
+      if (!rafId) rafId = window.requestAnimationFrame(updateProgress);
+    };
+
+    if (target) {
+      window.addEventListener("scroll", scheduleProgress, { passive: true });
+      window.addEventListener("resize", scheduleProgress, { passive: true });
+      document.querySelectorAll("[data-expand]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          window.setTimeout(scheduleProgress, 480);
+        });
+      });
+      updateProgress();
+    }
+  }
+
+  // 2. ARC CTA pre-selection helper
+  document.querySelectorAll("[data-preselect-arc]").forEach(function (link) {
+    link.addEventListener("click", function () {
+      var arcBox = document.getElementById("waitlist-arc");
+      var emailInput = document.getElementById("waitlist-email");
+      if (arcBox) arcBox.checked = true;
+      if (emailInput) {
+        window.setTimeout(function () {
+          try { emailInput.focus({ preventScroll: true }); } catch (_) { emailInput.focus(); }
+        }, 350);
+      }
+    });
+  });
+
+  // 3. Kit-Free-ready waitlist form handler
+  var form = document.querySelector("[data-waitlist-form]");
+  if (!form) return;
+
+  var emailEl = form.querySelector('input[type="email"]');
+  var arcEl = form.querySelector('input[type="checkbox"]');
+  var submitBtn = form.querySelector('button[type="submit"]');
+  var statusEl = form.querySelector("[data-waitlist-status]");
+
+  function setStatus(kind, nodes) {
+    if (!statusEl) return;
+    statusEl.hidden = false;
+    statusEl.className = "waitlist-status " + kind;
+    statusEl.textContent = "";
+    nodes.forEach(function (node) {
+      if (typeof node === "string") statusEl.appendChild(document.createTextNode(node));
+      else statusEl.appendChild(node);
+    });
+  }
+
+  function makeLink(href, text, external) {
+    var a = document.createElement("a");
+    a.href = href;
+    a.textContent = text;
+    if (external) a.rel = "noopener noreferrer";
+    return a;
+  }
+
+  if (emailEl) {
+    emailEl.addEventListener("input", function () {
+      emailEl.removeAttribute("aria-invalid");
+    });
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    if (!emailEl) return;
+    var email = emailEl.value.trim();
+    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (!emailRe.test(email)) {
+      emailEl.setAttribute("aria-invalid", "true");
+      setStatus("status-error", ["Please enter a valid email address before submitting."]);
+      emailEl.focus();
+      return;
+    }
+
+    emailEl.removeAttribute("aria-invalid");
+    var endpoint = (form.getAttribute("data-kit-endpoint") || "").trim();
+    var wantsArc = !!(arcEl && arcEl.checked);
+
+    // Honest pending state while Kit Free endpoint is awaiting configuration
+    if (!/^https:\/\/.+/.test(endpoint)) {
+      var bookStrong = document.createElement("strong");
+      bookStrong.textContent = "goalworld.fun/book";
+      var xLink = makeLink("https://x.com/nicopez", "@nicopez on X", true);
+      var msg = [
+        "Waitlist signup is being finalized — your email was not submitted or stored yet. ",
+        wantsArc
+          ? "First-100 Advance Reader Copy (ARC) invitations will open as soon as the direct reader list goes live. "
+          : "Our direct Kit Free reader list is in final setup. ",
+        "Bookmark ",
+        bookStrong,
+        " or follow ",
+        xLink,
+        " so you do not miss the 2027 launch announcement."
+      ];
+      setStatus("status-pending", msg);
+      return;
+    }
+
+    // Live Kit Free submission path once data-kit-endpoint is populated
+    var origLabel = submitBtn ? submitBtn.textContent : "";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Submitting…";
+    }
+
+    var body = new FormData();
+    body.append("email_address", email);
+    if (wantsArc) {
+      body.append("arc_interest", "yes");
+      body.append("fields[arc_interest]", "yes");
+    }
+
+    fetch(endpoint, {
+      method: "POST",
+      body: body,
+      headers: { Accept: "application/json" }
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        form.reset();
+        setStatus("status-success", [
+          wantsArc
+            ? "You are on the 2027 waitlist with ARC interest noted. Please check your inbox to confirm your email."
+            : "You are on the 2027 waitlist. Please check your inbox to confirm your email."
+        ]);
+      })
+      .catch(function () {
+        var xFallback = makeLink("https://x.com/nicopez", "@nicopez on X", true);
+        setStatus("status-error", [
+          "We could not reach the waitlist service right now. Please try again shortly or follow ",
+          xFallback,
+          " for updates."
+        ]);
+      })
+      .finally(function () {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = origLabel;
+        }
+      });
+  });
+})();
