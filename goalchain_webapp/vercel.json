@@ -46,7 +46,55 @@
       "destination": "/presskit.html"
     },
     {
-      "source": "/((?!classic-dashboard\\.html).*)",
+      "source": "/agents",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/autopilot",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/crear-usuario",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/defi",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/editorial",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/goalworld",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/hub",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketing-control",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/read",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/staking",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/studio",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/perfil/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/reader/(.*)",
       "destination": "/index.html"
     }
   ]

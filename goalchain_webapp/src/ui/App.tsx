@@ -96,8 +96,10 @@ function RouteFallback() {
 }
 
 // Catch-all: any URL that matches no route renders this instead of a blank
-// page (the Vercel SPA rewrite serves index.html for every path, so typos and
-// stale shared links used to dead-end in an empty screen).
+// page. Client-side navigations (and direct loads of the whitelisted SPA
+// routes in vercel.json) land here for typos; direct loads of unknown URLs
+// never reach the SPA at all — Vercel serves the static 404.html with a real
+// HTTP 404 (see public/404.html).
 function NotFound() {
   const { t } = useTranslation();
   const linkStyle: React.CSSProperties = {

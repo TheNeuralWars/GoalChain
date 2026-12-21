@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // Durable gate for the per-route head-metadata shells (src/seo/routeMeta.json +
-// scripts/gen-route-shells.mjs + vercel.json rewrites). Run after `npm run build`.
+// scripts/gen-route-shells.mjs + vercel.json rewrites) and the real-404
+// routing (public/404.html + the explicit SPA route whitelist). Run after
+// `npm run build`.
 //
 // Encodes the threat model of the change: a shared link to a public route must
 // unfurl with that route's own honest title/description, the routing in
-// vercel.json must actually serve the shell at the clean URL, and nothing may
-// drift between the table, the SPA source shell, and the built output.
+// vercel.json must actually serve the shell at the clean URL, every SPA route
+// must stay reachable (whitelist drift = user-facing 404s), and unknown paths
+// must return a genuine HTTP 404 with the static 404 page instead of the old
+// soft-200 home shell (which made every typo/stale link a duplicate of `/`).
 //
 // Usage: node scripts/check-route-meta.mjs   (needs dist/ from `npm run build`)
 import { readFileSync, existsSync } from 'node:fs';
@@ -19,6 +23,7 @@ const meta = JSON.parse(readFileSync(path.join(webappRoot, 'src/seo/routeMeta.js
 const indexSource = readFileSync(path.join(webappRoot, 'index.html'), 'utf8');
 const vercel = JSON.parse(readFileSync(path.join(webappRoot, 'vercel.json'), 'utf8'));
 const sitemap = readFileSync(path.join(webappRoot, 'public', 'sitemap.xml'), 'utf8');
+const appSource = readFileSync(path.join(webappRoot, 'src', 'ui', 'App.tsx'), 'utf8');
 
 let pass = 0;
 let failCount = 0;
@@ -76,11 +81,23 @@ check(
 
 // ── 5. vercel.json rewrite wiring ───────────────────────────────────────
 const rewrites = vercel.rewrites || [];
-const catchAllIdx = rewrites.findIndex((r) => r.source.includes('('));
-check(catchAllIdx === rewrites.length - 1, 'SPA catch-all rewrite is last');
 check(
   rewrites[0] && rewrites[0].source === '/classic-dashboard.html',
   'classic-dashboard self-rewrite preserved first',
+);
+// No catch-all may come back: the only regex-shaped sources allowed are the
+// explicit `(/.*)` deep-link prefixes, and every source is exactly one of the
+// two supported shapes (exact path or `/prefix/(.*)`).
+const regexRewrites = rewrites.filter((r) => r.source.includes('('));
+check(
+  rewrites.every(
+    (r) =>
+      !r.source.includes('(') ||
+      (/^\/[a-z0-9-./]*\/\(\.\*\)$/i.test(r.source) &&
+        r.source !== '/(.*)' &&
+        r.destination === '/index.html'),
+  ),
+  'regex rewrite sources are explicit /prefix/(.*) SPA deep links only (no catch-all)',
 );
 for (const r of meta.routes) {
   if (r.path === '/') continue;
@@ -88,8 +105,33 @@ for (const r of meta.routes) {
   const idx = rewrites.findIndex(
     (w) => w.source === r.path && w.destination === `/${name}.html`,
   );
-  check(idx !== -1 && idx < catchAllIdx, `rewrite ${r.path} -> /${name}.html before catch-all`);
+  const firstRegexIdx = rewrites.findIndex((w) => w.source.includes('('));
+  check(idx !== -1 && idx < firstRegexIdx, `rewrite ${r.path} -> /${name}.html before regex rewrites`);
 }
+
+// ── 5b. Every SPA route in App.tsx is covered by the rewrite whitelist ──
+// (whitelist drift would turn a real route into a user-facing 404)
+const appRoutePaths = [...appSource.matchAll(/path="([^"]+)"/g)].map((m) => m[1]);
+check(appRoutePaths.includes('*'), 'App.tsx still has its own catch-all NotFound route');
+for (const p of appRoutePaths) {
+  if (p === '*' || p === '/') continue;
+  if (p.includes(':')) {
+    // Parameterized route `/x/:y` ↔ rewrite source `/x/(.*)`.
+    const prefix = `/${p.split('/')[1]}/(.*)`;
+    check(
+      rewrites.some((w) => w.source === prefix && w.destination === '/index.html'),
+      `param route ${p} covered by rewrite ${prefix}`,
+    );
+    continue;
+  }
+  const shell = meta.routes.find((r) => r.path === p);
+  const expected = shell ? `/${p.replace(/^\//, '')}.html` : '/index.html';
+  check(
+    rewrites.some((w) => w.source === p && w.destination === expected),
+    `route ${p} covered by rewrite -> ${expected}`,
+  );
+}
+check(regexRewrites.length === 2, `exactly 2 deep-link rewrite prefixes (${regexRewrites.length})`);
 
 // ── 6. Built shells carry their own head metadata ───────────────────────
 for (const r of meta.routes) {
@@ -141,17 +183,52 @@ for (const r of meta.routes) {
   check(body.includes(`<title>${r.title}</title>`), `GET ${r.path}.html serves its own <title>`);
 }
 
-// Static assets and the classic page keep resolving; unknown paths keep
-// falling through to the SPA shell (200 + NotFound route), matching today.
+// Static assets and the classic page keep resolving; unknown paths and
+// missing assets return a genuine HTTP 404 with the static 404 page (the old
+// soft-200 home shell made every typo or stale shared link a duplicate of
+// `/`), while SPA deep-link parameterized routes keep serving the app shell.
 {
   const classic = await fetchPath('/classic-dashboard.html');
   check(classic.status === 200 && classic.body.includes('<html'), 'GET /classic-dashboard.html -> 200');
   const missing = await fetchPath('/no-such-page');
-  check(missing.status === 200 && missing.body.includes('<div id="root">'), 'GET /no-such-page -> SPA shell (unchanged soft-200 behavior)');
+  check(missing.status === 404, `GET /no-such-page -> 404 (was soft-200; got ${missing.status})`);
+  check(
+    missing.body.includes('<title>Page not found') && !missing.body.includes('<div id="root">'),
+    'GET /no-such-page serves the static 404 page (not the SPA shell)',
+  );
+  const missingAsset = await fetchPath('/assets/nope.js');
+  check(missingAsset.status === 404, `GET /assets/nope.js -> 404 (was soft-200 HTML; got ${missingAsset.status})`);
   const deep = await fetchPath('/reader/some-book');
-  check(deep.status === 200 && deep.body.includes('<div id="root">'), 'GET /reader/:bookId -> SPA shell (param route, generic meta)');
+  check(deep.status === 200 && deep.body.includes('<div id="root">'), 'GET /reader/:bookId -> SPA shell (param route)');
+  const profile = await fetchPath('/perfil/someone');
+  check(profile.status === 200 && profile.body.includes('<div id="root">'), 'GET /perfil/:username -> SPA shell (param route)');
+  // Every non-shell SPA route stays reachable through its exact rewrite.
+  for (const p of appRoutePaths) {
+    if (p === '*' || p === '/' || p.includes(':') || meta.routes.some((r) => r.path === p)) continue;
+    const { status, body } = await fetchPath(p);
+    check(status === 200 && body.includes('<div id="root">'), `GET ${p} -> SPA shell (whitelist rewrite)`);
+  }
 }
 server.close();
+
+// ── 8. The static 404 page itself ───────────────────────────────────────
+{
+  const src404 = readFileSync(path.join(webappRoot, 'public', '404.html'), 'utf8');
+  const dist404 = existsSync(path.join(distDir, '404.html'))
+    ? readFileSync(path.join(distDir, '404.html'), 'utf8')
+    : '';
+  check(dist404 === src404 && dist404.length > 0, 'dist/404.html is the built copy of public/404.html');
+  check(src404.includes('<meta name="robots" content="noindex" />'), '404 page is noindex');
+  check(src404.includes('<title>Page not found — GoalWorld Play</title>'), '404 page title');
+  check(src404.includes('lang="en"'), '404 page is lang="en"');
+  check(!src404.includes('<div id="root">'), '404 page is standalone (no SPA bootstrap)');
+  for (const href of ['href="/"', 'href="/reader"', 'href="/presskit"', 'href="/estadio"']) {
+    check(src404.includes(href), `404 page links ${href}`);
+  }
+  check(/No real\s+funds/i.test(src404), '404 page keeps the honest Devnet/no-real-funds note');
+  check(!spanishChars.test(src404), '404 page copy is English-only');
+  check(src404.length < 10240, `404 page stays tiny (${src404.length} B)`);
+}
 
 console.log(`\ncheck-route-meta: ${pass} passed, ${failCount} failed`);
 process.exit(failCount === 0 ? 0 : 1);
