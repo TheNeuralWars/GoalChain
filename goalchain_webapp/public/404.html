@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#030307" />
+    <meta
+      name="description"
+      content="That URL doesn't match any page in GoalWorld Play. Jump back to the app, the free reader, or the creator kit."
+    />
+    <title>Page not found — GoalWorld Play</title>
+    <style>
+      /* Standalone 404 page (public/404.html): Vercel serves it with a real
+         404 status for unknown paths. Self-contained on purpose — no SPA
+         bundle, no third-party requests. Design tokens match the app
+         (src/styles/tokens.css): Outfit, #030307 background, Solana neons. */
+      @font-face {
+        font-family: 'Outfit';
+        font-style: normal;
+        font-weight: 300 700;
+        font-display: swap;
+        src: url('/fonts/outfit-latin.woff2') format('woff2');
+      }
+      :root {
+        --bg: #030307;
+        --bg-elev: #0a0a14;
+        --text: #e8ecf3;
+        --text-dim: #8b93a7;
+        --green: #14f195;
+        --purple: #9945ff;
+        --gold-a: #f1c26b;
+        --gold-b: #d98a3a;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1.25rem;
+        padding: 2.5rem 1.25rem;
+        background:
+          radial-gradient(60% 50% at 20% 10%, rgba(153, 69, 255, 0.12), transparent 70%),
+          radial-gradient(55% 45% at 85% 90%, rgba(20, 241, 149, 0.1), transparent 70%),
+          var(--bg);
+        color: var(--text);
+        font-family: 'Outfit', 'Segoe UI', system-ui, sans-serif;
+        text-align: center;
+      }
+      .code {
+        font-size: clamp(4.5rem, 18vw, 8rem);
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: -0.03em;
+        background: linear-gradient(120deg, var(--green), var(--purple));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      h1 {
+        font-size: clamp(1.45rem, 5vw, 2rem);
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      p {
+        max-width: 46ch;
+        color: var(--text-dim);
+        font-size: 1.05rem;
+        line-height: 1.55;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        justify-content: center;
+        margin-top: 0.5rem;
+      }
+      a {
+        display: inline-block;
+        padding: 0.65rem 1.35rem;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 700;
+        font-size: 0.95rem;
+      }
+      a:hover {
+        border-color: rgba(255, 255, 255, 0.3);
+      }
+      a:focus-visible {
+        outline: 3px solid var(--green);
+        outline-offset: 2px;
+      }
+      .primary {
+        background: linear-gradient(120deg, var(--gold-a), var(--gold-b) 55%, var(--gold-a));
+        color: #14100a;
+        border: 1px solid transparent;
+      }
+      .primary:hover {
+        filter: brightness(1.06);
+        border-color: transparent;
+      }
+      footer {
+        margin-top: 1.5rem;
+        color: var(--text-dim);
+        font-size: 0.85rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="code" aria-hidden="true">404</div>
+    <h1>Page not found</h1>
+    <p>
+      That URL doesn’t match any page in GoalWorld Play — it may be a
+      typo or an old link. The links below all work.
+    </p>
+    <nav aria-label="Page not found">
+      <a class="primary" href="/">Home</a>
+      <a href="/reader">Read Fractured Code (free)</a>
+      <a href="/estadio">Fixtures</a>
+      <a href="/presskit">Creator kit</a>
+    </nav>
+    <footer>
+      GoalWorld Play is a playable football-manager demo on Solana Devnet. No real
+      funds.
+    </footer>
+  </body>
+</html>
