@@ -33,7 +33,8 @@ const DIST = join(HERE, "dist");
 const ORIGIN = "https://goalworld.fun";
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
-const NAV_KEYS = ["BOOK", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
+const NAV_KEYS = ["BOOK", "READER", "DOSSIER", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
+const LITERARY_SLUGS = new Set(["book", "reader", "dossier", "press"]);
 
 function parsePage(file) {
   const raw = readFileSync(file, "utf8");
@@ -154,6 +155,86 @@ function buildJsonLd(slug, canonical, meta, body) {
       sameAs: ["https://x.com/nicopez", "https://github.com/TheNeuralWars/GoalChain"],
     });
   }
+  if (slug === "press") {
+    const AUTHOR_ID = `${ORIGIN}/press.html#author`;
+    const BOOK_ID = `${ORIGIN}/book.html#book`;
+    graph.push({
+      "@type": "Organization",
+      "@id": ORG_ID,
+      name: "GoalWorld",
+      url: `${ORIGIN}/`,
+      email: "nico@goalworld.fun",
+      description: "Independent story and cinema studio publishing The Neural Wars saga and companion visual film drafts.",
+      logo: { "@type": "ImageObject", url: `${ORIGIN}/assets/img/icon-512.png` },
+      sameAs: ["https://x.com/nicopez"],
+    });
+    graph.push({
+      "@type": "Person",
+      "@id": AUTHOR_ID,
+      name: "Nico Pez",
+      url: "https://x.com/nicopez",
+      sameAs: ["https://x.com/nicopez"],
+      jobTitle: "Author & Director",
+      worksFor: { "@id": ORG_ID },
+    });
+    graph.push({
+      "@type": "Book",
+      "@id": BOOK_ID,
+      url: `${ORIGIN}/book.html`,
+      name: "The Neural Wars: Fractured Code",
+      alternateName: "Fractured Code",
+      author: { "@id": AUTHOR_ID },
+      publisher: { "@id": ORG_ID },
+      isPartOf: { "@type": "BookSeries", name: "The Neural Wars", position: 1 },
+      position: 1,
+      bookEdition: "Official Edition (v7.1)",
+      bookFormat: "https://schema.org/EBook",
+      inLanguage: "en",
+      genre: ["Science Fiction", "Biopunk", "Techno-Thriller"],
+      image: `${ORIGIN}/assets/img/cover-fractured-code.webp`,
+      description: "Book 1 of The Neural Wars by Nico Pez. Official v7.1 edition, 15 chapters plus epilogue, set in 2148 Neo-Citania. Releasing 2027 ($0.99 launch week / $3.99 regular).",
+    });
+  }
+  if (slug === "reader") {
+    graph.push({
+      "@type": "Book",
+      "@id": `${ORIGIN}/book.html#book`,
+      url: `${ORIGIN}/book.html`,
+      name: "The Neural Wars: Fractured Code",
+      alternateName: "Fractured Code",
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+      publisher: { "@id": ORG_ID },
+      bookEdition: "Official Edition (v7.1)",
+      inLanguage: "en",
+      genre: ["Science Fiction", "Biopunk", "Techno-Thriller"],
+      image: `${ORIGIN}/assets/img/cover-fractured-code.webp`,
+    });
+    graph.push({
+      "@type": "Chapter",
+      "@id": `${canonical}#chapter-1`,
+      name: "Chapter 1: Threshold",
+      position: 1,
+      isAccessibleForFree: true,
+      inLanguage: "en",
+      isPartOf: { "@id": `${ORIGIN}/book.html#book` },
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+    });
+  }
+  if (slug === "dossier") {
+    graph.push({
+      "@type": "CollectionPage",
+      "@id": `${canonical}#collection`,
+      url: canonical,
+      name: "Fractured Code — Character & World Dossier",
+      description: meta.description,
+      inLanguage: "en",
+      about: {
+        "@type": "Book",
+        "@id": `${ORIGIN}/book.html#book`,
+        name: "The Neural Wars: Fractured Code",
+      },
+    });
+  }
   if (slug === "faq") {
     const faqs = extractFaqs(body);
     if (!faqs.length) throw new Error("faq page: no faq-item blocks found for FAQPage schema");
@@ -191,22 +272,31 @@ function build() {
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
     const bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
-    const stickyCta =
-      slug === "book"
-        ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>'
-        : '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
-    const ogImageAlt =
-      slug === "book"
-        ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
-        : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
-    const footerExploreExtra =
-      slug === "book"
-        ? ""
-        : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
-    const footerCommunityExtra =
-      slug === "book"
-        ? ""
-        : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
+    const isLiterary = LITERARY_SLUGS.has(slug);
+    let stickyCta =
+      '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
+    if (slug === "book") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
+    } else if (slug === "reader") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#reader-text">Read Ch. 1</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
+    } else if (slug === "dossier") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/reader.html">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
+    } else if (slug === "press") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/assets/img/press/press-kit.zip">Download kit</a><a class="btn btn-secondary" href="/reader.html">Read Ch. 1</a></div>';
+    }
+    const ogImageAlt = isLiterary
+      ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
+      : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
+    const footerExploreExtra = isLiterary
+      ? ""
+      : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
+    const footerCommunityExtra = isLiterary
+      ? ""
+      : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
@@ -250,6 +340,15 @@ function build() {
   );
   console.log(`  sitemap.xml  (${sitemap.length} urls, lastmod ${BUILD_DATE})`);
 
+  // stamp build date on structured press metadata JSON if present
+  const pressMetaDist = join(DIST, "assets/press-metadata.json");
+  if (existsSync(pressMetaDist)) {
+    const metaObj = JSON.parse(readFileSync(pressMetaDist, "utf8"));
+    metaObj.updated = BUILD_DATE;
+    writeFileSync(pressMetaDist, JSON.stringify(metaObj, null, 2) + "\n");
+    console.log(`  press-metadata.json  (stamped ${BUILD_DATE})`);
+  }
+
   // best-effort press zip (not required for the site to work)
   try {
     const pressDir = join(DIST, "assets/img/press");
@@ -290,6 +389,11 @@ function build() {
     if (f === "index.html") {
       for (const t of ["Organization", "WebSite"]) {
         if (!graph.some((n) => n["@type"] === t)) throw new Error(`index.html missing ${t} node`);
+      }
+    }
+    if (f === "press.html") {
+      for (const t of ["Book", "Person", "Organization"]) {
+        if (!graph.some((n) => n["@type"] === t)) throw new Error(`press.html missing ${t} JSON-LD node`);
       }
     }
     if (f === "faq.html") {

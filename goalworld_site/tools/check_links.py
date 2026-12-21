@@ -55,10 +55,11 @@ def main():
     allow = set()
     allow_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linkcheck_allow.paths")
     if os.path.isfile(allow_file):
-        for line in open(allow_file, encoding="utf8"):
-            line = line.strip()
-            if line and not line.startswith("#"):
-                allow.add(line.rstrip("/"))
+        with open(allow_file, encoding="utf8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    allow.add(line.rstrip("/"))
     base = "http://127.0.0.1:8787"
     if "--base" in sys.argv:
         base = sys.argv[sys.argv.index("--base") + 1].rstrip("/")
@@ -70,7 +71,8 @@ def main():
                 p = os.path.join(root, f)
                 rel = os.path.relpath(p, dist)
                 pages[rel] = Collector()
-                pages[rel].feed(open(p, encoding="utf8").read())
+                with open(p, encoding="utf8") as fh:
+                    pages[rel].feed(fh.read())
 
     errors = []
     seen_ext = {}
@@ -145,7 +147,8 @@ def main():
                 tgt = pages.get(os.path.relpath(found, dist))
                 if tgt is None:
                     tgt = Collector()
-                    tgt.feed(open(found, encoding="utf8").read())
+                    with open(found, encoding="utf8") as fh:
+                        tgt.feed(fh.read())
                 if frag not in tgt.ids:
                     errors.append(f"{rel}: {attr} -> {val}#{frag}  (MISSING ANCHOR)")
             checked += 1
