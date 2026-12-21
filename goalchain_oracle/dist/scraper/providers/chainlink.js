@@ -1,3 +1,4 @@
+import { fetchWithTimeout, getRpcUrl, validateDevnetRpcUrl } from '@goalchain/sdk';
 const CHAINLINK_FEEDS = {
     'SOL/USD': { address: '0x99B8235b4E1f552764b51C1e6C1B0d3D2b0e3D3E', symbol: 'SOL/USD', decimals: 8 },
     'BTC/USD': { address: '0x2b89d999E527a2e3C6565D1c248a3B8e5c0D7e0A', symbol: 'BTC/USD', decimals: 8 },
@@ -12,7 +13,7 @@ export class ChainlinkProvider {
     rpcUrl;
     constructor(config) {
         this.config = config;
-        this.rpcUrl = config.chainlinkRpcUrl || 'https://api.mainnet-beta.solana.com';
+        this.rpcUrl = validateDevnetRpcUrl(config.chainlinkRpcUrl || getRpcUrl());
     }
     getRateLimitInfo() {
         return { remaining: this.rateLimitRemaining, reset: this.rateLimitReset };
@@ -23,9 +24,10 @@ export class ChainlinkProvider {
             return { success: false, error: `No Chainlink feed configured for ${symbol}` };
         }
         try {
-            const response = await fetch(this.rpcUrl, {
+            const response = await fetchWithTimeout(this.rpcUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                timeoutMs: 10_000,
                 body: JSON.stringify({
                     jsonrpc: '2.0',
                     id: 1,

@@ -1,5 +1,5 @@
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
-import { fetchWithTimeout, retryWithBackoff } from "@goalchain/sdk";
+import { fetchWithTimeout, validateDevnetBlockEngineUrl } from "@goalchain/sdk";
 
 /**
  * Jito Block Engine client for submitting transaction bundles.
@@ -48,18 +48,11 @@ const TIP_MULTIPLIERS: Record<PriorityTier, number> = {
 };
 
 /**
- * Default Jito Block Engine URLs.
- * Per strategic decision (2026-06-07): use testnet Block Engine for devnet.
+ * Default Jito Block Engine URLs (strictly devnet/testnet sandbox only).
  */
 export const BLOCK_ENGINE_URLS = {
   devnet: "https://testnet.block-engine.jito.wtf",
   testnet: "https://testnet.block-engine.jito.wtf",
-  mainnet: "https://mainnet.block-engine.jito.wtf",
-  // Regional endpoints for latency optimization
-  "ny": "https://ny.block-engine.jito.wtf",
-  "frankfurt": "https://frankfurt.block-engine.jito.wtf",
-  "amsterdam": "https://amsterdam.block-engine.jito.wtf",
-  "tokyo": "https://tokyo.block-engine.jito.wtf",
 } as const;
 
 /**
@@ -67,7 +60,8 @@ export const BLOCK_ENGINE_URLS = {
  * Tip accounts are rotated periodically; always fetch dynamically.
  */
 export async function fetchTipAccounts(blockEngineUrl: string): Promise<TipAccount[]> {
-  const tipAccountsUrl = `${blockEngineUrl.replace("/api/v1", "")}/api/v1/tip_accounts`;
+  const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
+  const tipAccountsUrl = `${safeEngineUrl.replace("/api/v1", "")}/api/v1/tip_accounts`;
   
   try {
     const response = await fetchWithTimeout(tipAccountsUrl, { timeoutMs: 5000 });
@@ -146,7 +140,8 @@ export async function submitBundle(
   blockEngineUrl: string,
   transactions: VersionedTransaction[]
 ): Promise<BundleSubmissionResult> {
-  const rpcUrl = `${blockEngineUrl}/api/v1/bundles`;
+  const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
+  const rpcUrl = `${safeEngineUrl}/api/v1/bundles`;
   
   // Serialize transactions to base64
   const encodedTransactions = transactions.map((tx) =>
@@ -219,7 +214,8 @@ export async function waitForBundleConfirmation(
     commitment = "confirmed",
   } = options;
   
-  const statusUrl = `${blockEngineUrl.replace("/api/v1", "")}/api/v1/bundles/${bundleId}`;
+  const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
+  const statusUrl = `${safeEngineUrl.replace("/api/v1", "")}/api/v1/bundles/${bundleId}`;
   
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
@@ -282,7 +278,8 @@ export async function simulateBundle(
   blockEngineUrl: string,
   transactions: VersionedTransaction[]
 ): Promise<{ success: boolean; error?: string; logs?: string[] }> {
-  const simulateUrl = `${blockEngineUrl}/api/v1/bundles/simulate`;
+  const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
+  const simulateUrl = `${safeEngineUrl}/api/v1/bundles/simulate`;
   
   const encodedTransactions = transactions.map((tx) =>
     Buffer.from(tx.serialize()).toString("base64")
@@ -413,11 +410,12 @@ export async function executeVaultCrankBundle(
     priorityTier = PriorityTier.STANDARD,
     maxPollAttempts = 30,
   } = options;
+  const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
 
   console.log(`[Jito Bundle] Starting vault crank bundle execution (tier: ${priorityTier})`);
   
   // 1. Fetch tip accounts
-  const tipAccounts = await fetchTipAccounts(blockEngineUrl);
+  const tipAccounts = await fetchTipAccounts(safeEngineUrl);
   if (tipAccounts.length === 0) {
     return { success: false, error: "No tip accounts available from Block Engine" };
   }

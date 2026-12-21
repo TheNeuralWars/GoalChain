@@ -1,4 +1,5 @@
 import type { PriceProvider, ProviderResponse, ScraperConfig } from '../types.js';
+import { fetchWithTimeout, getRpcUrl, validateDevnetRpcUrl } from '@goalchain/sdk';
 
 interface ChainlinkFeed {
   address: string;
@@ -22,7 +23,7 @@ export class ChainlinkProvider implements PriceProvider {
 
   constructor(config: ScraperConfig) {
     this.config = config;
-    this.rpcUrl = config.chainlinkRpcUrl || 'https://api.mainnet-beta.solana.com';
+    this.rpcUrl = validateDevnetRpcUrl(config.chainlinkRpcUrl || getRpcUrl());
   }
 
   getRateLimitInfo(): { remaining: number; reset: number } {
@@ -36,9 +37,10 @@ export class ChainlinkProvider implements PriceProvider {
     }
 
     try {
-      const response = await fetch(this.rpcUrl, {
+      const response = await fetchWithTimeout(this.rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        timeoutMs: 10_000,
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,

@@ -41,8 +41,9 @@ export const contributorEpochCommand = new Command("contributor-epoch")
         return;
       }
 
-      // Import and run the existing contributor epoch hook (executes main on import)
-      await import("../../contributor_epoch_hook.js");
+      // Import and run the contributor epoch hook explicitly
+      const { runContributorEpochHook } = await import("../../contributor_epoch_hook.js");
+      await runContributorEpochHook();
 
       console.log(`[CLI] ✅ Contributor epoch completed`);
       process.exit(0);

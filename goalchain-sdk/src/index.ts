@@ -8,6 +8,7 @@ export type { GoalchainProgram } from './goalchain_program.js';
 
 // Retry and timeout utilities
 export * from './utils/retry.js';
+export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
 
 export const SEEDS = {

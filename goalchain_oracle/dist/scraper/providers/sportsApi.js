@@ -1,3 +1,6 @@
+import { fetchWithTimeout } from '@goalchain/sdk';
+const MAX_RETRY_AFTER_SECONDS = 60;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 10_000;
 export class SportsApiProvider {
     name = 'sports-api';
     rateLimitRemaining = 10;
@@ -11,13 +14,19 @@ export class SportsApiProvider {
     }
     async fetchWithRetry(url, headers, attempt = 1) {
         try {
-            const response = await fetch(url, { headers });
+            const response = await fetchWithTimeout(url, {
+                headers,
+                timeoutMs: DEFAULT_PROVIDER_TIMEOUT_MS,
+            });
             this.rateLimitRemaining = Number(response.headers.get('x-ratelimit-remaining') ?? this.rateLimitRemaining);
             const resetHeader = response.headers.get('x-ratelimit-reset');
             if (resetHeader)
                 this.rateLimitReset = Number(resetHeader) * 1000;
             if (response.status === 429) {
-                const retryAfter = Number(response.headers.get('retry-after') ?? '60');
+                const rawRetryAfter = Number(response.headers.get('retry-after') ?? '60');
+                const retryAfter = Number.isFinite(rawRetryAfter) && rawRetryAfter > 0
+                    ? Math.min(rawRetryAfter, MAX_RETRY_AFTER_SECONDS)
+                    : MAX_RETRY_AFTER_SECONDS;
                 if (attempt < this.config.maxRetries) {
                     await this.sleep(retryAfter * 1000);
                     return this.fetchWithRetry(url, headers, attempt + 1);

@@ -203,20 +203,24 @@ export async function fetchFixtures(connection: Connection): Promise<FixtureView
     .map((fx, idx) => {
       const live = liveStates[idx];
       if (!live) return fx;
-      const scoreA = asU8(live.score_a);
-      const scoreB = asU8(live.score_b);
+      // Anchor 0.30 Program decodes IDL snake_case fields into camelCase (scoreA/scoreB/isHt/isFt);
+      // accept both camelCase and legacy snake_case defensively.
+      const scoreA = asU8(live.scoreA ?? live.score_a);
+      const scoreB = asU8(live.scoreB ?? live.score_b);
       const minute = asU8(live.minute);
+      const isFt = Boolean(live.isFt ?? live.is_ft);
+      const isHt = Boolean(live.isHt ?? live.is_ht);
       return {
         ...fx,
         scoreA,
         scoreB,
         minute,
-        isFt: Boolean(live.is_ft),
-        isHt: Boolean(live.is_ht),
+        isFt,
+        isHt,
         // El estado on-chain (ft/ht) tiene prioridad sobre el estado estático.
-        status: live.is_ft
+        status: isFt
           ? 'completed'
-          : live.is_ht || (minute !== undefined && minute > 0)
+          : isHt || (minute !== undefined && minute > 0)
           ? 'live'
           : fx.status,
       } as FixtureView;

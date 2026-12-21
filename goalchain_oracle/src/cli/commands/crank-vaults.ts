@@ -19,8 +19,9 @@ export const crankVaultsCommand = new Command("crank-vaults")
       console.log(`  RPC URL: ${opts.rpcUrl}`);
       console.log(`  Keypair: ${opts.keypair}`);
 
-      // Import and run the existing vault crank (executes main on import)
-      await import("../../vault_crank.js");
+      // Import and run the vault crank explicitly
+      const { runVaultCrank } = await import("../../vault_crank.js");
+      await runVaultCrank();
 
       console.log(`[CLI] ✅ Vault crank completed`);
       process.exit(0);

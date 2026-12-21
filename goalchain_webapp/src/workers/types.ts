@@ -82,6 +82,8 @@ export interface SimConfig {
   tickRate: number;      // ms per simulation tick
   eventProbability: number; // base event probability per tick
   commentaryInterval: number; // ms between commentary lines
+  /** Optional deterministic 32-bit RNG seed for reproducible match replays. */
+  seed?: number;
 }
 
 export interface WorkerMessageMap {

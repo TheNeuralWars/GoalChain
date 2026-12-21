@@ -1,4 +1,5 @@
 import type { PriceProvider, ProviderResponse, ScraperConfig } from '../types.js';
+import { fetchWithTimeout, getRpcUrl, validateDevnetRpcUrl } from '@goalchain/sdk';
 
 interface DriftMarket {
   marketIndex: number;
@@ -22,7 +23,7 @@ export class DriftProvider implements PriceProvider {
 
   constructor(config: ScraperConfig) {
     this.config = config;
-    this.rpcUrl = config.driftRpcUrl || 'https://api.mainnet-beta.solana.com';
+    this.rpcUrl = validateDevnetRpcUrl(config.driftRpcUrl || getRpcUrl());
   }
 
   getRateLimitInfo(): { remaining: number; reset: number } {
@@ -36,9 +37,10 @@ export class DriftProvider implements PriceProvider {
     }
 
     try {
-      const response = await fetch(this.rpcUrl, {
+      const response = await fetchWithTimeout(this.rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        timeoutMs: 10_000,
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,

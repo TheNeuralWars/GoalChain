@@ -5,7 +5,7 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, } from "@so
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { getConnection, getProgramId } from "@goalchain/sdk";
+import { getConnection, getProgramId, idl as sdkIdl, validateDevnetRpcUrl, validatePublicKey, } from "@goalchain/sdk";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
 import { createMarketsService } from "./markets/index.js";
 import { PlayersService } from "./players/index.js";
@@ -22,7 +22,9 @@ export class OracleService {
     markets;
     players;
     constructor(rpcUrl, keypairPathOrWallet, programIdStr) {
-        this.connection = rpcUrl ? new Connection(rpcUrl, "confirmed") : getConnection("confirmed");
+        this.connection = rpcUrl
+            ? new Connection(validateDevnetRpcUrl(rpcUrl), "confirmed")
+            : getConnection("confirmed");
         // Load oracle wallet (file path fallback or secure custom wallet injection)
         if (typeof keypairPathOrWallet === "string") {
             const resolvedPath = keypairPathOrWallet.startsWith("~")
@@ -38,13 +40,20 @@ export class OracleService {
         this.provider = new anchor.AnchorProvider(this.connection, this.wallet, {
             commitment: "confirmed",
         });
-        const activeProgramId = programIdStr ? new PublicKey(programIdStr) : getProgramId();
-        this.configPda = PublicKey.findProgramAddressSync([Buffer.from("config")], activeProgramId)[0];
+        const activeProgramId = programIdStr
+            ? validatePublicKey(programIdStr, "programId")
+            : getProgramId();
         anchor.setProvider(this.provider);
-        // Load IDL and Program (requires the IDL JSON or TS type from the Rust build)
-        const idl = JSON.parse(fs.readFileSync(path.join(__dirname, "../../goalchain_program/target/idl/goalchain_program.json"), "utf8"));
-        const programId = activeProgramId;
-        this.program = new anchor.Program(idl, this.provider);
+        // Load IDL from local Anchor build when available, otherwise use @goalchain/sdk bundled IDL.
+        const localIdlPath = path.join(__dirname, "../../goalchain_program/target/idl/goalchain_program.json");
+        const loadedIdl = fs.existsSync(localIdlPath)
+            ? JSON.parse(fs.readFileSync(localIdlPath, "utf8"))
+            : sdkIdl;
+        const effectiveIdl = {
+            ...loadedIdl,
+            address: activeProgramId.toBase58(),
+        };
+        this.program = new anchor.Program(effectiveIdl, this.provider);
         [this.configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], this.program.programId);
         this.markets = createMarketsService({
             connection: this.connection,

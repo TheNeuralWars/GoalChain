@@ -1,7 +1,7 @@
 {
   "name": "@goalchain/sdk",
   "version": "1.0.0",
-  "description": "GoalChain Solana SDK for Betting and NFT Marketplace",
+  "description": "GoalChain Solana Devnet Play SDK",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
@@ -11,8 +11,8 @@
   "scripts": {
     "build": "tsc",
     "lint": "tsc --noEmit",
-    "test": "echo \"No automated tests configured\"",
-    "check": "npm run lint && npm run build",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "check": "npm run lint && npm run test",
     "generate-nft-images": "python3 scripts/generate_nft_images/batch_generate.sh"
   },
   "dependencies": {

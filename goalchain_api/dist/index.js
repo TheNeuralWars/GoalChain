@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.app = void 0;
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const dotenv_1 = __importDefault(require("dotenv"));
@@ -11,12 +12,34 @@ const web3_js_1 = require("@solana/web3.js");
 const anchor_1 = require("@coral-xyz/anchor");
 const sdk_1 = require("@goalchain/sdk");
 const fs_1 = __importDefault(require("fs"));
-const crypto_1 = __importDefault(require("crypto"));
+const child_process_1 = require("child_process");
+const security_1 = require("./security");
 dotenv_1.default.config({ path: path_1.default.resolve(__dirname, "../../.env") });
-const app = (0, express_1.default)();
+exports.app = (0, express_1.default)();
 const port = process.env.PORT || 3001;
-app.use((0, cors_1.default)());
-app.use(express_1.default.json());
+const allowedOrigins = (0, security_1.getAllowedCorsOrigins)();
+exports.app.use((0, cors_1.default)({
+    origin: (origin, callback) => {
+        if (!origin)
+            return callback(null, true);
+        const normalized = origin.replace(/\/$/, "");
+        if (allowedOrigins.has(normalized)) {
+            return callback(null, true);
+        }
+        return callback(new Error(`Origin not allowed by CORS policy: ${origin}`));
+    },
+}));
+exports.app.use(express_1.default.json({ limit: "64kb" }));
+function requireOpsAuth(req, res, next) {
+    const auth = (0, security_1.isAuthorizedOpsRequest)(req.headers, req.socket?.remoteAddress || req.ip);
+    if (!auth.authorized) {
+        return res.status(401).json({
+            error: "Unauthorized ops request",
+            reason: auth.reason,
+        });
+    }
+    return next();
+}
 const connection = (0, sdk_1.getConnection)("confirmed");
 // Provider placeholder (readonly)
 const provider = new anchor_1.AnchorProvider(connection, {}, {
@@ -418,10 +441,15 @@ async function sendEconomyHealthAlert(health) {
         config_drift_reasons: health.config_drift_reasons,
         check_summary: checkSummary,
     };
-    const response = await fetch(webhookUrl, {
+    const webhookCheck = (0, security_1.validateAlertWebhookUrl)(webhookUrl);
+    if (!webhookCheck.ok) {
+        throw new Error(`Invalid alert webhook URL: ${webhookCheck.error}`);
+    }
+    const response = await (0, sdk_1.fetchWithTimeout)(webhookCheck.value, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        timeoutMs: 8000,
     });
     if (!response.ok) {
         throw new Error(`alert webhook failed with status ${response.status}`);
@@ -482,9 +510,8 @@ ${playersJson}
    - En la MLS ('mls'), equipar la Camiseta de Club ('jersey_club' o Inter Miami Pink) activa un multiplicador del +5% de Yield.
 4. **Estadios (Stadium Theme / Home Advantage):**
    - Si el tema del estadio coincide con el visualbg preferido de tu jugador Genesis, se activa el "Home Advantage" (Ventaja de Local), potenciando estadísticas en simulación.
-5. **Estrategia Económica (Contrato Profesional):**
-   - Los mánagers ganan sueldos diarios en $GCH según desempeño, sinergias y estamina.
-   - Los ingresos por ventas/minting de NFTs se depositan en Liquid Staking (JitoSOL/mSOL) en Solana para la recompra mecánica de $GCH y quema, lo que aumenta la APR de liquidez.
+5. **Estrategia de Juego (Sandbox Devnet):**
+   - Los mánagers optimizan puntuación, química de plantilla y estamina dentro del entorno de pruebas Solana Devnet de GoalChain Play.
 
 === REGLAS CRÍTICAS DE SEGURIDAD Y COMPORTAMIENTO ===
 1. Responde en español de forma extremadamente concisa (1-3 oraciones), motivadora y con emojis.
@@ -492,9 +519,10 @@ ${playersJson}
 `;
     // Standard API Endpoint for Caching (v1beta is required)
     const url = `https://generativelanguage.googleapis.com/v1beta/cachedContents?key=${apiKey}`;
-    const response = await fetch(url, {
+    const response = await (0, sdk_1.fetchWithTimeout)(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        timeoutMs: 15000,
         body: JSON.stringify({
             model: "models/gemini-2.5-flash", // Flash Model optimized for Context Caching
             displayName: "goalchain_players_tactics",
@@ -527,15 +555,17 @@ ${playersJson}
 }
 // --- ROUTES ---
 // Healthcheck
-app.get("/health", (req, res) => {
+exports.app.get("/health", (req, res) => {
     res.json({
         status: "OK",
         message: "GoalChain API is running",
+        cluster: (0, sdk_1.getCluster)(),
+        sandboxOnly: true,
         programId: sdk_1.PROGRAM_ID.toBase58(),
     });
 });
 // Economy config endpoint (canonical docs config + live on-chain protocol config if available)
-app.get("/api/economy/config", async (req, res) => {
+exports.app.get("/api/economy/config", async (req, res) => {
     try {
         const canonicalPath = path_1.default.resolve(__dirname, "../../docs/ECONOMIC_CANONICAL_CONFIG.json");
         let canonicalConfig = null;
@@ -588,7 +618,7 @@ app.get("/api/economy/config", async (req, res) => {
     }
 });
 // Economy sustainability metrics endpoint used by docs dashboards and ops checks.
-app.get("/api/economy/metrics", async (req, res) => {
+exports.app.get("/api/economy/metrics", async (req, res) => {
     try {
         res.json(await buildEconomyMetricsPayload());
     }
@@ -599,7 +629,7 @@ app.get("/api/economy/metrics", async (req, res) => {
             .json({ error: `Failed to load economy metrics: ${err.message}` });
     }
 });
-app.get("/api/economy/health", async (req, res) => {
+exports.app.get("/api/economy/health", async (req, res) => {
     try {
         res.json(await buildEconomyHealthPayload());
     }
@@ -611,7 +641,7 @@ app.get("/api/economy/health", async (req, res) => {
         });
     }
 });
-app.get("/api/ops/status", async (req, res) => {
+exports.app.get("/api/ops/status", async (req, res) => {
     try {
         res.json(await buildOpsStatusPayload());
     }
@@ -620,8 +650,38 @@ app.get("/api/ops/status", async (req, res) => {
         res.status(500).json({ error: `Failed to load ops status: ${err.message}` });
     }
 });
+let vaultCrankInFlight = false;
+exports.app.post("/api/ops/crank", requireOpsAuth, async (req, res) => {
+    if (vaultCrankInFlight) {
+        return res.status(409).json({
+            success: false,
+            error: "Vault crank is already running.",
+        });
+    }
+    try {
+        const oracleDir = path_1.default.resolve(__dirname, "../../goalchain_oracle");
+        vaultCrankInFlight = true;
+        (0, child_process_1.execFile)("npm", ["run", "vault-crank"], { cwd: oracleDir, timeout: 120_000, maxBuffer: 1024 * 512 }, (error, stdout, stderr) => {
+            vaultCrankInFlight = false;
+            if (error) {
+                console.error(`[Crank trigger] Error executing: ${error.message}`);
+                return;
+            }
+            console.log(`[Crank trigger] Output:\n${stdout}`);
+            if (stderr) {
+                console.warn(`[Crank trigger] Stderr:\n${stderr}`);
+            }
+        });
+        return res.json({ success: true, message: "Vault crank triggered in background." });
+    }
+    catch (err) {
+        vaultCrankInFlight = false;
+        console.error("Trigger crank endpoint error:", err);
+        return res.status(500).json({ error: `Failed to trigger crank: ${err.message}` });
+    }
+});
 // Triggerable alert endpoint for cron/monitors.
-app.post("/api/economy/health/alert", async (req, res) => {
+exports.app.post("/api/economy/health/alert", requireOpsAuth, async (req, res) => {
     try {
         const health = await buildEconomyHealthPayload();
         if (health.status === "healthy") {
@@ -650,12 +710,13 @@ app.post("/api/economy/health/alert", async (req, res) => {
         });
     }
 });
-// Whitelist: Save wallet and email
-app.post("/api/whitelist", (req, res) => {
-    const { wallet, email } = req.body;
-    if (!wallet) {
-        return res.status(400).json({ error: "Wallet address is required" });
+// Whitelist: Save validated Solana wallet and optional email
+exports.app.post("/api/whitelist", (req, res) => {
+    const checked = (0, security_1.validateWhitelistPayload)(req.body);
+    if (!checked.ok) {
+        return res.status(checked.statusCode ?? 400).json({ error: checked.error });
     }
+    const { wallet, email } = checked.value;
     const dataPath = path_1.default.join(__dirname, "../data/whitelist.json");
     const dataDir = path_1.default.dirname(dataPath);
     try {
@@ -673,28 +734,29 @@ app.post("/api/whitelist", (req, res) => {
         if (!exists) {
             whitelist.push({
                 wallet,
-                email: email || "",
+                email,
                 timestamp: new Date().toISOString(),
             });
             fs_1.default.writeFileSync(dataPath, JSON.stringify(whitelist, null, 2));
             console.log(`✅ Whitelist: Nueva wallet registrada -> ${wallet}`);
-            res.json({ success: true, message: "Registrado con éxito" });
+            return res.json({ success: true, message: "Registrado con éxito" });
         }
         else {
-            res.json({ success: true, message: "Wallet ya estaba registrada" });
+            return res.json({ success: true, message: "Wallet ya estaba registrada" });
         }
     }
     catch (err) {
         console.error("Whitelist Error:", err);
-        res.status(500).json({ error: "Failed to save to whitelist" });
+        return res.status(500).json({ error: "Failed to save to whitelist" });
     }
 });
 // Chat Proxy Route for Eliza AI Coach & Advisor (securely hides developer's GEMINI_API_KEY with strict guardrails)
-app.post("/api/coach/chat", async (req, res) => {
-    const { userText, context } = req.body;
-    if (!userText) {
-        return res.status(400).json({ error: "userText is required" });
+exports.app.post("/api/coach/chat", async (req, res) => {
+    const checked = (0, security_1.validateCoachChatPayload)(req.body);
+    if (!checked.ok) {
+        return res.status(checked.statusCode ?? 400).json({ error: checked.error });
     }
+    const { userText, context } = checked.value;
     // Guardrail 1: Limitar la longitud de la consulta del usuario (máximo 200 caracteres)
     if (userText.length > 200) {
         return res.json({
@@ -809,10 +871,11 @@ Pregunta del manager: "${userText}"`;
         }
         // Call the Flash Model generateContent API (v1beta required for context caching)
         const modelEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-        const fetchResponse = await fetch(modelEndpoint, {
+        const fetchResponse = await (0, sdk_1.fetchWithTimeout)(modelEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(requestBody),
+            timeoutMs: 15000,
         });
         if (!fetchResponse.ok) {
             const errorData = await fetchResponse.text();
@@ -845,17 +908,15 @@ Pregunta del manager: "${userText}"`;
     }
 });
 // ============================================
-// Jupiter Quote Endpoint (Solana DEX)
+// Jupiter Quote Endpoint (Devnet Simulation / Reference Pricing Only)
 // ============================================
-const sdk_2 = require("@goalchain/sdk");
-app.post("/api/solana/jupiter/quote", async (req, res) => {
+exports.app.post("/api/solana/jupiter/quote", async (req, res) => {
     try {
-        const { inputMint, outputMint, amount, slippageBps = 50 } = req.body;
-        if (!inputMint || !outputMint || !amount) {
-            return res.status(400).json({
-                error: "Missing required fields: inputMint, outputMint, amount",
-            });
+        const checked = (0, security_1.validateJupiterQuotePayload)(req.body);
+        if (!checked.ok) {
+            return res.status(checked.statusCode ?? 400).json({ error: checked.error });
         }
+        const { inputMint, outputMint, amount, slippageBps } = checked.value;
         const params = new URLSearchParams({
             inputMint,
             outputMint,
@@ -863,8 +924,8 @@ app.post("/api/solana/jupiter/quote", async (req, res) => {
             slippageBps: slippageBps.toString(),
         });
         const url = `https://quote-api.jup.ag/v6/quote?${params.toString()}`;
-        // Fetch with retry and timeout
-        const response = await (0, sdk_2.retryWithBackoff)(() => (0, sdk_2.fetchWithTimeout)(url, { timeoutMs: 10000 }), {
+        // Fetch with timeout and true HTTP 429/5xx retry support
+        const response = await (0, sdk_1.fetchWithTimeoutAndRetry)(url, { timeoutMs: 10000 }, {
             maxRetries: 3,
             baseDelayMs: 500,
             maxDelayMs: 5000,
@@ -873,11 +934,13 @@ app.post("/api/solana/jupiter/quote", async (req, res) => {
         const data = await response.json();
         if (!response.ok) {
             return res.status(400).json({
-                error: data.error || "Failed to fetch Jupiter quote",
+                error: data?.error || "Failed to fetch Jupiter quote",
             });
         }
-        res.json({
+        return res.json({
             success: true,
+            sandbox: true,
+            cluster: (0, sdk_1.getCluster)(),
             quote: {
                 inputMint: data.inputMint,
                 outputMint: data.outputMint,
@@ -889,7 +952,7 @@ app.post("/api/solana/jupiter/quote", async (req, res) => {
         });
     }
     catch (error) {
-        res.status(500).json({
+        return res.status(500).json({
             error: "Failed to get Jupiter quote: " + error.message,
         });
     }
@@ -951,7 +1014,7 @@ function safeWriteRuns(runs) {
     catch (_) { }
 }
 // 1. Get all runs
-app.get("/api/marketing/runs", (req, res) => {
+exports.app.get("/api/marketing/runs", (req, res) => {
     try {
         ensurePipelineDirs();
         if (!fs_1.default.existsSync(runsPath)) {
@@ -967,11 +1030,14 @@ app.get("/api/marketing/runs", (req, res) => {
     }
 });
 // 2. Add comment to a run (feedback loop)
-app.post("/api/marketing/runs/:id/comment", (req, res) => {
+exports.app.post("/api/marketing/runs/:id/comment", requireOpsAuth, (req, res) => {
     try {
-        const { id } = req.params;
-        const { text } = req.body;
-        if (!text) {
+        const safeId = (0, security_1.sanitizeRunId)(req.params.id);
+        if (!safeId) {
+            return res.status(400).json({ error: "Invalid run id" });
+        }
+        const { text } = req.body ?? {};
+        if (typeof text !== "string" || text.trim().length === 0) {
             return res.status(400).json({ error: "Comment text is required" });
         }
         ensurePipelineDirs();
@@ -980,7 +1046,7 @@ app.post("/api/marketing/runs/:id/comment", (req, res) => {
             const content = fs_1.default.readFileSync(runsPath, "utf-8");
             runs = JSON.parse(content);
         }
-        const run = runs.find((r) => r.id === id);
+        const run = runs.find((r) => r.id === safeId);
         if (!run) {
             return res.status(404).json({ error: "Run not found" });
         }
@@ -989,20 +1055,20 @@ app.post("/api/marketing/runs/:id/comment", (req, res) => {
         }
         run.comments.push({
             timestamp: new Date().toISOString(),
-            text: text.trim()
+            text: text.trim().slice(0, 2000),
         });
         safeWriteRuns(runs);
-        res.json({ success: true, run });
+        return res.json({ success: true, run });
     }
     catch (err) {
         console.error("Error adding comment to run:", err);
-        res.status(500).json({ error: `Failed to add comment: ${err.message}` });
+        return res.status(500).json({ error: `Failed to add comment: ${err.message}` });
     }
 });
 // 3. Trigger Hermes manually (Wake Hermes)
-app.post("/api/marketing/trigger", (req, res) => {
+exports.app.post("/api/marketing/trigger", requireOpsAuth, (req, res) => {
     try {
-        const { account_name, topic } = req.body;
+        const { account_name, topic } = req.body ?? {};
         const payload = {
             action: "generate",
             account_name: account_name || "both",
@@ -1020,7 +1086,7 @@ app.post("/api/marketing/trigger", (req, res) => {
     }
 });
 // 3a. Trigger trend research
-app.post("/api/marketing/research", (req, res) => {
+exports.app.post("/api/marketing/research", requireOpsAuth, (req, res) => {
     try {
         const payload = {
             action: "research",
@@ -1037,17 +1103,20 @@ app.post("/api/marketing/research", (req, res) => {
     }
 });
 // 3b. Edit planned run details
-app.put("/api/marketing/runs/:id", (req, res) => {
+exports.app.put("/api/marketing/runs/:id", requireOpsAuth, (req, res) => {
     try {
-        const { id } = req.params;
-        const { topic, post_text, image_prompt, video_prompt } = req.body;
+        const safeId = (0, security_1.sanitizeRunId)(req.params.id);
+        if (!safeId) {
+            return res.status(400).json({ error: "Invalid run id" });
+        }
+        const { topic, post_text, image_prompt, video_prompt } = req.body ?? {};
         ensurePipelineDirs();
         if (!fs_1.default.existsSync(runsPath)) {
             return res.status(404).json({ error: "Runs database not found" });
         }
         const content = fs_1.default.readFileSync(runsPath, "utf-8");
         const runs = JSON.parse(content);
-        const run = runs.find((r) => r.id === id);
+        const run = runs.find((r) => r.id === safeId);
         if (!run) {
             return res.status(404).json({ error: "Run not found" });
         }
@@ -1060,69 +1129,81 @@ app.put("/api/marketing/runs/:id", (req, res) => {
         if (video_prompt !== undefined)
             run.video_prompt = video_prompt;
         safeWriteRuns(runs);
-        res.json({ success: true, run });
+        return res.json({ success: true, run });
     }
     catch (err) {
         console.error("Error updating planned run:", err);
-        res.status(500).json({ error: `Failed to update run: ${err.message}` });
+        return res.status(500).json({ error: `Failed to update run: ${err.message}` });
     }
 });
 // 3c. Delete planned run
-app.delete("/api/marketing/runs/:id", (req, res) => {
+exports.app.delete("/api/marketing/runs/:id", requireOpsAuth, (req, res) => {
     try {
-        const { id } = req.params;
+        const safeId = (0, security_1.sanitizeRunId)(req.params.id);
+        if (!safeId) {
+            return res.status(400).json({ error: "Invalid run id" });
+        }
         ensurePipelineDirs();
         if (!fs_1.default.existsSync(runsPath)) {
             return res.status(404).json({ error: "Runs database not found" });
         }
         const content = fs_1.default.readFileSync(runsPath, "utf-8");
         const runs = JSON.parse(content);
-        const newRuns = runs.filter((r) => r.id !== id);
+        const newRuns = runs.filter((r) => r.id !== safeId);
         safeWriteRuns(newRuns);
-        res.json({ success: true, message: "Run deleted successfully" });
+        return res.json({ success: true, message: "Run deleted successfully" });
     }
     catch (err) {
         console.error("Error deleting run:", err);
-        res.status(500).json({ error: `Failed to delete run: ${err.message}` });
+        return res.status(500).json({ error: `Failed to delete run: ${err.message}` });
     }
 });
 // 3d. Trigger generation of a specific planned run
-app.post("/api/marketing/runs/:id/trigger", (req, res) => {
+exports.app.post("/api/marketing/runs/:id/trigger", requireOpsAuth, (req, res) => {
     try {
-        const { id } = req.params;
+        const safeId = (0, security_1.sanitizeRunId)(req.params.id);
+        if (!safeId) {
+            return res.status(400).json({ error: "Invalid run id" });
+        }
         ensurePipelineDirs();
         const payload = {
             action: "generate_planned",
-            run_id: id,
+            run_id: safeId,
             timestamp: new Date().toISOString()
         };
         fs_1.default.writeFileSync(triggerPath, JSON.stringify(payload, null, 2), "utf-8");
-        console.log(`[API] Hermes trigger written for planned run: ${id}`);
-        res.json({ success: true, message: `Trigger for planned run ${id} written successfully` });
+        console.log(`[API] Hermes trigger written for planned run: ${safeId}`);
+        return res.json({ success: true, message: `Trigger for planned run ${safeId} written successfully` });
     }
     catch (err) {
         console.error("Error writing planned run trigger:", err);
-        res.status(500).json({ error: `Failed to write planned run trigger: ${err.message}` });
+        return res.status(500).json({ error: `Failed to write planned run trigger: ${err.message}` });
     }
 });
-// 4. Stream log file
-app.get("/api/marketing/runs/:id/log", (req, res) => {
+// 4. Stream log file (path-traversal hardened)
+exports.app.get("/api/marketing/runs/:id/log", (req, res) => {
     try {
-        const { id } = req.params;
-        const logPath = path_1.default.join(logsDir, `${id}.log`);
+        const safeId = (0, security_1.sanitizeRunId)(req.params.id);
+        if (!safeId) {
+            return res.status(400).json({ error: "Invalid run id" });
+        }
+        const logPath = (0, security_1.resolveSafeChildPath)(logsDir, `${safeId}.log`);
+        if (!logPath) {
+            return res.status(400).json({ error: "Invalid log path" });
+        }
         if (!fs_1.default.existsSync(logPath)) {
             return res.status(404).json({ error: "Log file not found for this run" });
         }
         const content = fs_1.default.readFileSync(logPath, "utf-8");
-        res.type("text/plain").send(content);
+        return res.type("text/plain").send(content);
     }
     catch (err) {
         console.error("Error reading run log:", err);
-        res.status(500).json({ error: `Failed to read log: ${err.message}` });
+        return res.status(500).json({ error: `Failed to read log: ${err.message}` });
     }
 });
 // 5. Get daemon status
-app.get("/api/marketing/daemon-status", (req, res) => {
+exports.app.get("/api/marketing/daemon-status", (req, res) => {
     try {
         if (!fs_1.default.existsSync(daemonStatusPath)) {
             return res.json({ status: "offline", message: "Daemon is not running or status not initialized" });
@@ -1144,7 +1225,7 @@ app.get("/api/marketing/daemon-status", (req, res) => {
     }
 });
 // 6. Get schedule preview
-app.get("/api/marketing/schedule-preview", (req, res) => {
+exports.app.get("/api/marketing/schedule-preview", (req, res) => {
     try {
         const previewPath = path_1.default.resolve(__dirname, "../../data/marketing_pipeline/schedule_preview.json");
         if (!fs_1.default.existsSync(previewPath)) {
@@ -1160,16 +1241,15 @@ app.get("/api/marketing/schedule-preview", (req, res) => {
     }
 });
 // 7. Pipeline healthcheck (Manager 2026-06-24). Uses pipeline_health.py.
-const { execFileSync } = require("child_process");
-app.get("/api/marketing/pipeline/health", (_req, res) => {
+exports.app.get("/api/marketing/pipeline/health", (_req, res) => {
     try {
         const pipelineHealthScript = path_1.default.resolve(__dirname, "../../scripts/video_automation/pipeline_health.py");
         if (!fs_1.default.existsSync(pipelineHealthScript)) {
             return res.status(503).json({ error: "pipeline_health.py missing" });
         }
-        const out = execFileSync("python3", [pipelineHealthScript], {
+        const out = (0, child_process_1.execFileSync)("python3", [pipelineHealthScript], {
             encoding: "utf-8",
-            timeout: 8,
+            timeout: 8000,
             maxBuffer: 1024 * 256,
         });
         const data = JSON.parse(out);
@@ -1178,43 +1258,38 @@ app.get("/api/marketing/pipeline/health", (_req, res) => {
         const healthy = hb !== null &&
             hb < 300 &&
             (data.cost_guard_used === undefined || data.cost_guard_used < data.cost_guard_cap);
-        res.json({ healthy, ...data });
+        return res.json({ healthy, ...data });
     }
     catch (err) {
         console.error("Error reading pipeline health:", err);
-        res.status(500).json({ error: `Failed to read pipeline health: ${err.message}` });
+        return res.status(500).json({ error: `Failed to read pipeline health: ${err.message}` });
     }
 });
 // 8. NoahAI Commentary Endpoint (Sprint 1)
-app.post("/api/noahai/commentary", (req, res) => {
+exports.app.post("/api/noahai/commentary", (req, res) => {
     try {
-        const { query, player_id } = req.body;
-        // Simulate NoahAI dynamic commentary or statistics response
+        const { player_id } = req.body ?? {};
+        const safePlayer = typeof player_id === "string" && player_id.trim().length > 0
+            ? player_id.trim().slice(0, 64)
+            : "el jugador";
         const responses = [
-            `[NoahAI] Analizando base de datos on-chain para ${player_id || "el jugador"}. Stamina: 92%, Hype de mercado: Alto. Predicción: Alta probabilidad de gol si se coloca en la banda derecha.`,
-            `[NoahAI] Reporte de rendimiento: Basado en el último bloque de Solana, el rendimiento de ${player_id || "este activo"} ha subido un +12.4% debido a su sinergia en tácticas 4-3-3.`,
-            `[NoahAI] Análisis táctico: El oponente presenta debilidad en la banda izquierda. Recomendación: Forzar desbordes con ${player_id || "tu delantero estrella"}.`,
-            `[NoahAI] Oráculo predictivo: La probabilidad de victoria en este parimutuel aumenta a 68.4% si habilitas el Starter XI actual en el bloque actual.`
+            `[NoahAI] Analizando base de datos devnet para ${safePlayer}. Stamina: 92%, Hype en cancha: Alto. Predicción: Alta probabilidad de gol si se coloca en la banda derecha.`,
+            `[NoahAI] Reporte de rendimiento: Basado en el último bloque de Solana Devnet, el impacto táctico de ${safePlayer} subió un +12.4% debido a su sinergia en 4-3-3.`,
+            `[NoahAI] Análisis táctico: El oponente presenta debilidad en la banda izquierda. Recomendación: Forzar desbordes con ${safePlayer}.`,
+            `[NoahAI] Oráculo predictivo sandbox: La probabilidad de victoria aumenta a 68.4% si habilitas el Starter XI óptimo en este partido.`
         ];
         const text = responses[Math.floor(Math.random() * responses.length)];
-        res.json({ success: true, text });
+        return res.json({ success: true, text });
     }
     catch (err) {
         console.error("Error in NoahAI Commentary:", err);
-        res.status(500).json({ error: `NoahAI failed: ${err.message}` });
+        return res.status(500).json({ error: `NoahAI failed: ${err.message}` });
     }
 });
-// ─── ZEALY QUEST WEBHOOK ─────────────────────────────────────────────────────
+// ─── ZEALY QUEST WEBHOOK (CONSOLIDATED, FAIL-CLOSED) ─────────────────────────
 // POST /api/zealy/webhook
 // Payload: { wallet, user_id, quest_id }
-// Headers: X-Zealy-Signature (HMAC-SHA256 of raw body)
-function verifyZealySignature(rawBody, signature) {
-    const secret = process.env.ZEALY_WEBHOOK_SECRET;
-    if (!secret || !signature)
-        return false;
-    const expected = crypto_1.default.createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
-    return crypto_1.default.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
-}
+// Headers: X-Zealy-Signature (HMAC-SHA256 hex of canonical JSON body)
 async function assignDiscordRole(userId, roleId) {
     const token = process.env.DISCORD_COMMUNITY_BOT_TOKEN;
     const guildId = process.env.DISCORD_GUILD_ID;
@@ -1222,13 +1297,14 @@ async function assignDiscordRole(userId, roleId) {
         console.warn("[Zealy] DISCORD_COMMUNITY_BOT_TOKEN or DISCORD_GUILD_ID not set — skipping role");
         return;
     }
-    const url = `https://discord.com/api/v10/guilds/${guildId}/members/${userId}/roles/${roleId}`;
-    const resp = await fetch(url, {
+    const url = `https://discord.com/api/v10/guilds/${encodeURIComponent(guildId)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`;
+    const resp = await (0, sdk_1.fetchWithTimeout)(url, {
         method: "PUT",
         headers: {
             "Authorization": `Bot ${token}`,
             "Content-Type": "application/json",
         },
+        timeoutMs: 8000,
     });
     if (!resp.ok) {
         const body = await resp.text();
@@ -1238,36 +1314,49 @@ async function assignDiscordRole(userId, roleId) {
         console.log(`[Zealy] Assigned Discord role ${roleId} to user ${userId}`);
     }
 }
-app.post("/api/zealy/webhook", async (req, res) => {
-    // Grab raw body BEFORE express.json() parses it so we can verify HMAC
-    const rawBody = JSON.stringify(req.body);
+exports.app.post("/api/zealy/webhook", async (req, res) => {
     const signature = req.headers["x-zealy-signature"];
-    if (!verifyZealySignature(rawBody, signature)) {
-        return res.status(401).json({ error: "Invalid signature" });
+    const verification = (0, security_1.verifyHmacSha256Signature)((0, security_1.canonicalJson)(req.body), signature, process.env.ZEALY_WEBHOOK_SECRET, {
+        allowUnsignedDev: process.env.NODE_ENV !== "production" &&
+            process.env.ALLOW_UNSIGNED_DEV_WEBHOOKS === "1",
+    });
+    if (!verification.valid) {
+        return res.status(401).json({ error: "Invalid signature", reason: verification.reason });
     }
-    const { wallet, user_id, quest_id } = req.body;
-    if (!wallet || !user_id || !quest_id) {
-        return res.status(400).json({ error: "wallet, user_id, quest_id are required" });
+    const { wallet, user_id, quest_id } = (req.body ?? {});
+    if (typeof wallet !== "string" ||
+        typeof user_id !== "string" ||
+        typeof quest_id !== "string" ||
+        !wallet.trim() ||
+        !user_id.trim() ||
+        !quest_id.trim()) {
+        return res.status(400).json({ error: "wallet, user_id, and quest_id must be non-empty strings" });
     }
-    // Allowlist check — wallet must be in whitelist.json
+    let normalizedWallet;
+    try {
+        normalizedWallet = (0, sdk_1.validatePublicKey)(wallet, "wallet").toBase58();
+    }
+    catch (err) {
+        return res.status(400).json({ error: err?.message || "Invalid wallet public key" });
+    }
+    // Allowlist check — wallet must be in whitelist.json (fail-closed)
     const whitelistPath = path_1.default.join(__dirname, "../data/whitelist.json");
     let whitelisted = false;
     try {
         if (fs_1.default.existsSync(whitelistPath)) {
             const whitelist = JSON.parse(fs_1.default.readFileSync(whitelistPath, "utf-8"));
-            whitelisted = whitelist.some((entry) => entry.wallet === wallet);
+            whitelisted = whitelist.some((entry) => entry.wallet === normalizedWallet);
         }
     }
-    catch {
-        // If whitelist is missing/corrupt, proceed with a warning
-        console.warn("[Zealy] whitelist.json not found or corrupt — proceeding without allowlist check");
-        whitelisted = true;
+    catch (err) {
+        console.error("[Zealy] Failed to read whitelist.json:", err);
+        return res.status(503).json({ error: "Allowlist store unavailable" });
     }
     if (!whitelisted) {
-        console.warn(`[Zealy] Wallet ${wallet} not in allowlist — ignoring quest completion`);
+        console.warn(`[Zealy] Wallet ${normalizedWallet} not in allowlist — ignoring quest completion`);
         return res.status(403).json({ error: "Wallet not in allowlist" });
     }
-    // Log completion
+    // Log completion (bounded rotation at 1000 entries)
     const completionsPath = path_1.default.join(__dirname, "../data/zealy_completions.json");
     const dataDir = path_1.default.dirname(completionsPath);
     if (!fs_1.default.existsSync(dataDir))
@@ -1279,23 +1368,27 @@ app.post("/api/zealy/webhook", async (req, res) => {
         }
         catch { /* corrupt file */ }
     }
+    const roleId = process.env.DISCORD_ZEALY_ROLE_ID || process.env.DISCORD_DEGEN_ROLE_ID;
     completions.push({
-        wallet,
-        user_id,
-        quest_id,
+        wallet: normalizedWallet,
+        user_id: user_id.trim(),
+        quest_id: quest_id.trim(),
         timestamp: new Date().toISOString(),
-        role_assigned: false,
+        role_assigned: Boolean(roleId),
     });
+    if (completions.length > 1000) {
+        completions = completions.slice(-1000);
+    }
     fs_1.default.writeFileSync(completionsPath, JSON.stringify(completions, null, 2));
     // Assign Discord role asynchronously (don't block response)
-    const roleId = process.env.DISCORD_ZEALY_ROLE_ID;
     if (roleId) {
-        assignDiscordRole(user_id, roleId).catch(console.error);
-        completions[completions.length - 1]["role_assigned"] = true;
+        assignDiscordRole(user_id.trim(), roleId).catch(console.error);
     }
-    console.log(`[Zealy] Quest completed: ${quest_id} by wallet ${wallet} (user ${user_id})`);
-    return res.json({ success: true, message: "Quest completion recorded" });
+    console.log(`[Zealy] Quest completed: ${quest_id} by wallet ${normalizedWallet} (user ${user_id})`);
+    return res.json({ ok: true, success: true, message: "Quest completion recorded" });
 });
-app.listen(port, () => {
-    console.log(`GoalChain API listening at http://localhost:${port}`);
-});
+if (require.main === module) {
+    exports.app.listen(port, () => {
+        console.log(`GoalChain API listening at http://localhost:${port} (cluster=${(0, sdk_1.getCluster)()})`);
+    });
+}

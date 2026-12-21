@@ -7,12 +7,13 @@ import * as path from "path";
 import * as dotenv from "dotenv";
 import { fileURLToPath } from "url";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
-import { getRpcUrl, getProgramId } from "@goalchain/sdk";
+import { getRpcUrl, getProgramId, idl as sdkIdl, assertDevnetCluster, validateDevnetRpcUrl, } from "@goalchain/sdk";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config();
 async function main() {
-    const rpcUrl = getRpcUrl();
+    const cluster = assertDevnetCluster(process.env.GOALCHAIN_CLUSTER);
+    const rpcUrl = validateDevnetRpcUrl(getRpcUrl());
     const programIdStr = getProgramId().toBase58();
     const adminKeypairPath = process.env.ADMIN_KEYPAIR_PATH || "~/.config/solana/id.json";
     // Config Parameters
@@ -29,7 +30,7 @@ async function main() {
     const oracleAuthority = new PublicKey(oraclePubkeyStr);
     const treasuryTokenAccount = new PublicKey(treasuryTokenAccountStr);
     const jackpotTokenAccount = new PublicKey(jackpotTokenAccountStr || treasuryTokenAccountStr);
-    console.log(`🚀 GoalChain Mainnet Config Initializer`);
+    console.log(`🚀 GoalChain Devnet Config Initializer (cluster=${cluster})`);
     console.log(`=======================================`);
     console.log(`RPC URL:                  ${rpcUrl}`);
     console.log(`Program ID:               ${programId.toBase58()}`);
@@ -52,8 +53,11 @@ async function main() {
         commitment: "confirmed",
     });
     anchor.setProvider(provider);
-    // Load program IDL
-    const idl = JSON.parse(fs.readFileSync(path.join(__dirname, "../../goalchain_program/target/idl/goalchain_program.json"), "utf8"));
+    // Load program IDL (local build when present, otherwise bundled @goalchain/sdk IDL)
+    const localIdlPath = path.join(__dirname, "../../goalchain_program/target/idl/goalchain_program.json");
+    const idl = fs.existsSync(localIdlPath)
+        ? JSON.parse(fs.readFileSync(localIdlPath, "utf8"))
+        : sdkIdl;
     const program = new anchor.Program(idl, provider);
     const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId);
     console.log(`Config PDA derived:       ${configPda.toBase58()}`);
@@ -98,7 +102,7 @@ async function main() {
         blockhash: latestBlockhash.blockhash,
         lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
     }, "confirmed");
-    console.log(`✅ Mainnet Configuration successfully applied! Tx: ${txid}`);
+    console.log(`✅ Devnet Configuration successfully applied! Tx: ${txid}`);
 }
 main().catch((err) => {
     console.error("❌ Critical Error initializing config:", err);

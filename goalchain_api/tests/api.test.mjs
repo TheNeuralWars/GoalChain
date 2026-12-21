@@ -1,0 +1,243 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const security = require('../dist/security.js');
+const { app } = require('../dist/index.js');
+
+const VALID_PUBKEY_A = 'FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXdNcBwg';
+const VALID_PUBKEY_B = 'So11111111111111111111111111111111111111112';
+
+test('sanitizeRunId and resolveSafeChildPath block path traversal attempts', () => {
+  assert.equal(security.sanitizeRunId('run_2026_12_21-01'), 'run_2026_12_21-01');
+  assert.equal(security.sanitizeRunId('../etc/passwd'), null);
+  assert.equal(security.sanitizeRunId('..'), null);
+  assert.equal(security.sanitizeRunId('foo/bar'), null);
+  assert.equal(security.sanitizeRunId('foo\\bar'), null);
+  assert.equal(security.sanitizeRunId('foo..bar'), null);
+  assert.equal(security.sanitizeRunId(''), null);
+  assert.equal(security.sanitizeRunId(null), null);
+
+  const base = '/tmp/goalchain-logs';
+  assert.equal(
+    security.resolveSafeChildPath(base, 'run_01.log'),
+    path.resolve(base, 'run_01.log'),
+  );
+  assert.equal(security.resolveSafeChildPath(base, '../../etc/passwd'), null);
+  assert.equal(security.resolveSafeChildPath(base, '/etc/passwd'), null);
+  assert.equal(security.resolveSafeChildPath(base, 'run\0.log'), null);
+});
+
+test('verifyHmacSha256Signature fails closed and never crashes on length mismatch', () => {
+  const payload = security.canonicalJson({ b: 2, a: 1 });
+  assert.equal(payload, '{"a":1,"b":2}');
+
+  // Missing secret -> fail closed by default
+  const noSecret = security.verifyHmacSha256Signature(payload, 'deadbeef', undefined);
+  assert.equal(noSecret.valid, false);
+  assert.equal(noSecret.reason, 'webhook_secret_not_configured');
+
+  // Short / wrong-length signature must NOT throw RangeError from timingSafeEqual
+  const shortSig = security.verifyHmacSha256Signature(payload, 'abc', 'super-secret');
+  assert.equal(shortSig.valid, false);
+  assert.equal(shortSig.reason, 'malformed_signature');
+
+  // Valid signature succeeds (with or without sha256= prefix)
+  const expected = crypto.createHmac('sha256', 'super-secret').update(payload, 'utf8').digest('hex');
+  assert.equal(security.verifyHmacSha256Signature(payload, expected, 'super-secret').valid, true);
+  assert.equal(security.verifyHmacSha256Signature(payload, `sha256=${expected}`, 'super-secret').valid, true);
+
+  // Wrong 64-hex signature fails
+  const wrong = '0'.repeat(64);
+  const mismatch = security.verifyHmacSha256Signature(payload, wrong, 'super-secret');
+  assert.equal(mismatch.valid, false);
+  assert.equal(mismatch.reason, 'signature_mismatch');
+});
+
+test('payload validators enforce Solana pubkeys, bounds, and types', () => {
+  assert.equal(security.validateWhitelistPayload({ wallet: VALID_PUBKEY_A, email: 'test@example.com' }).ok, true);
+  assert.equal(security.validateWhitelistPayload({ wallet: 'not-a-pubkey' }).ok, false);
+  assert.equal(security.validateWhitelistPayload({ wallet: VALID_PUBKEY_A, email: 'bad-email' }).ok, false);
+
+  assert.equal(security.validateCoachChatPayload({ userText: 'How is my stamina?' }).ok, true);
+  assert.equal(security.validateCoachChatPayload({ userText: ['not', 'a', 'string'] }).ok, false);
+  assert.equal(security.validateCoachChatPayload({ userText: '   ' }).ok, false);
+
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_B,
+      outputMint: VALID_PUBKEY_A,
+      amount: 1000000,
+      slippageBps: 50,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_A,
+      outputMint: VALID_PUBKEY_A,
+      amount: 1000,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_B,
+      outputMint: VALID_PUBKEY_A,
+      amount: -5,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_B,
+      outputMint: VALID_PUBKEY_A,
+      amount: 1000,
+      slippageBps: 99999,
+    }).ok,
+    false,
+  );
+});
+
+test('validateAlertWebhookUrl blocks SSRF metadata hosts, http remote, and embedded creds', () => {
+  assert.equal(security.validateAlertWebhookUrl('https://hooks.example.com/alert').ok, true);
+  assert.equal(security.validateAlertWebhookUrl('http://127.0.0.1:9999/hook').ok, true);
+  assert.equal(security.validateAlertWebhookUrl('http://169.254.169.254/latest/meta-data/').ok, false);
+  assert.equal(security.validateAlertWebhookUrl('https://metadata.google.internal/computeMetadata/v1').ok, false);
+  assert.equal(security.validateAlertWebhookUrl('http://hooks.example.com/alert').ok, false);
+  assert.equal(security.validateAlertWebhookUrl('https://user:pass@hooks.example.com/alert').ok, false);
+  assert.equal(security.validateAlertWebhookUrl('file:///etc/passwd').ok, false);
+});
+
+test('isAuthorizedOpsRequest enforces API key and fails closed in production', () => {
+  // With configured key
+  const envWithKey = { GOALCHAIN_OPS_API_KEY: 'top-secret-key', NODE_ENV: 'production' };
+  assert.equal(security.isAuthorizedOpsRequest({}, '127.0.0.1', envWithKey).authorized, false);
+  assert.equal(
+    security.isAuthorizedOpsRequest({ 'x-api-key': 'wrong' }, '127.0.0.1', envWithKey).authorized,
+    false,
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest({ 'x-api-key': 'top-secret-key' }, '10.0.0.5', envWithKey).authorized,
+    true,
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest({ authorization: 'Bearer top-secret-key' }, '10.0.0.5', envWithKey).authorized,
+    true,
+  );
+
+  // Without configured key: prod fails closed, dev allows only loopback
+  assert.equal(
+    security.isAuthorizedOpsRequest({}, '127.0.0.1', { NODE_ENV: 'production' }).authorized,
+    false,
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest({}, '127.0.0.1', { NODE_ENV: 'development' }).authorized,
+    true,
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest({}, '203.0.113.10', { NODE_ENV: 'development' }).authorized,
+    false,
+  );
+});
+
+test('Express HTTP integration: health, traversal block, Zealy fail-closed, input guards, ops auth', async () => {
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const prevOpsKey = process.env.GOALCHAIN_OPS_API_KEY;
+  const prevZealySecret = process.env.ZEALY_WEBHOOK_SECRET;
+
+  try {
+    // 1. GET /health
+    const healthRes = await fetch(`${baseUrl}/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.equal(healthBody.status, 'OK');
+    assert.equal(healthBody.cluster, 'devnet');
+    assert.equal(healthBody.sandboxOnly, true);
+    assert.equal(healthBody.programId, VALID_PUBKEY_A);
+
+    // 2. Path traversal blocked on /api/marketing/runs/:id/log
+    const traversalRes = await fetch(`${baseUrl}/api/marketing/runs/..%2F..%2Fpackage/log`);
+    assert.equal(traversalRes.status, 400);
+
+    // 3. Zealy webhook fails closed when secret unset
+    delete process.env.ZEALY_WEBHOOK_SECRET;
+    const zealyUnset = await fetch(`${baseUrl}/api/zealy/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wallet: VALID_PUBKEY_A, user_id: 'u1', quest_id: 'q1' }),
+    });
+    assert.equal(zealyUnset.status, 401);
+
+    // 4. Zealy webhook rejects short signature cleanly (401, NOT 500 RangeError)
+    process.env.ZEALY_WEBHOOK_SECRET = 'test-webhook-secret';
+    const zealyShortSig = await fetch(`${baseUrl}/api/zealy/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-zealy-signature': 'short',
+      },
+      body: JSON.stringify({ wallet: VALID_PUBKEY_A, user_id: 'u1', quest_id: 'q1' }),
+    });
+    assert.equal(zealyShortSig.status, 401);
+
+    // 5. Zealy webhook with valid signature rejects invalid wallet pubkey (400)
+    const badWalletPayload = { wallet: 'invalid-wallet', user_id: 'u1', quest_id: 'q1' };
+    const badWalletSig = crypto
+      .createHmac('sha256', 'test-webhook-secret')
+      .update(security.canonicalJson(badWalletPayload), 'utf8')
+      .digest('hex');
+    const zealyBadWallet = await fetch(`${baseUrl}/api/zealy/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-zealy-signature': badWalletSig,
+      },
+      body: JSON.stringify(badWalletPayload),
+    });
+    assert.equal(zealyBadWallet.status, 400);
+
+    // 6. Whitelist rejects malformed wallet
+    const wlRes = await fetch(`${baseUrl}/api/whitelist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wallet: 'not-valid' }),
+    });
+    assert.equal(wlRes.status, 400);
+
+    // 7. Coach chat handles type confusion safely without crashing
+    const coachTypeErr = await fetch(`${baseUrl}/api/coach/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userText: { nested: true } }),
+    });
+    assert.equal(coachTypeErr.status, 400);
+
+    // 8. Jupiter quote validates mints and bounds
+    const jupBad = await fetch(`${baseUrl}/api/solana/jupiter/quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inputMint: 'bad', outputMint: VALID_PUBKEY_A, amount: 100 }),
+    });
+    assert.equal(jupBad.status, 400);
+
+    // 9. Mutating ops endpoint requires API key when configured
+    process.env.GOALCHAIN_OPS_API_KEY = 'ops-guard-token';
+    const crankDenied = await fetch(`${baseUrl}/api/ops/crank`, { method: 'POST' });
+    assert.equal(crankDenied.status, 401);
+  } finally {
+    if (prevOpsKey === undefined) delete process.env.GOALCHAIN_OPS_API_KEY;
+    else process.env.GOALCHAIN_OPS_API_KEY = prevOpsKey;
+    if (prevZealySecret === undefined) delete process.env.ZEALY_WEBHOOK_SECRET;
+    else process.env.ZEALY_WEBHOOK_SECRET = prevZealySecret;
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

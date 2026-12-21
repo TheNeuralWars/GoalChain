@@ -15,7 +15,13 @@ import * as path from "path";
 import { fileURLToPath } from "url";
 // @ts-ignore
 import { GoalchainProgram } from "../../goalchain_program/target/types/goalchain_program";
-import { getConnection, getProgramId } from "@goalchain/sdk";
+import {
+  getConnection,
+  getProgramId,
+  idl as sdkIdl,
+  validateDevnetRpcUrl,
+  validatePublicKey,
+} from "@goalchain/sdk";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
 import { MarketsService, createMarketsService } from "./markets/index.js";
 import { PlayersService } from "./players/index.js";
@@ -41,7 +47,9 @@ export class OracleService {
     keypairPathOrWallet: string | anchor.Wallet,
     programIdStr?: string,
   ) {
-    this.connection = rpcUrl ? new Connection(rpcUrl, "confirmed") : getConnection("confirmed");
+    this.connection = rpcUrl
+      ? new Connection(validateDevnetRpcUrl(rpcUrl), "confirmed")
+      : getConnection("confirmed");
 
     // Load oracle wallet (file path fallback or secure custom wallet injection)
     if (typeof keypairPathOrWallet === "string") {
@@ -61,26 +69,26 @@ export class OracleService {
       commitment: "confirmed",
     });
 
-    const activeProgramId = programIdStr ? new PublicKey(programIdStr) : getProgramId();
-    this.configPda = PublicKey.findProgramAddressSync(
-      [Buffer.from("config")],
-      activeProgramId,
-    )[0];
+    const activeProgramId = programIdStr
+      ? validatePublicKey(programIdStr, "programId")
+      : getProgramId();
     anchor.setProvider(this.provider);
 
-    // Load IDL and Program (requires the IDL JSON or TS type from the Rust build)
-    const idl = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          __dirname,
-          "../../goalchain_program/target/idl/goalchain_program.json",
-        ),
-        "utf8",
-      ),
+    // Load IDL from local Anchor build when available, otherwise use @goalchain/sdk bundled IDL.
+    const localIdlPath = path.join(
+      __dirname,
+      "../../goalchain_program/target/idl/goalchain_program.json",
     );
-    const programId = activeProgramId;
+    const loadedIdl = fs.existsSync(localIdlPath)
+      ? JSON.parse(fs.readFileSync(localIdlPath, "utf8"))
+      : sdkIdl;
+
+    const effectiveIdl = {
+      ...loadedIdl,
+      address: activeProgramId.toBase58(),
+    };
     this.program = new anchor.Program(
-      idl,
+      effectiveIdl as any,
       this.provider,
     ) as unknown as Program<GoalchainProgram>;
 

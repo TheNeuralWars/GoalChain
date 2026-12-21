@@ -1,10 +1,11 @@
 import pkg from "@coral-xyz/anchor";
 const { BN } = pkg;
 import { PublicKey, SystemProgram } from "@solana/web3.js";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateDevnetRpcUrl } from "@goalchain/sdk";
 import { OracleService } from "./OracleService.js";
 
 type ScoreMap = Record<string, number>;
@@ -20,11 +21,8 @@ function mustEnv(name: string): string {
   return value;
 }
 
-function runGitScore(windowCommits: number): ScoreMap {
-  const cmd = `git log -n ${windowCommits} --numstat --format='@@@%ae'`;
-  const raw = execSync(cmd, { cwd: path.resolve(ROOT, ".."), encoding: "utf8" });
+export function parseGitScoreOutput(raw: string): ScoreMap {
   const scores: ScoreMap = {};
-
   let currentEmail = "";
   const lines = raw.split("\n");
   for (const line of lines) {
@@ -42,8 +40,17 @@ function runGitScore(windowCommits: number): ScoreMap {
     if (Number.isFinite(add)) scores[currentEmail] += add;
     if (Number.isFinite(del)) scores[currentEmail] += Math.floor(del / 2);
   }
-
   return scores;
+}
+
+function runGitScore(windowCommits: number): ScoreMap {
+  const safeWindow = Math.max(1, Math.min(5000, Math.floor(Number.isFinite(windowCommits) ? windowCommits : 200)));
+  const raw = execFileSync(
+    "git",
+    ["log", "-n", String(safeWindow), "--numstat", "--format=@@@%ae"],
+    { cwd: path.resolve(ROOT, ".."), encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
+  );
+  return parseGitScoreOutput(raw);
 }
 
 function loadWalletMap(filePath: string): WalletMap {
@@ -51,8 +58,8 @@ function loadWalletMap(filePath: string): WalletMap {
   return JSON.parse(content) as WalletMap;
 }
 
-async function main() {
-  const rpcUrl = process.env.RPC_URL || "http://127.0.0.1:8899";
+export async function runContributorEpochHook(): Promise<void> {
+  const rpcUrl = validateDevnetRpcUrl(process.env.RPC_URL || "http://127.0.0.1:8899");
   const keypairPath = mustEnv("ORACLE_KEYPAIR_PATH");
   const treasuryAta = new PublicKey(mustEnv("TREASURY_ATA"));
   const tokenMint = new PublicKey(mustEnv("TOKEN_MINT"));
@@ -127,9 +134,12 @@ async function main() {
 
   let epochState: any = null;
   try {
-    epochState = await (oracle.program.account as any).builderEpoch.fetch(builderEpochPda);
+    // Anchor 0.30 registers IDL account `BuilderContributorEpoch` as `builderContributorEpoch`
+    epochState = await (oracle.program.account as any).builderContributorEpoch.fetchNullable(
+      builderEpochPda,
+    );
   } catch (e) {
-    // Expected to fail if epoch does not exist yet
+    // Expected to fail if epoch does not exist yet or RPC returns account-not-found
   }
 
   if (epochState) {
@@ -198,8 +208,14 @@ async function main() {
   console.log(`[hook] epoch ${epochId} finalized, tx=${txFinalize}`);
 }
 
-main().catch((error) => {
-  console.error("[hook] contributor epoch hook failed:", error);
-  process.exit(1);
-});
+const isDirectExecution =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  runContributorEpochHook().catch((error) => {
+    console.error("[hook] contributor epoch hook failed:", error);
+    process.exit(1);
+  });
+}
 

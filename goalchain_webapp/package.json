@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build && node scripts/gen-route-shells.mjs",
     "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs && npm run check:i18n && npm run check:wallet-warmup && npm run check:route-meta",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
     "check:wallet-warmup": "node scripts/check-wallet-warmup.mjs",
     "check:presskit": "node scripts/check-presskit-assets.mjs",

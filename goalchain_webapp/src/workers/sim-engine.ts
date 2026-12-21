@@ -108,19 +108,29 @@ const COMMENTARY_TEMPLATES: Record<EventType, string[]> = {
 
 export class SimEngine {
   private config: SimConfig;
+  private readonly initialHomeTeam: Team;
+  private readonly initialAwayTeam: Team;
   private homeTeam: Team;
   private awayTeam: Team;
   private state: MatchState;
   private eventId = 0;
   private commentaryId = 0;
-  private rngSeed = Date.now();
+  private readonly initialSeed: number;
+  private rngSeed: number;
   private lastCommentaryTime = 0;
   private homeTactic: 'normal' | 'defense_total' | 'attack_total' = 'normal';
 
   constructor(config: SimConfig, homeTeam: Team, awayTeam: Team) {
     this.config = config;
+    this.initialHomeTeam = this.cloneTeam(homeTeam);
+    this.initialAwayTeam = this.cloneTeam(awayTeam);
     this.homeTeam = this.cloneTeam(homeTeam);
     this.awayTeam = this.cloneTeam(awayTeam);
+    this.initialSeed =
+      typeof config.seed === 'number' && Number.isFinite(config.seed)
+        ? (Math.floor(config.seed) >>> 0)
+        : (Date.now() >>> 0);
+    this.rngSeed = this.initialSeed;
     this.state = this.initialState();
   }
 
@@ -398,7 +408,8 @@ export class SimEngine {
 
   private generateCommentary(event: MatchEvent): CommentaryLine {
     const templates = COMMENTARY_TEMPLATES[event.type] || ['{description}'];
-    const template = templates[Math.floor(this.seededRandom() * templates.length)];
+    // Use event.id instead of seededRandom() so wall-clock commentary throttling never perturbs match physics RNG.
+    const template = templates[Math.abs(event.id) % templates.length];
     
     const teamName = event.team === 'home' ? this.homeTeam.name : this.awayTeam.name;
     const oppName = event.team === 'home' ? this.awayTeam.name : this.homeTeam.name;
@@ -503,11 +514,39 @@ export class SimEngine {
     return { state: { ...this.state } };
   }
 
+  public getSeed(): number {
+    return this.initialSeed;
+  }
+
+  /**
+   * Computes a deterministic FNV-1a 32-bit digest over seed, final score, and event timeline
+   * so identical seeds + initial rosters produce an identical verifiable replay commitment.
+   */
+  public getReplayDigest(): string {
+    const payload = [
+      `seed=${this.initialSeed}`,
+      `score=${this.state.homeScore}-${this.state.awayScore}`,
+      ...this.state.eventLog.map(
+        (e) => `${e.id}:${e.minute}:${e.second}:${e.type}:${e.team}:${e.playerId ?? ''}`,
+      ),
+    ].join('|');
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < payload.length; i++) {
+      hash ^= payload.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
   public getState(): MatchState {
     return { ...this.state };
   }
 
   public reset(): void {
+    this.homeTeam = this.cloneTeam(this.initialHomeTeam);
+    this.awayTeam = this.cloneTeam(this.initialAwayTeam);
+    this.homeTactic = 'normal';
+    this.rngSeed = this.initialSeed;
     this.state = this.initialState();
     this.eventId = 0;
     this.commentaryId = 0;

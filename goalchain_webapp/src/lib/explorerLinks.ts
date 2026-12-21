@@ -1,28 +1,21 @@
 /*
- * Solana Explorer Links Helper
- * Provides cluster-aware explorer URLs for programs and transactions
+ * Solana Explorer Links Helper (Strict Devnet / Localnet Sandbox)
+ * Provides devnet-safe explorer URLs for programs and transactions.
  */
 
 import { Connection } from '@solana/web3.js';
+import { buildDevnetExplorerUrl } from '@goalchain/sdk';
 
 /**
- * Get cluster-aware explorer URL for a transaction
- * @param txId Transaction ID
- * @param connection Solana connection
- * @returns Explorer URL
+ * Get devnet-safe explorer URL for a transaction (never targets mainnet).
  */
 export function explorerTxUrl(txId: string, connection: Connection): string {
-  const cluster = connection.rpcEndpoint.includes('devnet') ? 'devnet' : 'mainnet';
-  return `https://explorer.solana.com/tx/${txId}?cluster=${cluster}`;
+  return buildDevnetExplorerUrl('tx', txId, connection.rpcEndpoint);
 }
 
 /**
- * Get cluster-aware explorer URL for a program
- * @param programId Program ID
- * @param connection Solana connection
- * @returns Explorer URL
+ * Get devnet-safe explorer URL for a program or account address (never targets mainnet).
  */
 export function explorerProgramUrl(programId: string, connection: Connection): string {
-  const cluster = connection.rpcEndpoint.includes('devnet') ? 'devnet' : 'mainnet';
-  return `https://explorer.solana.com/address/${programId}?cluster=${cluster}`;
+  return buildDevnetExplorerUrl('address', programId, connection.rpcEndpoint);
 }

@@ -8,8 +8,8 @@
     "dev": "nodemon src/index.ts",
     "build": "tsc",
     "lint": "tsc --noEmit",
-    "test": "echo \"No automated tests configured\"",
-    "check": "npm run lint && npm run build"
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "check": "npm run lint && npm run test"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.30.1",

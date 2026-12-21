@@ -4,6 +4,7 @@ export const PROGRAM_ID = new PublicKey("FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXd
 export { idl };
 // Retry and timeout utilities
 export * from './utils/retry.js';
+export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
 export const SEEDS = {
     CONFIG: "config",

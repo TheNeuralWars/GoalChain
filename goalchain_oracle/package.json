@@ -14,7 +14,7 @@
     "contributor-epoch-hook": "tsc && node dist/contributor_epoch_hook.js",
     "cli": "tsc && node dist/cli.js",
     "lint": "tsc --noEmit",
-    "test": "npm run lint"
+    "test": "npm run lint && npm run build && node --test tests/*.test.mjs"
   },
   "keywords": [],
   "author": "",

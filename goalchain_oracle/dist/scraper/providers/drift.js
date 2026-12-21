@@ -1,3 +1,4 @@
+import { fetchWithTimeout, getRpcUrl, validateDevnetRpcUrl } from '@goalchain/sdk';
 const DRIFT_MARKETS = {
     'SOL-PERP': { marketIndex: 0, symbol: 'SOL-PERP', oracleSource: 'pyth', oracle: 'H6ARHf6YXhGYeQfUzQNGk6rDNnLBQKrenN719K48qKRT' },
     'BTC-PERP': { marketIndex: 1, symbol: 'BTC-PERP', oracleSource: 'pyth', oracle: 'GVXRSBjFk6e6J3NbVPXohDJetcTjaeeuykUpbQF8UyMU' },
@@ -11,7 +12,7 @@ export class DriftProvider {
     rpcUrl;
     constructor(config) {
         this.config = config;
-        this.rpcUrl = config.driftRpcUrl || 'https://api.mainnet-beta.solana.com';
+        this.rpcUrl = validateDevnetRpcUrl(config.driftRpcUrl || getRpcUrl());
     }
     getRateLimitInfo() {
         return { remaining: this.rateLimitRemaining, reset: this.rateLimitReset };
@@ -22,9 +23,10 @@ export class DriftProvider {
             return { success: false, error: `No Drift market configured for ${symbol}` };
         }
         try {
-            const response = await fetch(this.rpcUrl, {
+            const response = await fetchWithTimeout(this.rpcUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                timeoutMs: 10_000,
                 body: JSON.stringify({
                     jsonrpc: '2.0',
                     id: 1,

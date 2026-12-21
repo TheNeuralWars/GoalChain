@@ -6,6 +6,7 @@ export interface RetryOptions {
     baseDelayMs: number;
     maxDelayMs: number;
     retryableStatusCodes?: number[];
+    shouldRetry?: (error: unknown) => boolean;
     onRetry?: (attempt: number, error: Error) => void;
 }
 export interface FetchTimeoutOptions {
@@ -13,21 +14,48 @@ export interface FetchTimeoutOptions {
     signal?: AbortSignal | null;
 }
 /**
- * Determines if an error is retryable.
+ * Typed timeout error thrown by `fetchWithTimeout` when the timeout expires.
+ * Marked with `code = 'ETIMEDOUT'` so `isRetryableError` treats timeouts as retryable,
+ * while external `AbortSignal` cancellations remain non-retryable `AbortError`s.
  */
-export declare function isRetryableError(error: unknown): boolean;
+export declare class RequestTimeoutError extends Error {
+    readonly code = "ETIMEDOUT";
+    readonly timeoutMs: number;
+    constructor(timeoutMs: number);
+}
 /**
- * Generic retry wrapper with exponential backoff and jitter.
+ * Typed HTTP status error allowing retry wrappers to retry transient 429/5xx responses.
+ */
+export declare class RetryableHttpError extends Error {
+    readonly status: number;
+    readonly response: Response;
+    constructor(response: Response);
+}
+/**
+ * Determines if an error is retryable.
+ * Respects custom `retryableStatusCodes` when provided.
+ */
+export declare function isRetryableError(error: unknown, retryableStatusCodes?: readonly number[]): boolean;
+/**
+ * Generic retry wrapper with exponential backoff and proportional jitter.
  */
 export declare function retryWithBackoff<T>(fn: () => Promise<T>, options?: Partial<RetryOptions>): Promise<T>;
 /**
  * Fetch with timeout using AbortController.
+ * Properly cleans up external AbortSignal listeners and distinguishes
+ * timeout errors (retryable) from caller-triggered cancellations (non-retryable).
  */
 export declare function fetchWithTimeout(url: string | URL | Request, options?: RequestInit & FetchTimeoutOptions): Promise<Response>;
 /**
+ * Fetch with timeout AND retry on retryable HTTP status codes (408/429/5xx) and network/timeout errors.
+ * Unlike wrapping raw `fetchWithTimeout` in `retryWithBackoff`, this inspects `response.status`
+ * so transient HTTP 429/503 responses are actually retried.
+ */
+export declare function fetchWithTimeoutAndRetry(url: string | URL | Request, fetchOptions?: RequestInit & FetchTimeoutOptions, retryOptions?: Partial<RetryOptions>): Promise<Response>;
+/**
  * Creates a fetch function with default timeout.
  */
-export declare function createFetchWithDefaultTimeout(defaultTimeoutMs?: number): (url: string | URL | Request, options?: RequestInit) => Promise<Response>;
+export declare function createFetchWithDefaultTimeout(defaultTimeoutMs?: number): (url: string | URL | Request, options?: RequestInit & FetchTimeoutOptions) => Promise<Response>;
 /**
  * Retry wrapper specifically for Solana RPC calls.
  */

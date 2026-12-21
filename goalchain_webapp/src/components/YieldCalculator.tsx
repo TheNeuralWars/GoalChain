@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 interface YieldCalculatorProps {
   selectedStrategy: 'sentinel' | 'arbitrageur' | 'orchestrator';
@@ -37,11 +37,12 @@ export const YieldCalculator: React.FC<YieldCalculatorProps> = ({
   const [stakeInput, setStakeInput] = useState<string>('1000');
   const [stakeToken, setStakeToken] = useState<'GCH' | 'SOL'>('GCH');
   const [displayValues, setDisplayValues] = useState<YieldResult | null>(null);
+  const currentValuesRef = useRef<YieldResult | null>(null);
 
   const strategy = strategies.find(s => s.id === selectedStrategy) || strategies[0];
   const stakeAmount = parseFloat(stakeInput) || 0;
 
-  // Animate values on change
+  // Animate values on change without feedback-looping on displayValues
   useEffect(() => {
     const dailyRate = strategy.apy / 100 / 365;
     const dailyYield = stakeAmount * dailyRate;
@@ -51,8 +52,7 @@ export const YieldCalculator: React.FC<YieldCalculatorProps> = ({
     const dailyBurnContribution = dailyYield * vaultBuybackCoverage;
     const stakeValueUsd = stakeToken === 'GCH' ? stakeAmount * gchPrice : stakeAmount * solPrice;
 
-    // Animate with requestAnimationFrame for smooth transitions
-    let startValues: YieldResult | null = displayValues;
+    const startValues: YieldResult | null = currentValuesRef.current;
     const targetValues: YieldResult = {
       dailyYield,
       weeklyYield,
@@ -63,34 +63,40 @@ export const YieldCalculator: React.FC<YieldCalculatorProps> = ({
     };
 
     if (!startValues) {
+      currentValuesRef.current = targetValues;
       setDisplayValues(targetValues);
       return;
     }
 
     const duration = 600; // ms
     const startTime = performance.now();
+    let rafId = 0;
 
     const animate = (now: number) => {
       const progress = Math.min(1, (now - startTime) / duration);
       // Ease out cubic
       const eased = 1 - Math.pow(1 - progress, 3);
-      
-      setDisplayValues({
+      const nextValues: YieldResult = {
         dailyYield: startValues.dailyYield + (targetValues.dailyYield - startValues.dailyYield) * eased,
         weeklyYield: startValues.weeklyYield + (targetValues.weeklyYield - startValues.weeklyYield) * eased,
         monthlyYield: startValues.monthlyYield + (targetValues.monthlyYield - startValues.monthlyYield) * eased,
         yearlyYield: startValues.yearlyYield + (targetValues.yearlyYield - startValues.yearlyYield) * eased,
         dailyBurnContribution: startValues.dailyBurnContribution + (targetValues.dailyBurnContribution - startValues.dailyBurnContribution) * eased,
         stakeValueUsd: startValues.stakeValueUsd + (targetValues.stakeValueUsd - startValues.stakeValueUsd) * eased,
-      });
+      };
+      currentValuesRef.current = nextValues;
+      setDisplayValues(nextValues);
 
       if (progress < 1) {
-        requestAnimationFrame(animate);
+        rafId = requestAnimationFrame(animate);
       }
     };
 
-    requestAnimationFrame(animate);
-  }, [stakeAmount, stakeToken, strategy, vaultBuybackCoverage, gchPrice, solPrice, displayValues]);
+    rafId = requestAnimationFrame(animate);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [stakeAmount, stakeToken, strategy, vaultBuybackCoverage, gchPrice, solPrice]);
 
   const handleStakeInputChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
