@@ -92,8 +92,12 @@
     var saved = loadSavedState(lsKey);
 
     var assets = Array.isArray(payload.assets) ? payload.assets.slice() : [];
-    var reviews = {};
+    var reviews = Object.create(null);
     var reviewerName = (saved && saved.reviewer) || payload.reviewer || "Nico";
+
+    function hasOwn(obj, key) {
+      return Object.prototype.hasOwnProperty.call(obj, key);
+    }
 
     // Seed from embedded manifest first
     assets.forEach(function (asset) {
@@ -108,7 +112,7 @@
     // Overlay localStorage state when newer or present
     if (saved && saved.reviews && typeof saved.reviews === "object") {
       Object.keys(saved.reviews).forEach(function (id) {
-        if (!reviews[id]) return;
+        if (!hasOwn(reviews, id)) return;
         var entry = saved.reviews[id];
         if (!entry || typeof entry !== "object") return;
         reviews[id] = {
@@ -170,7 +174,7 @@
 
     // Populate scenes dropdown
     if (sceneSelect) {
-      var seenScenes = {};
+      var seenScenes = Object.create(null);
       assets.forEach(function (a) {
         if (a.scene) seenScenes[a.scene] = true;
       });
@@ -320,13 +324,16 @@
           var mediaHtml = "";
           if (asset.media_type === "video") {
             var posterAttr = asset.poster_src ? ' poster="' + escapeHtml(asset.poster_src) + '"' : "";
+            var mediaExt = escapeHtml((asset.ext || "VID").toUpperCase());
             mediaHtml =
               '<video class="tile-media" muted loop playsinline preload="metadata"' +
               posterAttr +
               ' src="' +
               escapeHtml(asset.src) +
               '"></video>' +
-              '<span class="media-badge">MP4</span>';
+              '<span class="media-badge">' +
+              mediaExt +
+              "</span>";
           } else {
             mediaHtml =
               '<img class="tile-media" loading="lazy" alt="' +
@@ -422,13 +429,20 @@
       if (!modalEl) return;
       if (!state.detailOpen || state.filteredAssets.length === 0) {
         modalEl.hidden = true;
-        if (modalMediaEl) modalMediaEl.innerHTML = "";
+        if (modalMediaEl) {
+          modalMediaEl.innerHTML = "";
+          modalMediaEl.removeAttribute("data-current-id");
+        }
         return;
       }
 
       var asset = state.filteredAssets[state.selectedIndex];
       if (!asset) {
         modalEl.hidden = true;
+        if (modalMediaEl) {
+          modalMediaEl.innerHTML = "";
+          modalMediaEl.removeAttribute("data-current-id");
+        }
         return;
       }
 
@@ -561,15 +575,21 @@
       var list = Array.isArray(imported.assets) ? imported.assets : [];
       var updated = 0;
       list.forEach(function (entry) {
-        if (!entry || !entry.id) return;
-        var key = reviews[entry.id] ? entry.id : null;
+        if (!entry || typeof entry !== "object") return;
+        var key = entry.id && hasOwn(reviews, entry.id) ? entry.id : null;
+        if (!key && entry.rel_path) {
+          var byRel = assets.find(function (a) {
+            return a.rel_path === entry.rel_path;
+          });
+          if (byRel) key = byRel.id;
+        }
         if (!key && entry.filename) {
           var byName = assets.find(function (a) {
             return a.filename === entry.filename;
           });
           if (byName) key = byName.id;
         }
-        if (key && reviews[key]) {
+        if (key && hasOwn(reviews, key)) {
           reviews[key] = {
             status: normalizeStatus(entry.status),
             keeper: Boolean(entry.keeper),

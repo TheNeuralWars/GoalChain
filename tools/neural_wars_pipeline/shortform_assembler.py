@@ -25,6 +25,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import math
+import re
 import shlex
 import shutil
 import subprocess
@@ -33,14 +35,32 @@ import textwrap
 from pathlib import Path
 from typing import Any, Sequence
 
+TOOL_NAME = "neural-wars-shortform-assembler"
+TOOL_VERSION = "1.0.0"
+
 DEFAULT_WIDTH = 1080
 DEFAULT_HEIGHT = 1920
 DEFAULT_FPS = 30
 DEFAULT_CRF = 18
 DEFAULT_PRESET = "medium"
+DEFAULT_TIMEOUT_S = 600.0
 DEFAULT_MAX_CHARS_PER_LINE = 42
 DEFAULT_MAX_LINES = 2
 DEFAULT_MAX_CPS = 22.0
+
+VALID_X264_PRESETS = frozenset({
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+    "placebo",
+})
+VALID_SUBTITLE_EXTS = frozenset({".srt", ".ass", ".ssa"})
 
 # Safe-margin ASS force_style for 1080x1920 TikTok/Reels/Shorts
 # (keeps captions above bottom platform chrome & clear of right-side action rail)
@@ -107,9 +127,9 @@ class SrtValidationResult:
 # ---------------------------------------------------------------------------
 
 def format_srt_timestamp(seconds: float) -> str:
-    """Format non-negative seconds as canonical SRT timestamp `HH:MM:SS,mmm`."""
-    if seconds < 0:
-        raise ValueError(f"Timestamp cannot be negative: {seconds}")
+    """Format non-negative finite seconds as canonical SRT timestamp `HH:MM:SS,mmm`."""
+    if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds < 0:
+        raise ValueError(f"Timestamp must be a finite non-negative number: {seconds!r}")
     total_ms = int(round(seconds * 1000.0))
     ms = total_ms % 1000
     total_sec = total_ms // 1000
@@ -121,8 +141,6 @@ def format_srt_timestamp(seconds: float) -> str:
 
 
 def parse_srt_timestamp(raw: str) -> float:
-    import re
-
     m = re.fullmatch(SRT_TIME_RE, raw.strip())
     if not m:
         raise ValueError(f"Invalid SRT timestamp: {raw!r}")
@@ -135,8 +153,6 @@ def parse_srt_timestamp(raw: str) -> float:
 
 def parse_srt(content: str) -> tuple[list[SubtitleCue], list[str]]:
     """Parse SRT content into SubtitleCue objects plus syntax errors."""
-    import re
-
     cleaned = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not cleaned:
         return [], ["SRT content is empty."]
@@ -246,12 +262,27 @@ def validate_srt(
     )
 
 
+def _parse_finite_float(raw: Any, field: str, beat_idx: int) -> float:
+    if isinstance(raw, bool) or raw is None or isinstance(raw, (list, dict)):
+        raise ValueError(f"Beat #{beat_idx}: '{field}' must be a finite number (got {raw!r}).")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Beat #{beat_idx}: invalid '{field}' value {raw!r}.") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"Beat #{beat_idx}: '{field}' must be finite (got {raw!r}).")
+    return val
+
+
 def beats_to_cues(
     beats_payload: Any,
     *,
     wrap_chars: int | None = DEFAULT_MAX_CHARS_PER_LINE,
 ) -> list[SubtitleCue]:
     """Convert beat JSON list `[{"start": 0.0, "end": 2.4, "text": "..."}]` to SubtitleCues."""
+    if wrap_chars is not None and wrap_chars < 0:
+        raise ValueError(f"wrap_chars must be non-negative (got {wrap_chars}).")
+
     if isinstance(beats_payload, dict) and isinstance(beats_payload.get("beats"), list):
         items = beats_payload["beats"]
     elif isinstance(beats_payload, list):
@@ -270,9 +301,12 @@ def beats_to_cues(
         if "start" not in item or "end" not in item or "text" not in item:
             raise ValueError(f"Beat #{idx} requires 'start', 'end', and 'text' keys.")
 
-        start_s = float(item["start"])
-        end_s = float(item["end"])
-        raw_text = str(item["text"]).strip()
+        start_s = _parse_finite_float(item["start"], "start", idx)
+        end_s = _parse_finite_float(item["end"], "end", idx)
+        text_val = item["text"]
+        if not isinstance(text_val, str):
+            raise ValueError(f"Beat #{idx}: 'text' must be a string.")
+        raw_text = text_val.strip()
 
         if start_s < 0:
             raise ValueError(f"Beat #{idx}: start time ({start_s}) cannot be negative.")
@@ -319,27 +353,108 @@ def cues_to_srt(cues: Sequence[SubtitleCue]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# FFmpeg filter escaping & command builder
+# Media probing (ffprobe) & FFmpeg filter escaping / command builder
 # ---------------------------------------------------------------------------
 
+class MediaProbeError(RuntimeError):
+    """Raised when ffprobe is unavailable, fails, times out, or returns invalid output."""
+
+
+def probe_media(
+    path: Path,
+    *,
+    ffprobe_bin: str = "ffprobe",
+    timeout_s: float = 15.0,
+) -> dict[str, Any]:
+    """Inspect media streams and duration via ffprobe."""
+    if not path.is_file():
+        raise MediaProbeError(f"Media file not found: {path}")
+    if path.stat().st_size == 0:
+        raise MediaProbeError(f"Media file is empty (0 bytes): {path}")
+    if shutil.which(ffprobe_bin) is None:
+        raise MediaProbeError(f"'{ffprobe_bin}' executable not found on PATH.")
+
+    cmd = [
+        ffprobe_bin,
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        raise MediaProbeError(f"ffprobe timed out after {timeout_s:.1f}s on {path}") from exc
+    except OSError as exc:
+        raise MediaProbeError(f"Failed to launch '{ffprobe_bin}': {exc}") from exc
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise MediaProbeError(
+            f"ffprobe failed (exit {proc.returncode}) on {path}: {detail or 'unknown error'}"
+        )
+
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise MediaProbeError(f"ffprobe returned invalid JSON for {path}: {exc}") from exc
+
+    streams = payload.get("streams")
+    if not isinstance(streams, list):
+        raise MediaProbeError(f"ffprobe output missing 'streams' list for {path}")
+
+    video_stream = next(
+        (s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"),
+        None,
+    )
+    audio_stream = next(
+        (s for s in streams if isinstance(s, dict) and s.get("codec_type") == "audio"),
+        None,
+    )
+
+    duration_s: float | None = None
+    fmt = payload.get("format") if isinstance(payload.get("format"), dict) else {}
+    raw_dur = fmt.get("duration") or (video_stream or {}).get("duration")
+    if raw_dur is not None:
+        try:
+            dval = float(raw_dur)
+            if math.isfinite(dval) and dval > 0:
+                duration_s = round(dval, 3)
+        except (TypeError, ValueError):
+            pass
+
+    return {
+        "has_video": video_stream is not None,
+        "has_audio": audio_stream is not None,
+        "width": int(video_stream["width"]) if video_stream and video_stream.get("width") else None,
+        "height": int(video_stream["height"]) if video_stream and video_stream.get("height") else None,
+        "codec_name": str(video_stream.get("codec_name") or "") if video_stream else "",
+        "duration_s": duration_s,
+    }
+
+
 def escape_ffmpeg_filter_path(path: Path) -> str:
-    """Escape a filesystem path for use inside an ffmpeg filter argument."""
+    """Escape a filesystem path for single-quoted ffmpeg filter arguments (subtitles/ass/fontfile)."""
     s = path.as_posix()
     s = s.replace("\\", "\\\\")
     s = s.replace(":", "\\:")
-    s = s.replace("'", "\\'")
-    s = s.replace(",", "\\,")
-    s = s.replace("[", "\\[")
-    s = s.replace("]", "\\]")
+    # Two-level quote escape for single-quoted ffmpeg filter filename option
+    s = s.replace("'", "'\\\\\\''")
     return s
 
 
 def escape_drawtext(text: str) -> str:
-    """Escape text for ffmpeg's drawtext filter."""
-    s = text.replace("\\", "\\\\")
-    s = s.replace("'", r"\'")
+    """Escape text for single-quoted ffmpeg drawtext filter values."""
+    s = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    s = s.replace("\\", "\\\\")
     s = s.replace(":", r"\:")
     s = s.replace("%", r"\%")
+    s = s.replace(",", r"\,")
+    s = s.replace(";", r"\;")
+    s = s.replace("'", r"'\''")
     return s
 
 
@@ -367,6 +482,7 @@ class AssemblySpec:
     hook_duration_s: float = 2.5
     hook_font: str = ""
     ai_disclosure_badge: bool = False
+    overwrite: bool = False
     ffmpeg_bin: str = "ffmpeg"
 
 
@@ -376,12 +492,41 @@ def build_ffmpeg_command(spec: AssemblySpec) -> list[str]:
         raise ValueError(f"Unsupported fit mode: {spec.fit!r}")
     if spec.width <= 0 or spec.height <= 0:
         raise ValueError("Output width and height must be positive integers.")
+    if spec.width % 2 != 0 or spec.height % 2 != 0:
+        raise ValueError(
+            f"Output width ({spec.width}) and height ({spec.height}) must be even integers for yuv420p H.264."
+        )
     if spec.fps <= 0:
         raise ValueError("FPS must be positive.")
+    if not (0 <= spec.crf <= 51):
+        raise ValueError(f"CRF must be between 0 and 51 (got {spec.crf}).")
+    if spec.preset not in VALID_X264_PRESETS:
+        raise ValueError(
+            f"Unsupported x264 preset {spec.preset!r}; choose from {sorted(VALID_X264_PRESETS)}."
+        )
+    if not math.isfinite(spec.audio_volume) or spec.audio_volume < 0:
+        raise ValueError(f"Audio volume must be finite and >= 0 (got {spec.audio_volume}).")
+    if not math.isfinite(spec.audio_fade_in_s) or spec.audio_fade_in_s < 0:
+        raise ValueError(f"Audio fade-in must be finite and >= 0 (got {spec.audio_fade_in_s}).")
+    if not math.isfinite(spec.audio_fade_out_s) or spec.audio_fade_out_s < 0:
+        raise ValueError(f"Audio fade-out must be finite and >= 0 (got {spec.audio_fade_out_s}).")
+    if spec.duration_s is not None and (not math.isfinite(spec.duration_s) or spec.duration_s <= 0):
+        raise ValueError("Duration must be a finite positive number.")
+    if spec.hook_subtitle.strip() and not spec.hook_title.strip():
+        raise ValueError("--hook-subtitle requires --hook-title.")
+    if spec.hook_title.strip() and (not math.isfinite(spec.hook_duration_s) or spec.hook_duration_s <= 0):
+        raise ValueError("Hook duration must be a finite positive number.")
     if spec.audio_bed is not None and spec.keep_source_audio:
         raise ValueError("Cannot combine --audio-bed with --keep-source-audio; choose one.")
+    if spec.input_video.resolve() == spec.output_video.resolve():
+        raise ValueError("Output video path cannot be the same as input video path.")
+    if spec.audio_bed is not None and spec.audio_bed.resolve() == spec.output_video.resolve():
+        raise ValueError("Output video path cannot be the same as audio bed path.")
+    if spec.subtitles_path is not None and spec.subtitles_path.resolve() == spec.output_video.resolve():
+        raise ValueError("Output video path cannot be the same as subtitles path.")
 
-    cmd: list[str] = [spec.ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
+    overwrite_flag = "-y" if spec.overwrite else "-n"
+    cmd: list[str] = [spec.ffmpeg_bin, overwrite_flag, "-hide_banner", "-loglevel", "error"]
     cmd.extend(["-i", str(spec.input_video)])
 
     if spec.audio_bed is not None:
@@ -502,11 +647,19 @@ def format_shell_command(argv: Sequence[str]) -> str:
 
 def _cmd_validate_srt(args: argparse.Namespace) -> int:
     srt_path: Path = args.srt
+    if args.max_chars <= 0 or args.max_lines <= 0 or not math.isfinite(args.max_cps) or args.max_cps <= 0:
+        print("Error: --max-chars, --max-lines, and --max-cps must be positive.", file=sys.stderr)
+        return 2
     if not srt_path.is_file():
         print(f"Error: SRT file not found: {srt_path}", file=sys.stderr)
         return 2
 
-    content = srt_path.read_text(encoding="utf-8", errors="replace")
+    try:
+        content = srt_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        print(f"Error: cannot read SRT file {srt_path}: {exc}", file=sys.stderr)
+        return 2
+
     result = validate_srt(
         content,
         max_chars_per_line=args.max_chars,
@@ -535,14 +688,41 @@ def _cmd_validate_srt(args: argparse.Namespace) -> int:
 
 def _cmd_beats_to_srt(args: argparse.Namespace) -> int:
     beats_path: Path = args.beats
+    if args.wrap_chars < 0 or args.max_chars <= 0:
+        print("Error: --wrap-chars must be >= 0 and --max-chars must be > 0.", file=sys.stderr)
+        return 2
     if not beats_path.is_file():
         print(f"Error: beats JSON file not found: {beats_path}", file=sys.stderr)
         return 2
 
+    if args.output is not None:
+        if args.output.is_dir():
+            print(f"Error: --output path is a directory: {args.output}", file=sys.stderr)
+            return 2
+        if args.output.resolve() == beats_path.resolve():
+            print("Error: --output cannot overwrite the input beats JSON file.", file=sys.stderr)
+            return 2
+        if args.output.exists() and not args.overwrite:
+            print(
+                f"Error: output SRT already exists (pass --overwrite to replace): {args.output}",
+                file=sys.stderr,
+            )
+            return 2
+
     try:
-        payload = json.loads(beats_path.read_text(encoding="utf-8"))
+        raw_text = beats_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"Error: cannot read beats JSON file {beats_path}: {exc}", file=sys.stderr)
+        return 2
+
+    if not raw_text.strip():
+        print(f"Error: beats JSON file is empty: {beats_path}", file=sys.stderr)
+        return 1
+
+    try:
+        payload = json.loads(raw_text)
         cues = beats_to_cues(payload, wrap_chars=args.wrap_chars)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
         print(f"Error: invalid beats JSON: {exc}", file=sys.stderr)
         return 1
 
@@ -550,8 +730,12 @@ def _cmd_beats_to_srt(args: argparse.Namespace) -> int:
     validation = validate_srt(srt_text, max_chars_per_line=args.max_chars)
 
     if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(srt_text, encoding="utf-8")
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(srt_text, encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: cannot write SRT to {args.output}: {exc}", file=sys.stderr)
+            return 2
         print(
             f"Wrote SRT: {args.output} (cues={validation.cue_count}, "
             f"duration={validation.total_duration_s:.2f}s, warnings={len(validation.warnings)})"
@@ -569,12 +753,43 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
     input_video: Path = args.input
     output_video: Path = args.output
 
+    if args.max_chars <= 0:
+        print("Error: --max-chars must be positive.", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        print("Error: --timeout must be a finite positive number.", file=sys.stderr)
+        return 2
+
     if not input_video.is_file():
         print(f"Error: input video not found: {input_video}", file=sys.stderr)
         return 2
+    if input_video.stat().st_size == 0:
+        print(f"Error: input video is empty (0 bytes): {input_video}", file=sys.stderr)
+        return 1
 
-    if args.audio_bed is not None and not args.audio_bed.is_file():
-        print(f"Error: audio bed file not found: {args.audio_bed}", file=sys.stderr)
+    if output_video.is_dir():
+        print(f"Error: output path is a directory: {output_video}", file=sys.stderr)
+        return 2
+    if output_video.resolve() == input_video.resolve():
+        print("Error: --output cannot be the same file as --input.", file=sys.stderr)
+        return 2
+    if not args.dry_run and output_video.exists() and not args.overwrite:
+        print(
+            f"Error: output video already exists (pass --overwrite to replace): {output_video}",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.audio_bed is not None:
+        if not args.audio_bed.is_file():
+            print(f"Error: audio bed file not found: {args.audio_bed}", file=sys.stderr)
+            return 2
+        if args.audio_bed.stat().st_size == 0:
+            print(f"Error: audio bed file is empty (0 bytes): {args.audio_bed}", file=sys.stderr)
+            return 1
+
+    if args.hook_font and not Path(args.hook_font).is_file():
+        print(f"Error: hook font file not found: {args.hook_font}", file=sys.stderr)
         return 2
 
     if args.srt is not None and args.beats is not None:
@@ -588,9 +803,24 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
         if not args.srt.is_file():
             print(f"Error: subtitle file not found: {args.srt}", file=sys.stderr)
             return 2
-        if args.srt.suffix.lower() == ".srt":
-            srt_text = args.srt.read_text(encoding="utf-8", errors="replace")
-            srt_validation = validate_srt(srt_text, max_chars_per_line=args.max_chars)
+        sub_ext = args.srt.suffix.lower()
+        if sub_ext not in VALID_SUBTITLE_EXTS:
+            print(
+                f"Error: unsupported subtitle extension {sub_ext!r} "
+                f"(expected one of {sorted(VALID_SUBTITLE_EXTS)}).",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            sub_text = args.srt.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"Error: cannot read subtitle file {args.srt}: {exc}", file=sys.stderr)
+            return 2
+        if not sub_text.strip():
+            print(f"Error: subtitle file is empty: {args.srt}", file=sys.stderr)
+            return 1
+        if sub_ext == ".srt":
+            srt_validation = validate_srt(sub_text, max_chars_per_line=args.max_chars)
             if not srt_validation.valid:
                 for err in srt_validation.errors:
                     print(f"SRT ERROR: {err}", file=sys.stderr)
@@ -601,9 +831,17 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
             print(f"Error: beats JSON file not found: {args.beats}", file=sys.stderr)
             return 2
         try:
-            beats_payload = json.loads(args.beats.read_text(encoding="utf-8"))
+            beats_raw = args.beats.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: cannot read beats JSON file {args.beats}: {exc}", file=sys.stderr)
+            return 2
+        if not beats_raw.strip():
+            print(f"Error: beats JSON file is empty: {args.beats}", file=sys.stderr)
+            return 1
+        try:
+            beats_payload = json.loads(beats_raw)
             cues = beats_to_cues(beats_payload, wrap_chars=args.max_chars)
-        except (json.JSONDecodeError, ValueError) as exc:
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
             print(f"Error: invalid beats JSON: {exc}", file=sys.stderr)
             return 1
         srt_text = cues_to_srt(cues)
@@ -614,9 +852,46 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
             return 1
         generated_srt = args.srt_out or output_video.with_suffix(".srt")
         if not args.dry_run or args.srt_out is not None:
-            generated_srt.parent.mkdir(parents=True, exist_ok=True)
-            generated_srt.write_text(srt_text, encoding="utf-8")
+            if generated_srt.is_dir():
+                print(f"Error: --srt-out path is a directory: {generated_srt}", file=sys.stderr)
+                return 2
+            if generated_srt.resolve() in (args.beats.resolve(), input_video.resolve(), output_video.resolve()):
+                print(f"Error: --srt-out collides with another input/output path: {generated_srt}", file=sys.stderr)
+                return 2
+            if generated_srt.exists() and not args.overwrite:
+                print(
+                    f"Error: SRT output already exists (pass --overwrite to replace): {generated_srt}",
+                    file=sys.stderr,
+                )
+                return 2
+            try:
+                generated_srt.parent.mkdir(parents=True, exist_ok=True)
+                generated_srt.write_text(srt_text, encoding="utf-8")
+            except OSError as exc:
+                print(f"Error: cannot write generated SRT {generated_srt}: {exc}", file=sys.stderr)
+                return 2
         subtitles_path = generated_srt
+
+    probe_info: dict[str, Any] | None = None
+    if args.probe or (not args.dry_run and shutil.which("ffprobe") is not None):
+        try:
+            probe_info = probe_media(input_video)
+        except MediaProbeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if not probe_info["has_video"]:
+            print(f"Error: input file contains no video stream: {input_video}", file=sys.stderr)
+            return 1
+
+    effective_duration = args.duration
+    if (
+        effective_duration is None
+        and probe_info is not None
+        and args.audio_bed is not None
+        and args.audio_fade_out > 0
+        and probe_info.get("duration_s")
+    ):
+        effective_duration = float(probe_info["duration_s"])
 
     spec = AssemblySpec(
         input_video=input_video,
@@ -627,7 +902,7 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
         crf=args.crf,
         preset=args.preset,
         fit=args.fit,
-        duration_s=args.duration,
+        duration_s=effective_duration,
         subtitles_path=subtitles_path,
         audio_bed=args.audio_bed,
         loop_audio_bed=not args.no_loop_audio,
@@ -640,6 +915,7 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
         hook_duration_s=args.hook_duration,
         hook_font=args.hook_font or "",
         ai_disclosure_badge=args.ai_disclosure_badge,
+        overwrite=args.overwrite,
     )
 
     try:
@@ -668,7 +944,9 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
                     "has_subtitles": spec.subtitles_path is not None,
                     "has_hook_card": bool(spec.hook_title.strip()),
                     "ai_disclosure_badge": spec.ai_disclosure_badge,
+                    "overwrite": spec.overwrite,
                 },
+                "probe": probe_info,
                 "srt_validation": srt_validation.to_dict() if srt_validation else None,
                 "warnings": warnings,
             }
@@ -686,8 +964,21 @@ def _cmd_assemble(args: argparse.Namespace) -> int:
     for warn in warnings:
         print(f"WARN: {warn}", file=sys.stderr)
 
-    output_video.parent.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(argv, capture_output=True, text=True)
+    try:
+        output_video.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=args.timeout,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"Error: ffmpeg timed out after {args.timeout:.1f}s.", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Error: failed to execute '{spec.ffmpeg_bin}': {exc}", file=sys.stderr)
+        return 1
+
     if proc.returncode != 0:
         print(f"Error: ffmpeg failed with code {proc.returncode}:\n{proc.stderr}", file=sys.stderr)
         return 1
@@ -701,6 +992,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="shortform_assembler",
         description="The Neural Wars 9:16 Vertical Shortform Assembly & SRT Subtitles Helper.",
     )
+    parser.add_argument(
+        "--version",
+        "-V",
+        action="version",
+        version=f"{TOOL_NAME} {TOOL_VERSION}",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # assemble
@@ -713,7 +1010,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_asm.add_argument("--width", type=int, default=DEFAULT_WIDTH, help="Output width (default: 1080).")
     p_asm.add_argument("--height", type=int, default=DEFAULT_HEIGHT, help="Output height (default: 1920).")
     p_asm.add_argument("--fps", type=int, default=DEFAULT_FPS, help="Output FPS (default: 30).")
-    p_asm.add_argument("--crf", type=int, default=DEFAULT_CRF, help="x264 CRF quality (default: 18).")
+    p_asm.add_argument("--crf", type=int, default=DEFAULT_CRF, help="x264 CRF quality 0-51 (default: 18).")
     p_asm.add_argument("--preset", default=DEFAULT_PRESET, help="x264 preset (default: medium).")
     p_asm.add_argument("--fit", choices=("cover", "contain"), default="cover", help="Aspect fit mode.")
     p_asm.add_argument("--duration", type=float, default=None, help="Optional target duration in seconds.")
@@ -725,13 +1022,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_asm.add_argument("--no-loop-audio", action="store_true", help="Do not loop --audio-bed.")
     p_asm.add_argument("--audio-volume", type=float, default=0.85, help="Audio bed volume multiplier (default: 0.85).")
     p_asm.add_argument("--audio-fade-in", type=float, default=0.5, help="Audio fade-in duration in seconds.")
-    p_asm.add_argument("--audio-fade-out", type=float, default=1.2, help="Audio fade-out duration in seconds (used with --duration).")
+    p_asm.add_argument("--audio-fade-out", type=float, default=1.2, help="Audio fade-out duration in seconds.")
     p_asm.add_argument("--keep-source-audio", action="store_true", help="Keep original input audio instead of muted output.")
     p_asm.add_argument("--hook-title", default="", help="Optional opening hook title card text.")
     p_asm.add_argument("--hook-subtitle", default="", help="Optional opening hook subtitle text.")
     p_asm.add_argument("--hook-duration", type=float, default=2.5, help="Hook card display duration in seconds.")
     p_asm.add_argument("--hook-font", default="", help="Optional explicit TrueType font file path for hook drawtext.")
     p_asm.add_argument("--ai-disclosure-badge", action="store_true", help="Overlay subtle 'Made with AI' badge.")
+    p_asm.add_argument("--probe", action="store_true", help="Inspect source media with ffprobe (also allowed with --dry-run).")
+    p_asm.add_argument("--overwrite", "-f", action="store_true", help="Allow overwriting existing output files.")
+    p_asm.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Subprocess timeout in seconds (default: 600).")
     p_asm.add_argument("--dry-run", action="store_true", help="Validate inputs and emit ffmpeg command without encoding.")
     p_asm.add_argument(
         "--command-format",
@@ -758,6 +1058,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p_b2s.add_argument("beats", type=Path, help="Path to beat JSON file.")
     p_b2s.add_argument("--output", "-o", type=Path, default=None, help="Output .srt file path (default: stdout).")
+    p_b2s.add_argument("--overwrite", "-f", action="store_true", help="Allow overwriting an existing --output SRT file.")
     p_b2s.add_argument("--wrap-chars", type=int, default=DEFAULT_MAX_CHARS_PER_LINE, help="Line wrap width (0 disables).")
     p_b2s.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS_PER_LINE, help="Readability check width.")
     p_b2s.set_defaults(func=_cmd_beats_to_srt)

@@ -48,14 +48,17 @@ Enforces Canon v7.1 and strict brand separation across `.md`, `.html`, `.htm`, `
 | Rule ID | Profile | Severity | What it catches |
 |---|---|---|---|
 | `CANON-KORA-RELATION` | `book-public`, `film-prompt`, `all` | error | Calling **Kora Vega** Mileo's sister/sibling/hermana (context-windowed; canon: **partner**). |
-| `CANON-NO-EXACT-DATE` | `book-public`, `all` | error | Exact launch dates (`April 6`, `Feb 8, 2027`, `2027-02-08`, `8 de febrero`). Public copy uses `2027` only. |
+| `CANON-NO-EXACT-DATE` | `book-public`, `all` | error | Exact launch dates (`April 6`, `Feb 8, 2027`, `February 2027`, `Q1 2027`, `2027-02-08`, `8 de febrero`) and non-2027 release years (`2026 release`, `coming in 2026`). Public copy uses `2027` only. |
 | `CANON-NO-STORE-NAMES` | `book-public`, `all` | error | Marketplace names (`Amazon`, `Kindle`, `KDP`, `Kobo`, `Apple Books`, `Barnes & Noble`, `Gumroad`, `Smashwords`, etc.). |
-| `CANON-BRAND-SEPARATION` | `book-public`, `all` | error | Any leak of `GoalChain`, `Solana`, `SOL`, `token`, `crypto`, `blockchain`, `web3`, `NFT`, `devnet`, `on-chain` (`GoalWorld` is allowed). |
+| `CANON-BRAND-SEPARATION` | `book-public`, `film-prompt`, `all` | error | Any leak of `GoalChain`, `Solana`, `SOL`, `token`, `crypto`, `blockchain`, `web3`, `NFT`, `devnet`, `mainnet`, `on-chain`, `DeFi`, `DAO`, `staking` on book, lore, or film prompt surfaces (`GoalWorld` is allowed). |
+| `CANON-LEGACY-NAMES` | `book-public`, `film-prompt`, `all` | error | Pre-v7 legacy names (`Neo-Veridia` / `Veridia` → `Neo-Citania`, `Eli Roth` → `Owen Roth`, `Voice of the Void`), including hyphenated/accented variants. |
+| `CANON-PRICING` | `book-public`, `all` | error | Canon v7.1 eBook pricing mismatches (`$0.99` launch week / `$3.99` regular). |
 | `CANON-AI-DISCLOSURE` | `book-public`, `all` (`--require-ai-disclosure`) | error | Missing honest `"Made with AI"` disclosure. |
-| `CANON-CHAPTER-COUNT` | `book-public`, `all` | warning | Non-15 chapter counts when describing *Fractured Code* (v7.1 canon: `15 chapters + epilogue`). |
+| `CANON-CHAPTER-COUNT` | `book-public`, `all` | warning | Non-15 chapter counts or out-of-range chapter refs (`Chapter 16+`) when describing *Fractured Code* (v7.1 canon: `15 chapters + epilogue`). |
 | `FILM-BANNED-DRIFT` | `film-prompt`, `all` | error | Positive (non-negated) panel/layout terms (`upper frame`, `diptych`, `quad-split`), cues (`Mark`, `SIERRA MARK`), `cut to`, or printed faction labels on wardrobe. |
 | `FILM-CHAR-LOCK-DRIFT` | `film-prompt`, `all` | error | Frozen character lock contradictions (Coil on right wrist, Sierra scar on right cheek, Kora scar on left ear or right clavicle, wrong principal eye colors, copper vest on male). |
 | `FILM-SCHEMA-TOKENS` | `film-prompt`, `all` | error / warning | Storyboard JSON `character_ids` / `location_id` not present in `WORLD_TOKENS.json`, or locked principal missing `lock_sheet_id`. |
+| `LINT-JSON-INVALID` | `book-public`, `film-prompt`, `all` | error | Syntactically malformed `.json` input files. |
 
 ### Ignore Pragmas
 
@@ -73,8 +76,8 @@ For legitimate internal notes (never use to silence real public leaks):
 
 ### Output Formats & Exit Codes
 
-- `--format text` (default, supports `--color auto|always|never`), `--format json`, `--format sarif` (SARIF 2.1.0 for GitHub Actions Code Scanning).
-- Exit codes: `0` = clean, `1` = lint errors found (or warnings with `--fail-on-warning`), `2` = bad usage / missing path / zero matched files.
+- `--format text` (default, supports `--color auto|always|never`), `--format json`, `--format sarif` (SARIF 2.1.0 for GitHub Actions Code Scanning), `--version` (`-V`), and `--overwrite` for safe `-o` report output.
+- Exit codes: `0` = clean, `1` = lint errors found (or warnings with `--fail-on-warning`), `2` = bad usage / missing path / invalid `--world-tokens` / zero matched files.
 
 ---
 
@@ -109,9 +112,9 @@ Builds vertical **9:16 (1080×1920, H.264 `yuv420p`, `+faststart`)** shortform r
   - Validates SubRip syntax, strictly positive durations, zero timestamp overlaps, and flags readability warnings (`>42` chars/line, `>2` lines, `>22` chars/sec).
 - `beats-to-srt <beats.json> [-o out.srt] [--wrap-chars 42]`
   - Converts `[{"start": 0.0, "end": 2.4, "text": "..."}]` (or `{"beats": [...]}`) into canonical wrapped `.srt`.
-- `assemble -i <in.mp4> -o <out.mp4> [--dry-run] [--command-format shell|json]`
-  - Defaults to muted output (`-an`) unless `--audio-bed <file>` (instrumental bed with fade-in/out) or `--keep-source-audio` is supplied.
-  - Supports `--srt` / `--beats` subtitle burn-in with TikTok/Reels/Shorts safe margins, `--fit cover|contain`, `--hook-title` / `--hook-subtitle`, and `--ai-disclosure-badge`.
+- `assemble -i <in.mp4> -o <out.mp4> [--dry-run] [--probe] [--overwrite] [--command-format shell|json]`
+  - Defaults to muted output (`-an`) and no silent overwrites (`-n` unless `--overwrite` / `-f` is explicitly supplied) unless `--audio-bed <file>` (instrumental bed with fade-in/out) or `--keep-source-audio` is supplied.
+  - Supports `--srt` / `--beats` subtitle burn-in with TikTok/Reels/Shorts safe margins, `--fit cover|contain`, `--hook-title` / `--hook-subtitle`, `--ai-disclosure-badge`, and `--probe` (`ffprobe` stream/duration preflight).
   - `--dry-run` validates every input and subtitle file and outputs the deterministic `ffmpeg` argv without encoding.
 
 ---

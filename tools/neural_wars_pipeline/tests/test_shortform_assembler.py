@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tools.neural_wars_pipeline import __main__ as pkg_main
 from tools.neural_wars_pipeline import shortform_assembler as sfa
@@ -234,6 +237,194 @@ class TestFfmpegCommandBuilderAndDryRun(unittest.TestCase):
         with redirect_stderr(err_buf):
             rc_bad = pkg_main.main(["unknown-cmd"])
         self.assertEqual(rc_bad, 2)
+
+        v_buf = io.StringIO()
+        with redirect_stdout(v_buf):
+            rc_sfa_v = sfa.main(["--version"])
+        self.assertEqual(rc_sfa_v, 0)
+        self.assertIn(sfa.TOOL_NAME, v_buf.getvalue())
+
+
+class TestShortformHardeningAndSubprocessErrors(unittest.TestCase):
+    def test_malformed_beats_types_and_bounds(self) -> None:
+        bad_payloads = [
+            [{"start": None, "end": 2.0, "text": "Null start"}],
+            [{"start": 0.0, "end": None, "text": "Null end"}],
+            [{"start": 0.0, "end": 2.0, "text": None}],
+            [{"start": True, "end": 2.0, "text": "Bool start"}],
+            [{"start": float("nan"), "end": 2.0, "text": "NaN start"}],
+            [{"start": 0.0, "end": float("inf"), "text": "Inf end"}],
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    sfa.beats_to_cues(payload)
+
+        # CLI handles null start/text cleanly with exit code 1 (no TypeError traceback)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_beats = Path(tmp) / "bad_beats.json"
+            bad_beats.write_text('[{"start": null, "end": 2.0, "text": "hi"}]', encoding="utf-8")
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = sfa.main(["beats-to-srt", str(bad_beats)])
+            self.assertEqual(rc, 1)
+            self.assertIn("invalid beats JSON", err.getvalue())
+
+    def test_spec_validation_overwrite_flags_and_collision_guards(self) -> None:
+        # Default command uses -n (no silent overwrite); overwrite=True uses -y
+        cmd_safe = sfa.build_ffmpeg_command(
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"))
+        )
+        self.assertIn("-n", cmd_safe)
+        self.assertNotIn("-y", cmd_safe)
+
+        cmd_ow = sfa.build_ffmpeg_command(
+            sfa.AssemblySpec(
+                input_video=Path("/tmp/in.mp4"),
+                output_video=Path("/tmp/out.mp4"),
+                overwrite=True,
+            )
+        )
+        self.assertIn("-y", cmd_ow)
+
+        # Odd dimensions, invalid CRF, invalid preset, input==output, hook_subtitle without title
+        invalid_specs = [
+            sfa.AssemblySpec(input_video=Path("/tmp/a.mp4"), output_video=Path("/tmp/a.mp4")),
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"), width=1081),
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"), crf=55),
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"), preset="bogus"),
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"), hook_subtitle="Only sub"),
+            sfa.AssemblySpec(input_video=Path("/tmp/in.mp4"), output_video=Path("/tmp/out.mp4"), audio_volume=-0.5),
+        ]
+        for spec in invalid_specs:
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    sfa.build_ffmpeg_command(spec)
+
+    def test_empty_files_overwrite_protection_and_subprocess_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            empty_mp4 = root / "empty.mp4"
+            empty_mp4.write_bytes(b"")
+            dummy_mp4 = root / "dummy.mp4"
+            dummy_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            out_mp4 = root / "out.mp4"
+
+            # Empty 0-byte input video rejected (exit 1)
+            err1 = io.StringIO()
+            with redirect_stderr(err1):
+                rc1 = sfa.main(["assemble", "-i", str(empty_mp4), "-o", str(out_mp4), "--dry-run"])
+            self.assertEqual(rc1, 1)
+            self.assertIn("empty", err1.getvalue())
+
+            # Unsupported subtitle extension rejected (exit 2)
+            bad_ext = root / "subs.txt"
+            bad_ext.write_text("hello\n", encoding="utf-8")
+            err2 = io.StringIO()
+            with redirect_stderr(err2):
+                rc2 = sfa.main(["assemble", "-i", str(dummy_mp4), "-o", str(out_mp4), "--srt", str(bad_ext), "--dry-run"])
+            self.assertEqual(rc2, 2)
+
+            # Silent overwrite protection on beats-to-srt -o
+            beats_f = root / "beats.json"
+            beats_f.write_text('[{"start": 0, "end": 2, "text": "Neo-Citania"}]', encoding="utf-8")
+            srt_existing = root / "existing.srt"
+            srt_existing.write_text("keep\n", encoding="utf-8")
+            err3 = io.StringIO()
+            with redirect_stderr(err3):
+                rc3 = sfa.main(["beats-to-srt", str(beats_f), "-o", str(srt_existing)])
+            self.assertEqual(rc3, 2)
+            self.assertEqual(srt_existing.read_text(encoding="utf-8"), "keep\n")
+
+            # Existing output MP4 rejected without --overwrite on live assemble
+            out_mp4.write_bytes(b"existing")
+            err4 = io.StringIO()
+            with redirect_stderr(err4):
+                rc4 = sfa.main(["assemble", "-i", str(dummy_mp4), "-o", str(out_mp4)])
+            self.assertEqual(rc4, 2)
+            self.assertIn("--overwrite", err4.getvalue())
+
+            # Missing ffmpeg / missing ffprobe / ffmpeg timeout / non-zero exit handled cleanly
+            out_new = root / "new.mp4"
+            with mock.patch("tools.neural_wars_pipeline.shortform_assembler.shutil.which", return_value=None):
+                err5 = io.StringIO()
+                with redirect_stderr(err5):
+                    rc5 = sfa.main(["assemble", "-i", str(dummy_mp4), "-o", str(out_new)])
+                self.assertEqual(rc5, 1)
+                self.assertIn("not found on PATH", err5.getvalue())
+
+                with self.assertRaises(sfa.MediaProbeError):
+                    sfa.probe_media(dummy_mp4)
+
+            # TimeoutExpired on ffmpeg returns clean exit code 1
+            def _fake_which(name: str) -> str | None:
+                return "/usr/bin/ffmpeg" if name == "ffmpeg" else None
+
+            with (
+                mock.patch("tools.neural_wars_pipeline.shortform_assembler.shutil.which", side_effect=_fake_which),
+                mock.patch(
+                    "tools.neural_wars_pipeline.shortform_assembler.subprocess.run",
+                    side_effect=subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=5),
+                ),
+            ):
+                err6 = io.StringIO()
+                with redirect_stderr(err6):
+                    rc6 = sfa.main(["assemble", "-i", str(dummy_mp4), "-o", str(out_new), "--timeout", "5"])
+                self.assertEqual(rc6, 1)
+                self.assertIn("timed out", err6.getvalue())
+
+    def test_real_ffmpeg_unicode_and_special_char_encode_with_probe(self) -> None:
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("ffmpeg/ffprobe not available")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "café_ñoño"
+            root.mkdir()
+            src_mp4 = root / "src_ñ.mp4"
+            # Generate tiny 1-second 320x180 test clip via lavfi
+            gen = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=0x101820:s=320x180:d=1:r=15",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src_mp4),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+
+            # Subtitle path with apostrophe, comma, semicolon, colon, brackets & Unicode
+            srt_file = root / "kora's,sub;1:2[v2].srt"
+            srt_file.write_text(
+                "1\n00:00:00,000 --> 00:00:00,900\n2148 Neo-Citania\n",
+                encoding="utf-8",
+            )
+            out_mp4 = root / "reel_9x16_ñ.mp4"
+
+            out_buf = io.StringIO()
+            with redirect_stdout(out_buf):
+                rc = sfa.main([
+                    "assemble",
+                    "--input", str(src_mp4),
+                    "--output", str(out_mp4),
+                    "--width", "360",
+                    "--height", "640",
+                    "--fps", "15",
+                    "--preset", "ultrafast",
+                    "--srt", str(srt_file),
+                    "--hook-title", "Kora's 100%: 2148, Neo-Citania; [528 Hz]",
+                    "--hook-subtitle", "432 Hz cage — 528 Hz awakening",
+                    "--ai-disclosure-badge",
+                    "--probe",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_mp4.is_file())
+
+            info = sfa.probe_media(out_mp4)
+            self.assertTrue(info["has_video"])
+            self.assertFalse(info["has_audio"])  # muted-first policy verified!
+            self.assertEqual(info["width"], 360)
+            self.assertEqual(info["height"], 640)
 
 
 if __name__ == "__main__":

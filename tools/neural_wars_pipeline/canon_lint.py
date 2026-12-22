@@ -25,8 +25,10 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
+from urllib.parse import quote
 
 TOOL_NAME = "neural-wars-canon-lint"
 TOOL_VERSION = "1.0.0"
@@ -89,7 +91,19 @@ RULE_METADATA: dict[str, dict[str, str]] = {
     },
     "CANON-BRAND-SEPARATION": {
         "name": "StrictBrandSeparation",
-        "shortDescription": "Book/film public copy must have zero GoalChain/Solana/crypto/web3 mentions.",
+        "shortDescription": "Book/lore/film copy must have zero GoalChain/Solana/crypto/token/web3 mentions.",
+        "defaultLevel": "error",
+        "profile": "both",
+    },
+    "CANON-LEGACY-NAMES": {
+        "name": "NoPreV7LegacyNames",
+        "shortDescription": "Canon v7.1 forbids pre-v7 legacy names (Neo-Veridia -> Neo-Citania, Eli Roth -> Owen Roth, Voice of the Void).",
+        "defaultLevel": "error",
+        "profile": "both",
+    },
+    "CANON-PRICING": {
+        "name": "CanonPricingConsistency",
+        "shortDescription": "Canon v7.1 eBook pricing is $0.99 launch week / $3.99 regular.",
         "defaultLevel": "error",
         "profile": "book-public",
     },
@@ -122,6 +136,12 @@ RULE_METADATA: dict[str, dict[str, str]] = {
         "shortDescription": "Storyboard shot JSON references unknown WORLD_TOKENS IDs or omits required lock sheets.",
         "defaultLevel": "error",
         "profile": "film-prompt",
+    },
+    "LINT-JSON-INVALID": {
+        "name": "InvalidJsonSyntax",
+        "shortDescription": "JSON files must be syntactically valid UTF-8 JSON.",
+        "defaultLevel": "error",
+        "profile": "both",
     },
 }
 
@@ -220,26 +240,77 @@ def _is_ignored(
 
 
 # ---------------------------------------------------------------------------
-# Rule patterns
+# Unicode / accent folding with exact offset mapping
 # ---------------------------------------------------------------------------
 
-# 1. Kora Vega sister/sibling check
+def _fold_accents_with_map(text: str) -> tuple[str, list[int]]:
+    """Normalize accents, Unicode dashes, NBSP, and smart quotes while mapping back to original offsets."""
+    folded_chars: list[str] = []
+    index_map: list[int] = []
+    for orig_idx, ch in enumerate(text):
+        if ch in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"):
+            folded_chars.append("-")
+            index_map.append(orig_idx)
+            continue
+        if ch in ("\u00a0", "\u202f", "\u2009"):
+            folded_chars.append(" ")
+            index_map.append(orig_idx)
+            continue
+        if ch in ("\u2018", "\u2019"):
+            folded_chars.append("'")
+            index_map.append(orig_idx)
+            continue
+        if ord(ch) < 128:
+            folded_chars.append(ch)
+            index_map.append(orig_idx)
+            continue
+        decomp = unicodedata.normalize("NFD", ch)
+        for dch in decomp:
+            if unicodedata.category(dch) != "Mn":
+                folded_chars.append(dch)
+                index_map.append(orig_idx)
+    index_map.append(len(text))
+    return "".join(folded_chars), index_map
+
+
+def _orig_span(index_map: Sequence[int], start: int, end: int) -> tuple[int, int]:
+    return index_map[start], index_map[end]
+
+
+# ---------------------------------------------------------------------------
+# Rule patterns (matched against accent/dash-folded text unless noted)
+# ---------------------------------------------------------------------------
+
+# 1. Kora Vega sister/sibling check (canon: partner, never sister)
 SISTER_TERM_RE = re.compile(
-    r"\b(?:sister|sisters|sibling|siblings|hermana|hermanas|hermanastra)\b",
+    r"\b(?:sister|sisters|sibling|siblings|stepsister|step-sister|half-sister|"
+    r"hermana|hermanas|hermanastra|hermanita)\b",
     re.IGNORECASE,
 )
-KORA_CONTEXT_RE = re.compile(r"\bkora(?:\s+vega)?\b", re.IGNORECASE)
+KORA_CONTEXT_RE = re.compile(r"\bkora(?:[\s\-]+vega)?(?:'s)?\b", re.IGNORECASE)
+KORA_BROTHER_MILEO_RE = re.compile(
+    r"\b(?:kora(?:[\s\-]+vega)?'s\s+(?:older\s+|younger\s+|little\s+)?brother\s+mileo|"
+    r"mileo(?:\s+chen)?\s+is\s+kora(?:[\s\-]+vega)?'s\s+brother|"
+    r"hermano\s+de\s+kora(?:\s+vega)?(?:\s*,?\s*mileo)?|"
+    r"kora(?:[\s\-]+vega)?\s+y\s+su\s+hermano\s+mileo)\b",
+    re.IGNORECASE,
+)
+OTHER_NAMED_SUBJECT_RE = re.compile(
+    r"\b(?:emma(?:\s+lockhart)?|clara|sierra(?:\s+catalano)?|darius(?:\s+thorne)?|"
+    r"owen(?:\s+roth)?|mira(?:\s+roth)?|okafor|riv|elena|halsey|martin)\b",
+    re.IGNORECASE,
+)
 NEGATED_SISTER_RE = re.compile(
-    r"\b(?:never|not|no\s+es|nunca|neither|nor|rather\s+than|instead\s+of)\s+"
-    r"(?:a\s+|his\s+|her\s+|their\s+|mileo(?:'s|\u2019s)?\s+|su\s+|la\s+)?"
-    r"(?:younger\s+|older\s+|little\s+|twin\s+)?"
-    r"(?:sister|sibling|hermana)\b",
+    r"\b(?:never|not|no\s+es|no\s+son|nunca|neither|nor|rather\s+than|instead\s+of|no)\s+"
+    r"(?:a\s+|his\s+|her\s+|their\s+|mileo(?:\s+chen)?'s\s+|kora(?:\s+vega)?'s\s+|su\s+|la\s+)?"
+    r"(?:younger\s+|older\s+|little\s+|twin\s+|half-|step-)?"
+    r"(?:sister|sisters|sibling|siblings|hermana|hermanas|hermanastra|hermanita|brother|hermano)\b",
     re.IGNORECASE,
 )
 
-# 2. Exact launch dates (public copy should say "2027" only)
-_MONTHS_EN = (
-    r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+# 2. Exact launch dates & non-2027 release year regressions (public copy uses '2027' only)
+_MONTHS_EN_CI = (
+    r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|Jun(?:e)?|"
     r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|"
     r"Nov(?:ember)?|Dec(?:ember)?"
 )
@@ -248,26 +319,61 @@ _MONTHS_ES = (
     r"septiembre|setiembre|octubre|noviembre|diciembre"
 )
 _DAY_NUM = r"(?:3[01]|[12]\d|0?[1-9])(?:st|nd|rd|th)?"
-_NON_DATE_UNITS = r"(?!\s*(?:million|thousand|hundred|percent|%|chapters?|days?|years?|months?|minutes?|hours?|words?|miles?|meters?|px|hz)\b)"
+_NON_DATE_UNITS = r"(?!\s*(?:million|thousand|hundred|percent|%|chapters?|days?|years?|months?|minutes?|hours?|words?|miles?|meters?|px|hz|times?)\b)"
 
 EXACT_DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # English: "April 6", "Feb 8, 2027", "Feb. 8th, 2027"
+    # English month + day (case-insensitive, excluding lowercase modal verb 'may')
     re.compile(
-        rf"\b(?:{_MONTHS_EN})\.?\s+{_DAY_NUM}{_NON_DATE_UNITS}(?:\s*,?\s*202[6-9])?\b"
+        rf"\b(?:{_MONTHS_EN_CI})\.?\s+{_DAY_NUM}{_NON_DATE_UNITS}(?:\s*,?\s*202[6-9])?\b",
+        re.IGNORECASE,
     ),
-    # Day-first English: "6 April 2027", "8 Feb 2027", "8th February"
+    # Capitalized 'May <day>' or 'may <day>, 202x'
     re.compile(
-        rf"\b{_DAY_NUM}\s+(?:of\s+)?(?:{_MONTHS_EN})\.?(?:\s*,?\s*202[6-9])?\b"
+        rf"\bMay\.?\s+{_DAY_NUM}{_NON_DATE_UNITS}(?:\s*,?\s*202[6-9])?\b"
     ),
-    # Spanish: "8 de febrero", "6 de abril de 2027"
+    re.compile(
+        rf"\bmay\.?\s+{_DAY_NUM}\s*,?\s*202[6-9]\b",
+        re.IGNORECASE,
+    ),
+    # Day-first English: "6 April 2027", "8 feb 2027", "8th February"
+    re.compile(
+        rf"\b{_DAY_NUM}\s+(?:of\s+)?(?:{_MONTHS_EN_CI}|May)\.?(?:\s*,?\s*202[6-9])?\b",
+        re.IGNORECASE,
+    ),
+    # Month + year without day in launch window: "February 2027", "feb 2027", "may 2027"
+    re.compile(
+        rf"\b(?:{_MONTHS_EN_CI}|May)\.?\s*,?\s*202[6-9]\b",
+        re.IGNORECASE,
+    ),
+    # Spanish day + month: "8 de febrero", "6 de abril de 2027"
     re.compile(
         rf"\b{_DAY_NUM}\s+de\s+(?:{_MONTHS_ES})(?:\s+(?:de\s+)?202[6-9])?\b",
         re.IGNORECASE,
     ),
-    # ISO date in launch window 2026-2029: "2027-02-08", "2027-04-06"
-    re.compile(r"\b202[6-9]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b"),
-    # Slash dates in launch window: "02/08/2027", "4/6/2027"
-    re.compile(r"\b(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])/202[6-9]\b"),
+    # Spanish month + year: "febrero de 2027", "abril 2027"
+    re.compile(
+        rf"\b(?:{_MONTHS_ES})\s+(?:de\s+)?202[6-9]\b",
+        re.IGNORECASE,
+    ),
+    # Quarter / season + launch window year: "Q1 2027", "Q4 2026", "Spring 2027"
+    re.compile(
+        r"\b(?:Q[1-4]|spring|summer|fall|autumn|winter|primavera|verano|otono|invierno)\s+202[6-9]\b",
+        re.IGNORECASE,
+    ),
+    # ISO dates & year-month in launch window 2026-2029: "2027-02-08", "2027-02", "2027/02/08"
+    re.compile(r"\b202[6-9][\-/.](?:0[1-9]|1[0-2])(?:[\-/.](?:0[1-9]|[12]\d|3[01]))?\b"),
+    # Slash/dash/dot dates in launch window: "02/08/2027", "08-02-2027", "08.02.2027"
+    re.compile(
+        r"\b(?:0?[1-9]|[12]\d|3[01])[/\-.](?:0?[1-9]|1[0-2])[/\-.]202[6-9]\b|"
+        r"\b(?:0?[1-9]|1[0-2])[/\-.](?:0?[1-9]|[12]\d|3[01])[/\-.]202[6-9]\b"
+    ),
+    # Wrong release year (2026 / 2028 / 2029 instead of ONLY "2027")
+    re.compile(
+        r"\b(?:2026|2028|2029)\s+(?:release|launch|edition|waitlist|debut|drop|pub(?:lication|lishing)?|lanzamiento|estreno|edicion)\b|"
+        r"\b(?:releas(?:e|es|ing)|launch(?:es|ing)?|coming|out|drops?|arriving|available|publish(?:es|ing|ed)?|"
+        r"waitlist|edition|lanzamiento|estreno|sale|publicacion)\s+(?:in\s+|en\s+|for\s+|para\s+)?(?:2026|2028|2029)\b",
+        re.IGNORECASE,
+    ),
 )
 
 # 3. Store / marketplace names
@@ -281,17 +387,72 @@ STORE_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 4. Strict brand separation (book/film public copy vs GoalChain/crypto)
+# 4. Strict brand separation (book/lore/film copy vs GoalChain/Solana/crypto/token/web3)
 BRAND_SEPARATION_CI_RE = re.compile(
     r"\b(?:"
-    r"GoalChain|Solana|token(?:s|omics|ized?)?|crypto(?:currency|currencies)?|"
-    r"blockchain(?:s)?|web3|NFTs?|devnet|mainnet|on-?chain|DeFi|"
-    r"memecoin(?:s)?|airdrop(?:s)?|smart\s+contract(?:s)?"
+    r"Goal[\s\-_]?Chain|Solana|token(?:s|omics|ized?|izing|-?gated)?|"
+    r"crypto(?:currency|currencies|wallet|wallets|asset|assets)?|"
+    r"crypto[\s\-]wallets?|solana[\s\-]wallets?|web[\s\-]?3[\s\-]wallets?|phantom[\s\-]wallet|"
+    r"blockchain(?:s)?|web[\s\-]?3|NFTs?|devnet|mainnet|testnet|"
+    r"on[\s\-]?chain|off[\s\-]?chain|DeFi|dApps?|"
+    r"memecoin(?:s)?|stablecoin(?:s)?|altcoin(?:s)?|airdrop(?:s)?|"
+    r"smart[\s\-]contract(?:s)?|play[\s\-]to[\s\-]earn|staking"
     r")\b",
     re.IGNORECASE,
 )
-# Case-sensitive SOL ticker (avoid false positives on Spanish "sol" / "solid" / "console")
-BRAND_SEPARATION_SOL_RE = re.compile(r"(?:\$SOL\b|\bSOL\b)")
+# Case-sensitive tickers/acronyms (avoid false positives on Spanish "sol" / "solid" / "console")
+BRAND_SEPARATION_CS_RE = re.compile(r"(?:\$SOL\b|\bSOL\b|\bDAO\b|\bSPL\b)")
+
+# 4b. Pre-v7 legacy canon names (canon v7.1: Neo-Citania, Owen Roth)
+LEGACY_NAME_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "pre-v7 city name (canon v7.1 is 'Neo-Citania')",
+        re.compile(r"\b(?:Neo[\s\-_]*Veridia|Veridia)\b", re.IGNORECASE),
+    ),
+    (
+        "pre-v7 character name 'Eli Roth' (renamed to 'Owen Roth' in v7.1)",
+        re.compile(r"\bEli\s+Roth\b", re.IGNORECASE),
+    ),
+    (
+        "deprecated pre-v7 phrase 'Voice of the Void'",
+        re.compile(r"\bVoice\s+of\s+the\s+Void\b", re.IGNORECASE),
+    ),
+)
+LEGACY_NEGATION_RE = re.compile(
+    r"\b(?:never|not|no|instead\s+of|rather\s+than|renamed\s+from|formerly|replaces?|avoid|forbid(?:s|den)?|nunca)\s+"
+    r"(?:called\s+|named\s+|use\s+)?(?:[\"'(]\s*)?$",
+    re.IGNORECASE,
+)
+
+# 4c. Canon v7.1 pricing checks ($0.99 launch week / $3.99 regular eBook)
+PRICE_LAUNCH_CLAUSE_RE = re.compile(
+    r"(?:"
+    r"\$(?P<p1>\d+(?:\.\d{1,2})?)\s*(?:USD\s*)?(?:for\s+|during\s+)?(?:launch[\s\-]?week|launch[\s\-]?price|launch[\s\-]?promo|semana\s+de\s+lanzamiento|precio\s+de\s+lanzamiento)"
+    r"|"
+    r"(?:launch[\s\-]?week|launch[\s\-]?price|launch[\s\-]?promo|semana\s+de\s+lanzamiento|precio\s+de\s+lanzamiento)[^,.;/\n()]{0,24}\$(?P<p2>\d+(?:\.\d{1,2})?)"
+    r")",
+    re.IGNORECASE,
+)
+PRICE_REGULAR_CLAUSE_RE = re.compile(
+    r"(?:"
+    r"\$(?P<p1>\d+(?:\.\d{1,2})?)\s*(?:USD\s*)?(?:regular(?:\s+price)?|standard\s+price|list\s+price|precio\s+regular|precio\s+normal)"
+    r"|"
+    r"(?:regular(?:\s+price)?|standard\s+price|list\s+price|precio\s+regular|precio\s+normal)[^,.;/\n()]{0,24}\$(?P<p2>\d+(?:\.\d{1,2})?)"
+    r")",
+    re.IGNORECASE,
+)
+PRICE_EBOOK_CLAUSE_RE = re.compile(
+    r"(?:"
+    r"\$(?P<p1>\d+(?:\.\d{1,2})?)\s*(?:USD\s*)?(?:e-?book|digital\s+(?:edition|copy))"
+    r"|"
+    r"(?:e-?book|digital\s+(?:edition|copy))[^,.;/\n()]{0,24}\$(?P<p2>\d+(?:\.\d{1,2})?)"
+    r")",
+    re.IGNORECASE,
+)
+PRINT_CONTEXT_RE = re.compile(
+    r"\b(?:paperback|hardcover|print|trade\s+edition|6x9|bundle|box\s*set|trilogy)\b",
+    re.IGNORECASE,
+)
 
 # 5. AI disclosure check
 AI_DISCLOSURE_RE = re.compile(
@@ -301,10 +462,24 @@ AI_DISCLOSURE_RE = re.compile(
 
 # 6. Canon chapter count sanity check (v7.1 = 15 chapters + epilogue)
 WRONG_CHAPTER_COUNT_RE = re.compile(
-    r"\b(?!(?:15|fifteen)\b)(\d{1,2})\s+chapters\b",
+    r"\b(?!(?:15|fifteen|quince)\b)(\d{1,2}|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"diez|once|doce|trece|catorce|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\s+(?:chapters|capitulos)\b",
     re.IGNORECASE,
 )
-FRACTURED_CODE_REF_RE = re.compile(r"\bfractured\s+code\b", re.IGNORECASE)
+CHAPTER_NUM_OVERFLOW_RE = re.compile(
+    r"\b(?:chapter|ch\.|capitulo|cap\.)\s*(1[6-9]|[2-3]\d)\b",
+    re.IGNORECASE,
+)
+_WORD_TO_INT: dict[str, int] = {
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+    "diez": 10, "once": 11, "doce": 12, "trece": 13, "catorce": 14,
+    "dieciseis": 16, "diecisiete": 17, "dieciocho": 18, "diecinueve": 19, "veinte": 20,
+}
+FRACTURED_CODE_REF_RE = re.compile(
+    r"\b(?:fractured\s+code|book\s+1|the\s+neural\s+wars)\b",
+    re.IGNORECASE,
+)
 
 # 7. Film-prompt banned drift & character-lock rules
 NEGATION_PREFIX_RE = re.compile(
@@ -402,24 +577,43 @@ FILM_LOCK_DRIFT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # ---------------------------------------------------------------------------
 
 def load_world_tokens(tokens_path: Path | None = None) -> dict[str, Any]:
-    """Load WORLD_TOKENS.json if available, else return built-in fallback."""
-    candidates: list[Path] = []
-    if tokens_path is not None:
-        candidates.append(tokens_path)
-    else:
-        repo_guess = Path(__file__).resolve().parents[2]
-        candidates.append(
-            repo_guess / "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json"
-        )
-        candidates.append(
-            Path.cwd() / "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json"
-        )
+    """Load WORLD_TOKENS.json.
 
+    When `tokens_path` is explicitly provided, raises FileNotFoundError or
+    ValueError if missing, unreadable, or invalid instead of silently falling back.
+    """
+    if tokens_path is not None:
+        if not tokens_path.is_file():
+            raise FileNotFoundError(f"WORLD_TOKENS file not found: {tokens_path}")
+        try:
+            data = json.loads(tokens_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Failed to parse WORLD_TOKENS JSON ({tokens_path}): {exc}") from exc
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("characters"), dict)
+            or not isinstance(data.get("locations"), dict)
+        ):
+            raise ValueError(
+                f"Invalid WORLD_TOKENS schema ({tokens_path}): "
+                "must be a JSON object with 'characters' and 'locations' objects."
+            )
+        return data
+
+    repo_guess = Path(__file__).resolve().parents[2]
+    candidates = [
+        repo_guess / "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json",
+        Path.cwd() / "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json",
+    ]
     for candidate in candidates:
         if candidate.is_file():
             try:
                 data = json.loads(candidate.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and "characters" in data and "locations" in data:
+                if (
+                    isinstance(data, dict)
+                    and isinstance(data.get("characters"), dict)
+                    and isinstance(data.get("locations"), dict)
+                ):
                     return data
             except (OSError, json.JSONDecodeError):
                 pass
@@ -479,18 +673,20 @@ def _find_json_key_line(lines: Sequence[str], key: str, value_prefix: str, start
 def _check_kora_relation(
     file_label: str,
     text: str,
+    folded: str,
+    index_map: Sequence[int],
     lines: Sequence[str],
     file_ignores: set[str] | None,
     line_ignores: dict[int, set[str] | None],
 ) -> list[Finding]:
     findings: list[Finding] = []
-    for m in SISTER_TERM_RE.finditer(text):
+    for m in SISTER_TERM_RE.finditer(folded):
         start, end = m.span()
         ctx_start = max(0, start - 120)
-        ctx_end = min(len(text), end + 120)
-        context = text[ctx_start:ctx_end]
+        ctx_end = min(len(folded), end + 120)
+        context = folded[ctx_start:ctx_end]
 
-        # Restrict context to roughly the same sentence/paragraph (don't cross blank lines)
+        # Restrict context to roughly the same paragraph (don't cross blank lines)
         rel_start = start - ctx_start
         before = context[:rel_start]
         after = context[rel_start:]
@@ -502,12 +698,23 @@ def _check_kora_relation(
 
         if not KORA_CONTEXT_RE.search(local_ctx):
             continue
-        # Avoid false positive on explicit canon negation like "never Mileo's sister"
-        neg_window = text[max(0, start - 45) : min(len(text), end + 5)]
+
+        # Reduce cross-sentence false positives when another character is the explicit subject
+        # of the sentence containing 'sister' and Kora is NOT mentioned in that sentence.
+        sent_before = re.split(r"[.!?](?:\s+|$)|\n", before)[-1]
+        sent_after = re.split(r"[.!?](?:\s+|$)|\n", after)[0]
+        same_sentence = sent_before + sent_after
+        if not KORA_CONTEXT_RE.search(same_sentence) and OTHER_NAMED_SUBJECT_RE.search(same_sentence):
+            continue
+
+        # Avoid false positive on explicit canon negation like "never Mileo Chen's sister"
+        neg_window = folded[max(0, start - 55) : min(len(folded), end + 5)]
         if NEGATED_SISTER_RE.search(neg_window):
             continue
 
-        line_no, col = _offset_to_line_col(text, start)
+        orig_start, orig_end = _orig_span(index_map, start, end)
+        orig_match = text[orig_start:orig_end]
+        line_no, col = _offset_to_line_col(text, orig_start)
         if _is_ignored("CANON-KORA-RELATION", line_no, file_ignores, line_ignores):
             continue
         findings.append(
@@ -518,77 +725,63 @@ def _check_kora_relation(
                 rule_id="CANON-KORA-RELATION",
                 severity="error",
                 message=(
-                    f"Kora Vega relationship drift ('{m.group(0)}'): "
+                    f"Kora Vega relationship drift ('{orig_match}'): "
                     "Kora Vega is Mileo Chen's PARTNER, never his sister/sibling."
                 ),
                 snippet=_line_snippet(lines, line_no),
-                match=m.group(0),
+                match=orig_match,
             )
         )
-    return findings
 
-
-def _check_book_public_rules(
-    file_label: str,
-    text: str,
-    lines: Sequence[str],
-    file_ignores: set[str] | None,
-    line_ignores: dict[int, set[str] | None],
-    require_ai_disclosure: bool,
-) -> list[Finding]:
-    findings: list[Finding] = []
-
-    # Exact launch dates
-    seen_date_spans: set[tuple[int, int]] = set()
-    for pat in EXACT_DATE_PATTERNS:
-        for m in pat.finditer(text):
-            span = m.span()
-            if any(s <= span[0] and span[1] <= e for s, e in seen_date_spans):
-                continue
-            seen_date_spans.add(span)
-            line_no, col = _offset_to_line_col(text, span[0])
-            if _is_ignored("CANON-NO-EXACT-DATE", line_no, file_ignores, line_ignores):
-                continue
-            findings.append(
-                Finding(
-                    file=file_label,
-                    line=line_no,
-                    column=col,
-                    rule_id="CANON-NO-EXACT-DATE",
-                    severity="error",
-                    message=(
-                        f"Exact date '{m.group(0)}' forbidden in public copy; "
-                        "use '2027' only."
-                    ),
-                    snippet=_line_snippet(lines, line_no),
-                    match=m.group(0),
-                )
-            )
-
-    # Store names
-    for m in STORE_NAME_RE.finditer(text):
-        line_no, col = _offset_to_line_col(text, m.start())
-        if _is_ignored("CANON-NO-STORE-NAMES", line_no, file_ignores, line_ignores):
+    # Also catch reverse sibling phrasing ("Kora's brother Mileo", "hermano de Kora")
+    for m in KORA_BROTHER_MILEO_RE.finditer(folded):
+        start, end = m.span()
+        neg_window = folded[max(0, start - 40) : min(len(folded), end + 5)]
+        if NEGATED_SISTER_RE.search(neg_window):
+            continue
+        orig_start, orig_end = _orig_span(index_map, start, end)
+        orig_match = text[orig_start:orig_end]
+        line_no, col = _offset_to_line_col(text, orig_start)
+        if _is_ignored("CANON-KORA-RELATION", line_no, file_ignores, line_ignores):
             continue
         findings.append(
             Finding(
                 file=file_label,
                 line=line_no,
                 column=col,
-                rule_id="CANON-NO-STORE-NAMES",
+                rule_id="CANON-KORA-RELATION",
                 severity="error",
                 message=(
-                    f"Store/marketplace name '{m.group(0)}' is forbidden in public copy."
+                    f"Kora Vega relationship drift ('{orig_match}'): "
+                    "Kora Vega is Mileo Chen's PARTNER, never his sibling."
                 ),
                 snippet=_line_snippet(lines, line_no),
-                match=m.group(0),
+                match=orig_match,
             )
         )
 
-    # Brand separation (case-insensitive terms + case-sensitive SOL)
-    for pat in (BRAND_SEPARATION_CI_RE, BRAND_SEPARATION_SOL_RE):
-        for m in pat.finditer(text):
-            line_no, col = _offset_to_line_col(text, m.start())
+    return findings
+
+
+def _check_brand_separation_block(
+    file_label: str,
+    block_text: str,
+    base_line: int,
+    lines: Sequence[str],
+    file_ignores: set[str] | None,
+    line_ignores: dict[int, set[str] | None],
+    context_prefix: str = "",
+) -> list[Finding]:
+    findings: list[Finding] = []
+    folded, index_map = _fold_accents_with_map(block_text)
+    prefix = f"[{context_prefix}] " if context_prefix else ""
+
+    for pat in (BRAND_SEPARATION_CI_RE, BRAND_SEPARATION_CS_RE):
+        for m in pat.finditer(folded):
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = block_text[orig_start:orig_end]
+            rel_line, col = _offset_to_line_col(block_text, orig_start)
+            line_no = min(len(lines), base_line + rel_line - 1) if lines else base_line
             if _is_ignored("CANON-BRAND-SEPARATION", line_no, file_ignores, line_ignores):
                 continue
             findings.append(
@@ -599,21 +792,215 @@ def _check_book_public_rules(
                     rule_id="CANON-BRAND-SEPARATION",
                     severity="error",
                     message=(
-                        f"Brand-separation leak ('{m.group(0)}'): book/film public pages "
+                        f"{prefix}Brand-separation leak ('{orig_match}'): book/lore/film surfaces "
                         "must have ZERO GoalChain/Solana/crypto/token/web3 mentions."
                     ),
                     snippet=_line_snippet(lines, line_no),
-                    match=m.group(0),
+                    match=orig_match,
+                )
+            )
+    return findings
+
+
+def _check_legacy_names_block(
+    file_label: str,
+    block_text: str,
+    base_line: int,
+    lines: Sequence[str],
+    file_ignores: set[str] | None,
+    line_ignores: dict[int, set[str] | None],
+    context_prefix: str = "",
+) -> list[Finding]:
+    findings: list[Finding] = []
+    folded, index_map = _fold_accents_with_map(block_text)
+    prefix = f"[{context_prefix}] " if context_prefix else ""
+
+    for reason, pat in LEGACY_NAME_PATTERNS:
+        for m in pat.finditer(folded):
+            pre_window = folded[max(0, m.start() - 48) : m.start()]
+            if LEGACY_NEGATION_RE.search(pre_window):
+                continue
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = block_text[orig_start:orig_end]
+            rel_line, col = _offset_to_line_col(block_text, orig_start)
+            line_no = min(len(lines), base_line + rel_line - 1) if lines else base_line
+            if _is_ignored("CANON-LEGACY-NAMES", line_no, file_ignores, line_ignores):
+                continue
+            findings.append(
+                Finding(
+                    file=file_label,
+                    line=line_no,
+                    column=col,
+                    rule_id="CANON-LEGACY-NAMES",
+                    severity="error",
+                    message=f"{prefix}Deprecated canon term '{orig_match}': {reason}.",
+                    snippet=_line_snippet(lines, line_no),
+                    match=orig_match,
+                )
+            )
+    return findings
+
+
+def _normalize_price(raw_num: str) -> str:
+    try:
+        return f"{float(raw_num):.2f}"
+    except ValueError:
+        return raw_num
+
+
+def _check_pricing_rules(
+    file_label: str,
+    text: str,
+    folded: str,
+    index_map: Sequence[int],
+    lines: Sequence[str],
+    file_ignores: set[str] | None,
+    line_ignores: dict[int, set[str] | None],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    seen_spans: set[tuple[int, int]] = set()
+
+    def _record(m: re.Match[str], expected_msg: str) -> None:
+        span = m.span()
+        if any(s <= span[0] and span[1] <= e for s, e in seen_spans):
+            return
+        seen_spans.add(span)
+        orig_start, orig_end = _orig_span(index_map, span[0], span[1])
+        orig_match = text[orig_start:orig_end]
+        line_no, col = _offset_to_line_col(text, orig_start)
+        if _is_ignored("CANON-PRICING", line_no, file_ignores, line_ignores):
+            return
+        findings.append(
+            Finding(
+                file=file_label,
+                line=line_no,
+                column=col,
+                rule_id="CANON-PRICING",
+                severity="error",
+                message=f"Canon v7.1 pricing mismatch ('{orig_match}'): {expected_msg}",
+                snippet=_line_snippet(lines, line_no),
+                match=orig_match,
+            )
+        )
+
+    for m in PRICE_LAUNCH_CLAUSE_RE.finditer(folded):
+        if PRINT_CONTEXT_RE.search(m.group(0)):
+            continue
+        price = _normalize_price(m.group("p1") or m.group("p2") or "")
+        if price != "0.99":
+            _record(m, "launch week eBook price must be $0.99 (regular $3.99).")
+
+    for m in PRICE_REGULAR_CLAUSE_RE.finditer(folded):
+        if PRINT_CONTEXT_RE.search(m.group(0)):
+            continue
+        price = _normalize_price(m.group("p1") or m.group("p2") or "")
+        if price != "3.99":
+            _record(m, "regular eBook price must be $3.99 ($0.99 launch week).")
+
+    for m in PRICE_EBOOK_CLAUSE_RE.finditer(folded):
+        if PRINT_CONTEXT_RE.search(m.group(0)):
+            continue
+        price = _normalize_price(m.group("p1") or m.group("p2") or "")
+        if price not in ("0.99", "3.99"):
+            _record(m, "eBook price must be $0.99 (launch week) or $3.99 (regular).")
+
+    return findings
+
+
+def _check_book_public_rules(
+    file_label: str,
+    text: str,
+    folded: str,
+    index_map: Sequence[int],
+    lines: Sequence[str],
+    file_ignores: set[str] | None,
+    line_ignores: dict[int, set[str] | None],
+    require_ai_disclosure: bool,
+) -> list[Finding]:
+    findings: list[Finding] = []
+
+    # Exact launch dates & wrong release year regressions
+    seen_date_spans: set[tuple[int, int]] = set()
+    for pat in EXACT_DATE_PATTERNS:
+        for m in pat.finditer(folded):
+            span = m.span()
+            if any(s <= span[0] and span[1] <= e for s, e in seen_date_spans):
+                continue
+            seen_date_spans.add(span)
+            orig_start, orig_end = _orig_span(index_map, span[0], span[1])
+            orig_match = text[orig_start:orig_end]
+            line_no, col = _offset_to_line_col(text, orig_start)
+            if _is_ignored("CANON-NO-EXACT-DATE", line_no, file_ignores, line_ignores):
+                continue
+            findings.append(
+                Finding(
+                    file=file_label,
+                    line=line_no,
+                    column=col,
+                    rule_id="CANON-NO-EXACT-DATE",
+                    severity="error",
+                    message=(
+                        f"Forbidden date/release window '{orig_match}' in public copy; "
+                        "use '2027' only."
+                    ),
+                    snippet=_line_snippet(lines, line_no),
+                    match=orig_match,
                 )
             )
 
+    # Store names
+    for m in STORE_NAME_RE.finditer(folded):
+        orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+        orig_match = text[orig_start:orig_end]
+        line_no, col = _offset_to_line_col(text, orig_start)
+        if _is_ignored("CANON-NO-STORE-NAMES", line_no, file_ignores, line_ignores):
+            continue
+        findings.append(
+            Finding(
+                file=file_label,
+                line=line_no,
+                column=col,
+                rule_id="CANON-NO-STORE-NAMES",
+                severity="error",
+                message=(
+                    f"Store/marketplace name '{orig_match}' is forbidden in public copy."
+                ),
+                snippet=_line_snippet(lines, line_no),
+                match=orig_match,
+            )
+        )
+
+    # Brand separation (GoalChain/Solana/crypto/token/web3)
+    findings.extend(
+        _check_brand_separation_block(
+            file_label, text, 1, lines, file_ignores, line_ignores
+        )
+    )
+
+    # Legacy pre-v7 names (Neo-Veridia, Eli Roth, Voice of the Void)
+    findings.extend(
+        _check_legacy_names_block(
+            file_label, text, 1, lines, file_ignores, line_ignores
+        )
+    )
+
+    # Canon pricing ($0.99 launch week / $3.99 regular)
+    findings.extend(
+        _check_pricing_rules(
+            file_label, text, folded, index_map, lines, file_ignores, line_ignores
+        )
+    )
+
     # Canon chapter count sanity warning (Fractured Code = 15 chapters + epilogue)
-    if FRACTURED_CODE_REF_RE.search(text):
-        for m in WRONG_CHAPTER_COUNT_RE.finditer(text):
-            count_val = int(m.group(1))
+    if FRACTURED_CODE_REF_RE.search(folded):
+        for m in WRONG_CHAPTER_COUNT_RE.finditer(folded):
+            tok = m.group(1).lower()
+            count_val = int(tok) if tok.isdigit() else _WORD_TO_INT.get(tok, 0)
             if count_val < 5 or count_val > 40:
                 continue
-            line_no, col = _offset_to_line_col(text, m.start())
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = text[orig_start:orig_end]
+            line_no, col = _offset_to_line_col(text, orig_start)
             if _is_ignored("CANON-CHAPTER-COUNT", line_no, file_ignores, line_ignores):
                 continue
             findings.append(
@@ -624,11 +1011,32 @@ def _check_book_public_rules(
                     rule_id="CANON-CHAPTER-COUNT",
                     severity="warning",
                     message=(
-                        f"Possible chapter count drift ('{m.group(0)}'): "
+                        f"Possible chapter count drift ('{orig_match}'): "
                         "Fractured Code v7.1 canon is 15 chapters + epilogue."
                     ),
                     snippet=_line_snippet(lines, line_no),
-                    match=m.group(0),
+                    match=orig_match,
+                )
+            )
+        for m in CHAPTER_NUM_OVERFLOW_RE.finditer(folded):
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = text[orig_start:orig_end]
+            line_no, col = _offset_to_line_col(text, orig_start)
+            if _is_ignored("CANON-CHAPTER-COUNT", line_no, file_ignores, line_ignores):
+                continue
+            findings.append(
+                Finding(
+                    file=file_label,
+                    line=line_no,
+                    column=col,
+                    rule_id="CANON-CHAPTER-COUNT",
+                    severity="warning",
+                    message=(
+                        f"Out-of-range chapter reference ('{orig_match}'): "
+                        "Fractured Code v7.1 canon has 15 chapters + epilogue."
+                    ),
+                    snippet=_line_snippet(lines, line_no),
+                    match=orig_match,
                 )
             )
 
@@ -636,7 +1044,7 @@ def _check_book_public_rules(
     if require_ai_disclosure and not _is_ignored(
         "CANON-AI-DISCLOSURE", 1, file_ignores, line_ignores
     ):
-        if not AI_DISCLOSURE_RE.search(text):
+        if not AI_DISCLOSURE_RE.search(folded):
             findings.append(
                 Finding(
                     file=file_label,
@@ -666,13 +1074,16 @@ def _check_prompt_text_block(
     context_prefix: str = "",
 ) -> list[Finding]:
     findings: list[Finding] = []
+    folded, index_map = _fold_accents_with_map(block_text)
 
     for label, pat in FILM_DRIFT_PATTERNS:
-        for m in pat.finditer(block_text):
-            if _is_negated(block_text, m.start()):
+        for m in pat.finditer(folded):
+            if _is_negated(folded, m.start()):
                 continue
-            rel_line, col = _offset_to_line_col(block_text, m.start())
-            line_no = base_line + rel_line - 1
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = block_text[orig_start:orig_end]
+            rel_line, col = _offset_to_line_col(block_text, orig_start)
+            line_no = min(len(lines), base_line + rel_line - 1) if lines else base_line
             if _is_ignored("FILM-BANNED-DRIFT", line_no, file_ignores, line_ignores):
                 continue
             prefix = f"[{context_prefix}] " if context_prefix else ""
@@ -683,21 +1094,23 @@ def _check_prompt_text_block(
                     column=col,
                     rule_id="FILM-BANNED-DRIFT",
                     severity="error",
-                    message=f"{prefix}Banned prompt drift ({label}): '{m.group(0)}'.",
+                    message=f"{prefix}Banned prompt drift ({label}): '{orig_match}'.",
                     snippet=_line_snippet(lines, line_no),
-                    match=m.group(0),
+                    match=orig_match,
                 )
             )
 
     for reason, pat in FILM_LOCK_DRIFT_PATTERNS:
-        for m in pat.finditer(block_text):
-            if _is_negated(block_text, m.start()):
+        for m in pat.finditer(folded):
+            if _is_negated(folded, m.start()):
                 continue
             # Also check if the anatomical side itself is negated inside the matched span
             if re.search(r"\b(?:never|not|no)\s+(?:on\s+)?(?:right|left)\b", m.group(0), re.IGNORECASE):
                 continue
-            rel_line, col = _offset_to_line_col(block_text, m.start())
-            line_no = base_line + rel_line - 1
+            orig_start, orig_end = _orig_span(index_map, m.start(), m.end())
+            orig_match = block_text[orig_start:orig_end]
+            rel_line, col = _offset_to_line_col(block_text, orig_start)
+            line_no = min(len(lines), base_line + rel_line - 1) if lines else base_line
             if _is_ignored("FILM-CHAR-LOCK-DRIFT", line_no, file_ignores, line_ignores):
                 continue
             prefix = f"[{context_prefix}] " if context_prefix else ""
@@ -710,9 +1123,33 @@ def _check_prompt_text_block(
                     severity="error",
                     message=f"{prefix}Character lock contradiction: {reason}.",
                     snippet=_line_snippet(lines, line_no),
-                    match=m.group(0),
+                    match=orig_match,
                 )
             )
+
+    # Enforce brand separation & pre-v7 legacy name bans on film prompt surfaces too
+    findings.extend(
+        _check_brand_separation_block(
+            file_label,
+            block_text,
+            base_line,
+            lines,
+            file_ignores,
+            line_ignores,
+            context_prefix=context_prefix,
+        )
+    )
+    findings.extend(
+        _check_legacy_names_block(
+            file_label,
+            block_text,
+            base_line,
+            lines,
+            file_ignores,
+            line_ignores,
+            context_prefix=context_prefix,
+        )
+    )
 
     return findings
 
@@ -738,11 +1175,28 @@ def _check_film_prompt_rules(
     if path.suffix.lower() == ".json":
         try:
             payload = json.loads(text)
-        except json.JSONDecodeError:
-            # Fall back to scanning raw text
-            return _check_prompt_text_block(
-                file_label, text, 1, lines, file_ignores, line_ignores
+        except json.JSONDecodeError as exc:
+            err_line = max(1, exc.lineno)
+            err_col = max(1, exc.colno)
+            if not _is_ignored("LINT-JSON-INVALID", err_line, file_ignores, line_ignores):
+                findings.append(
+                    Finding(
+                        file=file_label,
+                        line=err_line,
+                        column=err_col,
+                        rule_id="LINT-JSON-INVALID",
+                        severity="error",
+                        message=f"Malformed JSON file: {exc.msg}.",
+                        snippet=_line_snippet(lines, err_line),
+                        match="",
+                    )
+                )
+            findings.extend(
+                _check_prompt_text_block(
+                    file_label, text, 1, lines, file_ignores, line_ignores
+                )
             )
+            return findings
 
         if isinstance(payload, dict) and payload.get("_canon_lint_ignore") is True:
             return []
@@ -882,6 +1336,7 @@ def discover_files(
 ) -> tuple[list[Path], list[Path]]:
     """Collect matching files recursively from targets.
 
+    Skips broken symlinks and symlinks that escape the walked directory root.
     Returns (found_files, missing_targets).
     """
     ext_set = {e.lower() if e.startswith(".") else f".{e.lower()}" for e in extensions}
@@ -900,15 +1355,30 @@ def discover_files(
                 found.append(target)
             continue
 
+        root_resolved = target.resolve()
         for root, dirs, files in os.walk(target):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if d not in SKIP_DIRS
+                and not d.startswith(".")
+                and not (Path(root) / d).is_symlink()
+            )
             for fname in sorted(files):
                 fpath = Path(root) / fname
-                if fpath.suffix.lower() in ext_set:
-                    resolved = fpath.resolve()
-                    if resolved not in seen:
-                        seen.add(resolved)
-                        found.append(fpath)
+                if fpath.suffix.lower() not in ext_set:
+                    continue
+                if not fpath.is_file():
+                    continue
+                try:
+                    resolved = fpath.resolve(strict=True)
+                except OSError:
+                    continue
+                if not resolved.is_relative_to(root_resolved):
+                    continue
+                if resolved not in seen:
+                    seen.add(resolved)
+                    found.append(fpath)
 
     return found, missing
 
@@ -927,19 +1397,44 @@ def lint_text(
         raise ValueError(f"Unsupported profile: {profile!r}")
 
     lines = text.splitlines()
+    folded, index_map = _fold_accents_with_map(text)
     file_ignores, line_ignores = _parse_pragmas(lines)
     tokens = world_tokens if world_tokens is not None else load_world_tokens()
+    effective_path = path or Path(file_label)
 
     findings: list[Finding] = []
     findings.extend(
-        _check_kora_relation(file_label, text, lines, file_ignores, line_ignores)
+        _check_kora_relation(
+            file_label, text, folded, index_map, lines, file_ignores, line_ignores
+        )
     )
 
     if profile in ("book-public", "all"):
+        if effective_path.suffix.lower() == ".json":
+            try:
+                json.loads(text)
+            except json.JSONDecodeError as exc:
+                err_line = max(1, exc.lineno)
+                err_col = max(1, exc.colno)
+                if not _is_ignored("LINT-JSON-INVALID", err_line, file_ignores, line_ignores):
+                    findings.append(
+                        Finding(
+                            file=file_label,
+                            line=err_line,
+                            column=err_col,
+                            rule_id="LINT-JSON-INVALID",
+                            severity="error",
+                            message=f"Malformed JSON file: {exc.msg}.",
+                            snippet=_line_snippet(lines, err_line),
+                            match="",
+                        )
+                    )
         findings.extend(
             _check_book_public_rules(
                 file_label,
                 text,
+                folded,
+                index_map,
                 lines,
                 file_ignores,
                 line_ignores,
@@ -951,7 +1446,7 @@ def lint_text(
         findings.extend(
             _check_film_prompt_rules(
                 file_label,
-                path or Path(file_label),
+                effective_path,
                 text,
                 lines,
                 file_ignores,
@@ -1009,6 +1504,7 @@ def format_text_report(
     files_scanned: int,
     profile: str,
     use_color: bool = False,
+    fail_on_warning: bool = False,
 ) -> str:
     red = "\033[31m" if use_color else ""
     yellow = "\033[33m" if use_color else ""
@@ -1020,6 +1516,7 @@ def format_text_report(
 
     errors = sum(1 for f in findings if f.severity == "error")
     warnings = sum(1 for f in findings if f.severity == "warning")
+    failed = errors > 0 or (fail_on_warning and warnings > 0)
 
     out: list[str] = []
     for f in findings:
@@ -1032,8 +1529,8 @@ def format_text_report(
         if f.snippet:
             out.append(f"  {dim}> {f.snippet}{reset}")
 
-    status_color = green if errors == 0 else red
-    status_word = "PASS" if errors == 0 else "FAIL"
+    status_color = red if failed else green
+    status_word = "FAIL" if failed else "PASS"
     out.append(
         f"{bold}{status_color}{status_word}{reset} "
         f"(profile={profile}, files={files_scanned}, "
@@ -1046,9 +1543,11 @@ def format_json_report(
     findings: Sequence[Finding],
     files_scanned: int,
     profile: str,
+    fail_on_warning: bool = False,
 ) -> str:
     errors = sum(1 for f in findings if f.severity == "error")
     warnings = sum(1 for f in findings if f.severity == "warning")
+    failed = errors > 0 or (fail_on_warning and warnings > 0)
     payload = {
         "schema_version": "1.0.0",
         "tool": TOOL_NAME,
@@ -1057,7 +1556,7 @@ def format_json_report(
         "files_scanned": files_scanned,
         "error_count": errors,
         "warning_count": warnings,
-        "status": "pass" if errors == 0 else "fail",
+        "status": "fail" if failed else "pass",
         "findings": [f.to_dict() for f in findings],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
@@ -1081,7 +1580,7 @@ def format_sarif_report(
 
     results = []
     for f in findings:
-        uri = f.file.replace("\\", "/")
+        uri = quote(f.file.replace("\\", "/"), safe="/._-~:")
         results.append(
             {
                 "ruleId": f.rule_id,
@@ -1136,6 +1635,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--version",
+        "-V",
+        action="version",
+        version=f"{TOOL_NAME} {TOOL_VERSION}",
+    )
+    parser.add_argument(
         "paths",
         nargs="+",
         help="File(s) or directory(ies) to scan recursively.",
@@ -1186,6 +1691,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to write report instead of stdout.",
     )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow overwriting an existing --output file.",
+    )
     return parser
 
 
@@ -1212,34 +1722,68 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: no matching files found to lint.", file=sys.stderr)
         return 2
 
-    world_tokens = load_world_tokens(args.world_tokens)
+    if args.output is not None:
+        if args.output.is_dir():
+            print(f"Error: --output path is a directory: {args.output}", file=sys.stderr)
+            return 2
+        out_resolved = args.output.resolve()
+        if any(f.resolve() == out_resolved for f in files):
+            print(f"Error: --output cannot overwrite an input file: {args.output}", file=sys.stderr)
+            return 2
+        if args.output.exists() and not args.overwrite:
+            print(
+                f"Error: output file already exists (pass --overwrite to replace): {args.output}",
+                file=sys.stderr,
+            )
+            return 2
+
+    try:
+        world_tokens = load_world_tokens(args.world_tokens)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
     all_findings: list[Finding] = []
     for fpath in files:
-        all_findings.extend(
-            lint_file(
-                fpath,
-                profile=args.profile,
-                require_ai_disclosure=args.require_ai_disclosure,
-                world_tokens=world_tokens,
+        try:
+            all_findings.extend(
+                lint_file(
+                    fpath,
+                    profile=args.profile,
+                    require_ai_disclosure=args.require_ai_disclosure,
+                    world_tokens=world_tokens,
+                )
             )
-        )
+        except OSError as exc:
+            print(f"Error: cannot read file {fpath}: {exc}", file=sys.stderr)
+            return 2
 
     use_color = (
         args.color == "always"
         or (args.color == "auto" and sys.stdout.isatty() and args.output is None)
     )
     if args.format == "json":
-        rendered = format_json_report(all_findings, len(files), args.profile)
+        rendered = format_json_report(
+            all_findings, len(files), args.profile, fail_on_warning=args.fail_on_warning
+        )
     elif args.format == "sarif":
         rendered = format_sarif_report(all_findings, args.profile)
     else:
         rendered = format_text_report(
-            all_findings, len(files), args.profile, use_color=use_color
+            all_findings,
+            len(files),
+            args.profile,
+            use_color=use_color,
+            fail_on_warning=args.fail_on_warning,
         )
 
     if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(rendered + "\n", encoding="utf-8")
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"Error: cannot write report to {args.output}: {exc}", file=sys.stderr)
+            return 2
     else:
         print(rendered)
 

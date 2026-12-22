@@ -26,7 +26,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args or args[0] in ("-h", "--help"):
         print(USAGE.strip())
         return 0
-    if args[0] == "--version":
+    if args[0] in ("-V", "--version"):
         print(f"neural-wars-pipeline {__version__}")
         return 0
 

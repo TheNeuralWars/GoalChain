@@ -21,10 +21,13 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import quote
 
+TOOL_NAME = "neural-wars-qc-reviewer"
+TOOL_VERSION = "1.0.0"
 SCHEMA_VERSION = "1.0.0"
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif"})
@@ -103,22 +106,40 @@ def _to_web_uri(target_path: Path, output_html_path: Path | None, absolute_paths
         return "file://" + quote(target_path.resolve().as_posix(), safe="/:")
     rel = os.path.relpath(target_path.resolve(), output_html_path.resolve().parent)
     posix_rel = Path(rel).as_posix()
-    return quote(posix_rel, safe="/:._-~")
+    # Never leave ':' unescaped in relative URIs (prevents scheme injection like javascript:...)
+    return quote(posix_rel, safe="/._-~")
 
 
-def _load_ledger_index(ledger_path: Path | None) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+def _load_ledger_index(
+    ledger_path: Path | None,
+    *,
+    strict: bool = False,
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
     """Extract scene titles and shot render specs from FILM/ledger.json."""
     scene_titles: dict[str, str] = {}
     shot_meta: dict[str, dict[str, Any]] = {}
-    if ledger_path is None or not ledger_path.is_file():
+    if ledger_path is None:
+        return scene_titles, shot_meta
+    if not ledger_path.is_file():
+        if strict:
+            raise FileNotFoundError(f"Ledger file not found: {ledger_path}")
         return scene_titles, shot_meta
     try:
         data = json.loads(ledger_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError) as exc:
+        if strict:
+            raise ValueError(f"Invalid ledger JSON ({ledger_path}): {exc}") from exc
         return scene_titles, shot_meta
 
-    scenes = data.get("scenes", {}) if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        if strict:
+            raise ValueError(f"Invalid ledger JSON ({ledger_path}): expected top-level object.")
+        return scene_titles, shot_meta
+
+    scenes = data.get("scenes", {})
     if not isinstance(scenes, dict):
+        if strict:
+            raise ValueError(f"Invalid ledger JSON ({ledger_path}): 'scenes' must be an object.")
         return scene_titles, shot_meta
 
     for scene_id, sc in scenes.items():
@@ -156,24 +177,51 @@ def scan_media_directory(
     recursive: bool = True,
     absolute_paths: bool = False,
     ledger_path: Path | None = None,
+    strict_ledger: bool = False,
 ) -> list[MediaAsset]:
-    """Discover image and video renders under input_dir in deterministic order."""
+    """Discover image and video renders under input_dir in deterministic order.
+
+    Skips broken symlinks and refuses to traverse symlinks resolving outside input_dir.
+    """
     if not input_dir.is_dir():
         raise FileNotFoundError(f"Input directory not found: {input_dir}")
 
-    scene_titles, shot_meta = _load_ledger_index(ledger_path)
+    root_resolved = input_dir.resolve()
+    scene_titles, shot_meta = _load_ledger_index(ledger_path, strict=strict_ledger)
     discovered_files: list[Path] = []
     if recursive:
         for root, dirs, files in os.walk(input_dir):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            dirs[:] = sorted(
+                d
+                for d in dirs
+                if not d.startswith(".") and not (Path(root) / d).is_symlink()
+            )
             for fname in sorted(files):
                 fpath = Path(root) / fname
-                if fpath.suffix.lower() in (IMAGE_EXTENSIONS | VIDEO_EXTENSIONS):
-                    discovered_files.append(fpath)
+                if fpath.suffix.lower() not in (IMAGE_EXTENSIONS | VIDEO_EXTENSIONS):
+                    continue
+                if not fpath.is_file():
+                    continue
+                try:
+                    resolved = fpath.resolve(strict=True)
+                except OSError:
+                    continue
+                if not resolved.is_relative_to(root_resolved):
+                    continue
+                discovered_files.append(fpath)
     else:
         for fpath in sorted(input_dir.iterdir()):
-            if fpath.is_file() and fpath.suffix.lower() in (IMAGE_EXTENSIONS | VIDEO_EXTENSIONS):
-                discovered_files.append(fpath)
+            if fpath.suffix.lower() not in (IMAGE_EXTENSIONS | VIDEO_EXTENSIONS):
+                continue
+            if not fpath.is_file():
+                continue
+            try:
+                resolved = fpath.resolve(strict=True)
+            except OSError:
+                continue
+            if not resolved.is_relative_to(root_resolved):
+                continue
+            discovered_files.append(fpath)
 
     # Index posters/stills so videos automatically get matching poster thumbnails
     poster_by_scene: dict[str, str] = {}
@@ -189,10 +237,11 @@ def scan_media_directory(
                 poster_by_scene[scene] = uri
 
     assets: list[MediaAsset] = []
+    used_ids: set[str] = set()
     for fpath in discovered_files:
         ext = fpath.suffix.lower()
         media_type = "video" if ext in VIDEO_EXTENSIONS else "image"
-        rel_path = fpath.resolve().relative_to(input_dir.resolve()).as_posix()
+        rel_path = fpath.resolve().relative_to(root_resolved).as_posix()
         scene, shot, kind = parse_scene_shot_tags(fpath.name)
         src = _to_web_uri(fpath, output_html_path, absolute_paths)
 
@@ -201,7 +250,12 @@ def scan_media_directory(
             poster_src = still_by_stem.get(fpath.stem.upper(), "") or poster_by_scene.get(scene, "")
 
         meta = shot_meta.get(fpath.stem.upper(), {})
-        asset_id = rel_path.replace("/", "__")
+        base_id = rel_path.replace("/", "__")
+        asset_id = base_id
+        if asset_id in used_ids:
+            suffix = hashlib.sha1(rel_path.encode("utf-8")).hexdigest()[:6]
+            asset_id = f"{base_id}__{suffix}"
+        used_ids.add(asset_id)
         assets.append(
             MediaAsset(
                 id=asset_id,
@@ -231,32 +285,35 @@ def merge_manifests(
     title: str = "The Neural Wars — Visual QC & Contact Sheet",
     project: str = "the_neural_wars_qc",
     manifest_id: str | None = None,
-    reviewer: str = "Nico",
+    reviewer: str | None = None,
 ) -> dict[str, Any]:
     """Merge freshly scanned media assets with an existing exported QC manifest.
 
     Preserves status, keeper flag, notes, reviewer, and updated_at for matching
     assets (matched by `id`, then `rel_path`, then `filename`). Unmatched legacy
-    entries from the existing manifest are retained under `archived_reviews` so
-    zero review work is ever lost across regen cycles.
+    entries (including prior `archived_reviews`) are retained under
+    `archived_reviews` so zero review work is ever lost across regen cycles.
     """
     existing_by_id: dict[str, dict[str, Any]] = {}
     existing_by_rel: dict[str, dict[str, Any]] = {}
     existing_by_name: dict[str, dict[str, Any]] = {}
-    effective_reviewer = reviewer
+    effective_reviewer = reviewer or "Nico"
 
+    prior_entries: list[dict[str, Any]] = []
     if isinstance(existing_manifest, dict):
-        if existing_manifest.get("reviewer"):
+        if reviewer is None and existing_manifest.get("reviewer"):
             effective_reviewer = str(existing_manifest["reviewer"])
-        for entry in existing_manifest.get("assets", []) or []:
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("id"):
-                existing_by_id[str(entry["id"])] = entry
-            if entry.get("rel_path"):
-                existing_by_rel[str(entry["rel_path"])] = entry
-            if entry.get("filename"):
-                existing_by_name[str(entry["filename"])] = entry
+        for bucket in ("assets", "archived_reviews"):
+            for entry in existing_manifest.get(bucket, []) or []:
+                if not isinstance(entry, dict):
+                    continue
+                prior_entries.append(entry)
+                if entry.get("id") and str(entry["id"]) not in existing_by_id:
+                    existing_by_id[str(entry["id"])] = entry
+                if entry.get("rel_path") and str(entry["rel_path"]) not in existing_by_rel:
+                    existing_by_rel[str(entry["rel_path"])] = entry
+                if entry.get("filename") and str(entry["filename"]) not in existing_by_name:
+                    existing_by_name[str(entry["filename"])] = entry
 
     matched_existing_ids: set[str] = set()
     merged_assets: list[dict[str, Any]] = []
@@ -289,14 +346,13 @@ def merge_manifests(
         merged_assets.append(row)
 
     archived: list[dict[str, Any]] = []
-    if isinstance(existing_manifest, dict):
-        for entry in existing_manifest.get("assets", []) or []:
-            if not isinstance(entry, dict):
-                continue
-            eid = str(entry.get("id") or "")
-            if eid and eid not in matched_existing_ids:
-                if normalize_status(entry.get("status")) != "UNREVIEWED" or entry.get("notes") or entry.get("keeper"):
-                    archived.append(entry)
+    archived_seen: set[str] = set()
+    for entry in prior_entries:
+        eid = str(entry.get("id") or "")
+        if eid and eid not in matched_existing_ids and eid not in archived_seen:
+            if normalize_status(entry.get("status")) != "UNREVIEWED" or entry.get("notes") or entry.get("keeper"):
+                archived.append(entry)
+                archived_seen.add(eid)
 
     if not manifest_id:
         digest = hashlib.sha1(
@@ -333,7 +389,12 @@ def load_reviewer_js() -> str:
 def _safe_json_for_script_tag(data: Any) -> str:
     """Serialize JSON safely for embedding inside an HTML <script> element."""
     raw = json.dumps(data, indent=2, ensure_ascii=False)
-    return raw.replace("</", "<\\/")
+    return (
+        raw.replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def render_review_html(manifest: dict[str, Any]) -> str:
@@ -659,6 +720,23 @@ def render_review_html(manifest: dict[str, Any]) -> str:
 """
 
 
+def _atomic_write_text(dest: Path, content: str) -> None:
+    """Write UTF-8 text atomically via a temporary sibling file."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".qc_tmp_", dir=str(dest.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def generate_qc_review(
     input_dir: Path,
     output_html: Path,
@@ -668,14 +746,52 @@ def generate_qc_review(
     export_manifest_path: Path | None = None,
     title: str = "The Neural Wars — Visual QC & Contact Sheet",
     project: str = "the_neural_wars_qc",
-    reviewer: str = "Nico",
+    reviewer: str | None = None,
     recursive: bool = True,
     absolute_paths: bool = False,
+    overwrite: bool = False,
+    strict_ledger: bool = False,
 ) -> dict[str, Any]:
     """Scan renders, merge optional manifest, and write self-contained HTML (+ optional JSON)."""
+    if output_html.is_dir():
+        raise ValueError(f"Output HTML path is a directory: {output_html}")
+    if output_html.exists() and not overwrite:
+        raise FileExistsError(
+            f"Output HTML already exists (pass --overwrite to replace): {output_html}"
+        )
+    if export_manifest_path is not None:
+        if export_manifest_path.is_dir():
+            raise ValueError(f"Export manifest path is a directory: {export_manifest_path}")
+        if export_manifest_path.resolve() == output_html.resolve():
+            raise ValueError("--output and --export-manifest cannot point to the same file.")
+        if export_manifest_path.exists() and not overwrite:
+            raise FileExistsError(
+                f"Export manifest already exists (pass --overwrite to replace): {export_manifest_path}"
+            )
+    if ledger_path is not None:
+        ledger_res = ledger_path.resolve()
+        if output_html.resolve() == ledger_res or (
+            export_manifest_path is not None and export_manifest_path.resolve() == ledger_res
+        ):
+            raise ValueError("Output path cannot overwrite --ledger file.")
+
     existing_manifest: dict[str, Any] | None = None
     if existing_manifest_path is not None:
-        existing_manifest = json.loads(existing_manifest_path.read_text(encoding="utf-8"))
+        if not existing_manifest_path.is_file():
+            raise FileNotFoundError(f"Manifest file not found: {existing_manifest_path}")
+        try:
+            raw_manifest = json.loads(existing_manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid manifest JSON ({existing_manifest_path}): {exc}") from exc
+        if not isinstance(raw_manifest, dict):
+            raise ValueError(
+                f"Invalid manifest JSON ({existing_manifest_path}): expected top-level object."
+            )
+        if "assets" in raw_manifest and not isinstance(raw_manifest["assets"], list):
+            raise ValueError(
+                f"Invalid manifest JSON ({existing_manifest_path}): 'assets' must be a list."
+            )
+        existing_manifest = raw_manifest
 
     assets = scan_media_directory(
         input_dir,
@@ -683,6 +799,7 @@ def generate_qc_review(
         recursive=recursive,
         absolute_paths=absolute_paths,
         ledger_path=ledger_path,
+        strict_ledger=strict_ledger,
     )
     manifest = merge_manifests(
         assets,
@@ -692,14 +809,12 @@ def generate_qc_review(
         reviewer=reviewer,
     )
 
-    output_html.parent.mkdir(parents=True, exist_ok=True)
-    output_html.write_text(render_review_html(manifest), encoding="utf-8")
+    _atomic_write_text(output_html, render_review_html(manifest))
 
     if export_manifest_path is not None:
-        export_manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        export_manifest_path.write_text(
+        _atomic_write_text(
+            export_manifest_path,
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
         )
 
     return manifest
@@ -709,6 +824,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="qc_reviewer",
         description="Generate a self-contained static HTML/JS Visual QC & Contact-Sheet Reviewer.",
+    )
+    parser.add_argument(
+        "--version",
+        "-V",
+        action="version",
+        version=f"{TOOL_NAME} {TOOL_VERSION}",
     )
     parser.add_argument(
         "--input-dir",
@@ -755,8 +876,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--reviewer",
-        default="Nico",
-        help="Default reviewer name.",
+        default=None,
+        help="Default reviewer name (inherits existing --manifest reviewer or 'Nico' if omitted).",
     )
     parser.add_argument(
         "--no-recursive",
@@ -767,6 +888,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--absolute-paths",
         action="store_true",
         help="Emit file:// absolute media URIs instead of paths relative to the output HTML.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        "-f",
+        action="store_true",
+        help="Allow overwriting existing --output or --export-manifest files.",
     )
     return parser
 
@@ -785,20 +912,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.manifest is not None and not args.manifest.is_file():
         print(f"Error: manifest file not found: {args.manifest}", file=sys.stderr)
         return 2
+    if args.ledger is not None and not args.ledger.is_file():
+        print(f"Error: ledger file not found: {args.ledger}", file=sys.stderr)
+        return 2
 
-    manifest = generate_qc_review(
-        input_dir=args.input_dir,
-        output_html=args.output,
-        existing_manifest_path=args.manifest,
-        ledger_path=args.ledger,
-        export_manifest_path=args.export_manifest,
-        title=args.title,
-        project=args.project,
-        reviewer=args.reviewer,
-        recursive=not args.no_recursive,
-        absolute_paths=args.absolute_paths,
-    )
+    try:
+        manifest = generate_qc_review(
+            input_dir=args.input_dir,
+            output_html=args.output,
+            existing_manifest_path=args.manifest,
+            ledger_path=args.ledger,
+            export_manifest_path=args.export_manifest,
+            title=args.title,
+            project=args.project,
+            reviewer=args.reviewer,
+            recursive=not args.no_recursive,
+            absolute_paths=args.absolute_paths,
+            overwrite=args.overwrite,
+            strict_ledger=args.ledger is not None,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
     summary = manifest["summary"]
+    if summary["total"] == 0:
+        print(f"Warning: no image/video assets found under {args.input_dir}", file=sys.stderr)
     print(
         f"Generated QC reviewer: {args.output} "
         f"(assets={summary['total']}, pass={summary['pass']}, "
