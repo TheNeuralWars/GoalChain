@@ -4393,3 +4393,436 @@ a.lang-pill:hover {
     padding: 0.85rem 0;
   }
 }
+
+/* ---------- Bilingual Canon v7.1 Universe Glossary & Timeline (/universe & /es/universe) ---------- */
+#canon-glossary-timeline,
+.glossary-entry,
+.timeline-milestone {
+  scroll-margin-top: 6rem;
+}
+
+.glossary-section-head {
+  max-width: 48rem;
+}
+
+.glossary-timeline-layout {
+  margin-top: 2rem;
+  display: grid;
+  gap: 2.5rem;
+}
+
+.glossary-panel-head,
+.timeline-panel-head {
+  margin-bottom: 1.2rem;
+  max-width: 46rem;
+}
+
+.glossary-panel-head h3,
+.timeline-panel-head h3 {
+  margin: 0 0 0.35rem;
+  font-size: clamp(1.35rem, 2.8vw, 1.75rem);
+}
+
+.glossary-panel-head p,
+.timeline-panel-head p {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.glossary-filter-controls {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.1rem 1.25rem;
+  margin-bottom: 1.35rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(460px 160px at 0% 0%, rgba(229, 169, 60, 0.09), transparent 72%),
+    var(--bg-elev);
+}
+
+.glossary-filter-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.76);
+}
+
+.glossary-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.glossary-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.16s var(--ease);
+}
+
+.glossary-filter-btn:hover {
+  border-color: rgba(229, 169, 60, 0.62);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.glossary-filter-btn:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
+
+.glossary-filter-btn[aria-pressed="true"],
+.glossary-filter-btn.is-active {
+  background: rgba(229, 169, 60, 0.18);
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.34);
+}
+
+.glossary-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.glossary-filter-btn[aria-pressed="true"] .glossary-filter-count,
+.glossary-filter-btn.is-active .glossary-filter-count {
+  background: rgba(229, 169, 60, 0.24);
+  color: #fde68a;
+}
+
+.glossary-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.glossary-list {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.05rem;
+}
+
+.glossary-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.3rem 1.4rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-top: 2px solid rgba(229, 169, 60, 0.42);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.glossary-entry:hover {
+  border-color: rgba(229, 169, 60, 0.52);
+  transform: translateY(-2px);
+}
+
+.glossary-entry[data-glossary-category="characters"] {
+  border-top-color: rgba(229, 169, 60, 0.72);
+}
+
+.glossary-entry[data-glossary-category="factions"] {
+  border-top-color: rgba(184, 115, 51, 0.8);
+}
+
+.glossary-entry[data-glossary-category="places"] {
+  border-top-color: rgba(127, 178, 255, 0.72);
+}
+
+.glossary-entry[data-glossary-category="technology"] {
+  border-top-color: rgba(184, 172, 255, 0.78);
+}
+
+.glossary-term {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.glossary-term-name {
+  font-size: 1.14rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.glossary-category-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.glossary-category-badge[data-category-badge="characters"] {
+  border-color: rgba(229, 169, 60, 0.42);
+  color: #f5c768;
+}
+
+.glossary-category-badge[data-category-badge="factions"] {
+  border-color: rgba(214, 146, 74, 0.45);
+  color: #f3b572;
+}
+
+.glossary-category-badge[data-category-badge="places"] {
+  border-color: rgba(127, 178, 255, 0.45);
+  color: #9bc5ff;
+}
+
+.glossary-category-badge[data-category-badge="technology"] {
+  border-color: rgba(184, 172, 255, 0.48);
+  color: var(--purple-text);
+}
+
+.glossary-summary {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+.glossary-ref {
+  margin: auto 0 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.glossary-ref-label {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.glossary-empty {
+  margin-top: 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Chronological Universe Timeline (<ol class="universe-timeline">) */
+.universe-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 1.65rem;
+  position: relative;
+  display: grid;
+  gap: 1.05rem;
+}
+
+.universe-timeline::before {
+  content: "";
+  position: absolute;
+  left: 0.45rem;
+  top: 0.65rem;
+  bottom: 0.65rem;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(157, 140, 255, 0.65), rgba(127, 178, 255, 0.65) 38%, rgba(229, 169, 60, 0.8) 72%, rgba(214, 146, 74, 0.7));
+}
+
+.timeline-milestone {
+  position: relative;
+  padding: 1.25rem 1.4rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.timeline-milestone::before {
+  content: "";
+  position: absolute;
+  left: -1.62rem;
+  top: 1.45rem;
+  width: 0.78rem;
+  height: 0.78rem;
+  border-radius: 50%;
+  background: var(--green);
+  border: 2px solid var(--bg);
+  box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.2);
+}
+
+.timeline-milestone[data-timeline-era="pre-severing"] {
+  border-left-color: #9d8cff;
+}
+.timeline-milestone[data-timeline-era="pre-severing"]::before {
+  background: #9d8cff;
+  box-shadow: 0 0 0 3px rgba(157, 140, 255, 0.22);
+}
+
+.timeline-milestone[data-timeline-era="optimization"] {
+  border-left-color: #7fb2ff;
+}
+.timeline-milestone[data-timeline-era="optimization"]::before {
+  background: #7fb2ff;
+  box-shadow: 0 0 0 3px rgba(127, 178, 255, 0.22);
+}
+
+.timeline-milestone[data-timeline-era="fractured-code"] {
+  border-left-color: #e5a93c;
+}
+.timeline-milestone[data-timeline-era="fractured-code"]::before {
+  background: #e5a93c;
+  box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.25);
+}
+
+.timeline-milestone[data-timeline-era="earths-new-song"] {
+  border-left-color: #d6924a;
+}
+.timeline-milestone[data-timeline-era="earths-new-song"]::before {
+  background: #d6924a;
+  box-shadow: 0 0 0 3px rgba(214, 146, 74, 0.22);
+}
+
+.timeline-milestone:hover {
+  border-color: rgba(229, 169, 60, 0.5);
+  transform: translateY(-2px);
+}
+
+.timeline-milestone-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.timeline-period {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(229, 169, 60, 0.42);
+  background: rgba(229, 169, 60, 0.12);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f5c768;
+}
+
+.timeline-era-badge {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.timeline-title {
+  margin: 0 0 0.4rem;
+  font-size: clamp(1.06rem, 2vw, 1.22rem);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.timeline-detail {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+.glossary-craft-note {
+  margin-top: 2rem;
+}
+
+@media (max-width: 860px) {
+  .glossary-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 620px) {
+  .glossary-filter-controls {
+    padding: 0.95rem 1rem;
+  }
+  .glossary-filter-btn {
+    min-height: 44px;
+  }
+  .glossary-entry,
+  .timeline-milestone {
+    padding: 1.1rem 1.1rem;
+  }
+  .universe-timeline {
+    padding-left: 1.25rem;
+  }
+  .universe-timeline::before {
+    left: 0.3rem;
+  }
+  .timeline-milestone::before {
+    left: -1.32rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glossary-filter-btn,
+  .glossary-entry,
+  .timeline-milestone {
+    transition: none;
+  }
+  .glossary-filter-btn:hover,
+  .glossary-entry:hover,
+  .timeline-milestone:hover {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .glossary-entry,
+  .timeline-milestone,
+  .glossary-filter-btn {
+    border: 1px solid CanvasText;
+  }
+  .glossary-filter-btn:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
+}

@@ -84,6 +84,10 @@
   .dossier-bar,
   .dossier-tablist,
   .canon-explorer-controls,
+  .glossary-filter-controls,
+  .glossary-filter-bar,
+  .glossary-status,
+  .glossary-empty,
   .canon-quotes-selector-row,
   .canon-quote-actions,
   .canon-quote-status,
@@ -178,8 +182,10 @@
     margin-bottom: 0 !important;
   }
 
-  /* ---- Expand tabbed / collapsed / scroll-revealed editorial content for full printouts ---- */
+  /* ---- Expand tabbed / collapsed / filtered editorial content for full printouts ---- */
   [data-dossier-tabs] [role="tabpanel"][hidden],
+  .glossary-entry[hidden],
+  [data-glossary-category][hidden],
   .expand-panel,
   #sample-more {
     display: block !important;
@@ -345,6 +351,8 @@
   .quote-grid,
   .launch-roadmap-list,
   .book-faq-list,
+  .glossary-list,
+  .universe-timeline,
   .trust-grid,
   .brand-sep-grid,
   .sample-meta-bar,
@@ -376,6 +384,8 @@
   .dl,
   .faq-item,
   .book-faq-item,
+  .glossary-entry,
+  .timeline-milestone,
   figure,
   table,
   tr,
@@ -394,11 +404,49 @@
   .callout,
   .faq-item,
   .book-faq-item,
+  .glossary-entry,
+  .timeline-milestone,
   .dl {
     border: 0.75pt solid #888888 !important;
     border-radius: 3pt !important;
     padding: 8pt 10pt !important;
     margin: 0 0 8pt !important;
+  }
+
+  .universe-timeline {
+    padding-left: 0 !important;
+  }
+
+  .universe-timeline::before,
+  .timeline-milestone::before {
+    display: none !important;
+  }
+
+  .glossary-term {
+    display: block !important;
+    font-weight: 700 !important;
+    margin: 0 0 3pt !important;
+  }
+
+  .glossary-summary,
+  .glossary-ref {
+    margin: 0 0 3pt !important;
+  }
+
+  .glossary-ref {
+    border-top: 0.5pt solid #cccccc !important;
+    padding-top: 3pt !important;
+    font-size: 8pt !important;
+  }
+
+  .glossary-category-badge,
+  .timeline-period,
+  .timeline-era-badge {
+    display: inline-block !important;
+    border: 0.5pt solid #000000 !important;
+    padding: 1pt 4pt !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
   }
 
   .dossier-card {

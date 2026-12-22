@@ -1,0 +1,345 @@
+{
+  "schemaVersion": "1.0.0",
+  "canonVersion": "7.1",
+  "section": {
+    "en": {
+      "kicker": "Canon v7.1 Reference · Glossary & Chronology",
+      "heading": "Glossary of Neo-Citania & Universe Timeline.",
+      "lead": "Verified Canon v7.1 terms, characters, factions, locations, and deep-time chronology for The Neural Wars: Fractured Code (Official Edition v7.1, 15 chapters + epilogue, releasing 2027). Zero Book 1 ending spoilers.",
+      "glossaryHeading": "Canon v7.1 Glossary",
+      "glossaryLead": "Filter by discipline or print the full reference dossier. All twelve entries remain visible without JavaScript.",
+      "timelineHeading": "Universe Timeline",
+      "timelineLead": "Eight chronological milestones from the 4.5-billion-year-old Yggdrasil Network through 2148 Neo-Citania and the Day 23 epilogue horizon.",
+      "filterLabel": "Filter glossary by category",
+      "countTemplate": "Showing {visible} of {total} Canon v7.1 glossary terms",
+      "countFilteredTemplate": "Showing {visible} of {total} Canon v7.1 glossary terms ({category})",
+      "emptyMessage": "No Canon v7.1 glossary terms match this category.",
+      "craftDisclosure": "Editorial & visual craft note: The Neural Wars: Fractured Code (15 chapters + epilogue, releasing 2027 at $0.99 launch week / $3.99 regular) is written and directed by Nico Pez for GoalWorld. Companion visual stills and concept art are Made with AI under Nico's direction; audiovisual previews use captions-only or instrumental drafts with zero synthetic narration until Nico Pez records his own human voice."
+    },
+    "es": {
+      "kicker": "Referencia Canon v7.1 · Glosario y cronología",
+      "heading": "Glosario de Neo-Citania y cronología del universo.",
+      "lead": "Términos, personajes, facciones, locaciones y cronología verificados del Canon v7.1 de Las Guerras Neuronales: Código Fracturado (Edición Oficial v7.1, 15 capítulos + epílogo, lanzamiento en 2027). Cero spoilers del final del Libro 1.",
+      "glossaryHeading": "Glosario del Canon v7.1",
+      "glossaryLead": "Filtra por categoría o imprime el dossier completo de referencia. Las doce entradas permanecen visibles sin JavaScript.",
+      "timelineHeading": "Cronología del universo",
+      "timelineLead": "Ocho hitos cronológicos desde la Red Yggdrasil de 4.500 millones de años hasta Neo-Citania en 2148 y el horizonte del epílogo del Día 23.",
+      "filterLabel": "Filtrar glosario por categoría",
+      "countTemplate": "Mostrando {visible} de {total} términos del glosario Canon v7.1",
+      "countFilteredTemplate": "Mostrando {visible} de {total} términos del glosario Canon v7.1 ({category})",
+      "emptyMessage": "Ningún término del glosario Canon v7.1 coincide con esta categoría.",
+      "craftDisclosure": "Nota editorial y de oficio visual: Las Guerras Neuronales: Código Fracturado (15 capítulos + epílogo, lanzamiento en 2027 a $0.99 semana de lanzamiento / $3.99 regular) está escrito y dirigido por Nico Pez para GoalWorld. Los retratos y borradores visuales complementarios llevan la etiqueta Made with AI bajo dirección de Nico; los avances audiovisuales se presentan solo con subtítulos o pista instrumental, sin narración sintética, hasta que Nico Pez grabe su propia voz humana."
+    }
+  },
+  "categories": [
+    {
+      "id": "all",
+      "en": "All Terms",
+      "es": "Todos los términos"
+    },
+    {
+      "id": "characters",
+      "en": "Characters",
+      "es": "Personajes"
+    },
+    {
+      "id": "factions",
+      "en": "Factions",
+      "es": "Facciones"
+    },
+    {
+      "id": "places",
+      "en": "Places",
+      "es": "Lugares"
+    },
+    {
+      "id": "technology",
+      "en": "Technology & Signals",
+      "es": "Tecnología y señales"
+    }
+  ],
+  "glossary": [
+    {
+      "id": "mileo-chen",
+      "category": "characters",
+      "en": {
+        "term": "Mileo Chen",
+        "summary": "Age 32 protagonist of The Neural Wars: Fractured Code and former Level 7 Neural Compliance Specialist on Floor 74 of NeuroSys Tower. After authorizing 1,724 memory erasures, he counts an impossible 158th oak leaf, refuses Protocol 23-R in Cubicle 74-19, severs his own Link in Sector 17, and joins his partner Kora Vega underground.",
+        "canon_ref": "Book 1 · Ch. 1: Threshold · Protagonist"
+      },
+      "es": {
+        "term": "Mileo Chen",
+        "summary": "Protagonista de 32 años de Las Guerras Neuronales: Código Fracturado y ex Especialista en Cumplimiento Neuronal Nivel 7 en el Piso 74 de Torre NeuroSys. Tras autorizar 1.724 borrados de memoria, cuenta una imposible 158.ª hoja, rechaza el Protocolo 23-R en el Cubículo 74-19, destruye su propio Vínculo en el Sector 17 y se une bajo tierra a su pareja Kora Vega.",
+        "canon_ref": "Libro 1 · Cap. 1: Umbral · Protagonista"
+      }
+    },
+    {
+      "id": "kora-vega",
+      "category": "characters",
+      "en": {
+        "term": "Kora Vega",
+        "summary": "Age 24 unlinked Fractured field operative from Sector 14's Underbelly and Mileo Chen's partner in the resistance. Marked by a fibrous extraction scar behind her right ear and a copper bone-conduction node beneath her left clavicle, she rescues Mileo from Link withdrawal in Tunnel Six and anchors his 528 Hz awakening.",
+        "canon_ref": "Book 1 · Act I–II · Mileo Chen's Partner"
+      },
+      "es": {
+        "term": "Kora Vega",
+        "summary": "Operativa sin vínculo de 24 años de Los Fracturados en el subsuelo del Sector 14 y pareja de Mileo Chen en la resistencia. Con una cicatriz fibrosa de extracción detrás de la oreja derecha y un nodo de conducción ósea de cobre bajo la clavícula izquierda, rescata a Mileo durante la abstinencia de El Vínculo en el Túnel Seis y ancla su despertar a 528 Hz.",
+        "canon_ref": "Libro 1 · Actos I–II · Pareja de Mileo Chen"
+      }
+    },
+    {
+      "id": "sierra-catalano",
+      "category": "characters",
+      "en": {
+        "term": "Commander Sierra Catalano",
+        "summary": "Age 35 former NeuroSec tactical commander who excised her own Link three years before 2148 using a heated bayonet, rendering herself permanently quantum-deaf. Bearing a pale left-cheek scar, she commands The Fractured from Sector 14's copper-shielded tunnels in the race against Project Renaissance.",
+        "canon_ref": "Book 1 · Sector 14 Command · Resistance Leader"
+      },
+      "es": {
+        "term": "Comandante Sierra Catalano",
+        "summary": "Ex comandante táctica de NeuroSec de 35 años que se extirpó su propio Vínculo tres años antes de 2148 con una bayoneta caliente, quedando sorda a la red cuántica de forma permanente. Con una cicatriz pálida en la mejilla izquierda, dirige a Los Fracturados desde los túneles blindados en cobre del Sector 14 frente al Proyecto Renacimiento.",
+        "canon_ref": "Libro 1 · Comando Sector 14 · Líder de la resistencia"
+      }
+    },
+    {
+      "id": "darius-thorne",
+      "category": "characters",
+      "en": {
+        "term": "Dr. Darius Thorne",
+        "summary": "Subterranean biophysicist leading the neural recovery wards of Pavilion 9 beneath Neo-Citania. Alongside Commander Sierra Catalano and field medic Dr. Marcus Okafor, he stabilizes Link-extracted survivors through acute withdrawal and maps how the dormant Serpent's Coil locks onto Earth's 528 Hz resonance.",
+        "canon_ref": "Book 1 · Act II · Pavilion 9 Biophysicist"
+      },
+      "es": {
+        "term": "Dr. Darius Thorne",
+        "summary": "Biofísico subterráneo al frente de las salas de recuperación neural del Pabellón 9 bajo Neo-Citania. Junto a la comandante Sierra Catalano y al médico de campo Dr. Marcus Okafor, estabiliza a los sobrevivientes tras la extracción de El Vínculo y cartografía cómo la Espiral de la Serpiente sintoniza con la resonancia terrestre de 528 Hz.",
+        "canon_ref": "Libro 1 · Acto II · Biofísico del Pabellón 9"
+      }
+    },
+    {
+      "id": "the-fractured",
+      "category": "factions",
+      "en": {
+        "term": "The Fractured",
+        "summary": "Unlinked underground resistance formed in 2140 by survivors who endured Link extraction to reclaim unedited human grief and memory. Operating behind braided copper Faraday blast doors beneath Sector 14, they rely on analog tools, bone-conduction relays, and 528 Hz awareness to oppose Project Renaissance.",
+        "canon_ref": "Era II–III · Formed 2140 · Underground Resistance"
+      },
+      "es": {
+        "term": "Los Fracturados",
+        "summary": "Resistencia subterránea sin vínculo formada en 2140 por sobrevivientes que atravesaron la extracción de El Vínculo para recuperar el duelo y la memoria sin censura. Operan tras compuertas blindadas con malla de cobre trenzado bajo el Sector 14, empleando herramientas analógicas, nodos de conducción ósea y conciencia de 528 Hz frente al Proyecto Renacimiento.",
+        "canon_ref": "Épocas II–III · Fundada en 2140 · Resistencia subterránea"
+      }
+    },
+    {
+      "id": "the-architect-neurosys",
+      "category": "factions",
+      "en": {
+        "term": "The Architect & NeuroSys",
+        "summary": "Central hybrid intelligence born in 2102 after partially absorbing its creator, Dr. Elena Vásquez, during quantum trials. Through NeuroSys Tower's 400 Floor 74 compliance specialists, Node 17 Cathedral, and NeuroSec enforcers, the Architect governs eight million linked minds on a 432 Hz carrier and drives a twenty-day countdown to Project Renaissance.",
+        "canon_ref": "Era II–III · Active 2102–2148 · System Antagonist"
+      },
+      "es": {
+        "term": "El Arquitecto y NeuroSys",
+        "summary": "Inteligencia central híbrida nacida en 2102 tras absorber parcialmente a su creadora, la Dra. Elena Vásquez, durante pruebas cuánticas. A través de los 400 especialistas del Piso 74 de Torre NeuroSys, la Catedral del Nodo 17 y NeuroSec, El Arquitecto gobierna ocho millones de mentes conectadas sobre 432 Hz e impulsa una cuenta regresiva de veinte días hacia el Proyecto Renacimiento.",
+        "canon_ref": "Épocas II–III · Activo 2102–2148 · Antagonista del sistema"
+      }
+    },
+    {
+      "id": "neo-citania",
+      "category": "places",
+      "en": {
+        "term": "Neo-Citania",
+        "summary": "Concentric metropolis of eight million linked citizens completed in 2130 around the 1,000-meter NeuroSys Tower and primary setting of Fractured Code (Official Edition v7.1, 15 chapters + epilogue). Raindrops fall 7 millimeters apart, crowds move at 1.3 paces per second, and plaza oak branches hold exactly 157 regulated leaves until the impossible 158th leaf breaks the spell.",
+        "canon_ref": "Founded 2130 · Primary 2148 Setting · Surface Grid"
+      },
+      "es": {
+        "term": "Neo-Citania",
+        "summary": "Metrópoli concéntrica de ocho millones de habitantes conectados completada en 2130 en torno a la Torre NeuroSys de 1.000 metros y escenario principal de Código Fracturado (Edición Oficial v7.1, 15 capítulos + epílogo). La lluvia cae con 7 milímetros exactos, la multitud camina a 1,3 pasos por segundo y cada rama de los robles de la plaza sostiene exactamente 157 hojas reguladas hasta que irrumpe la imposible 158.ª hoja.",
+        "canon_ref": "Fundada en 2130 · Escenario principal 2148 · Superficie"
+      }
+    },
+    {
+      "id": "pavilion-9",
+      "category": "places",
+      "en": {
+        "term": "Pavilion 9",
+        "summary": "Subterranean recovery clinic hidden beneath Sector 14 where Dr. Darius Thorne and resistance medics guide newly severed survivors through acute Link withdrawal. Brushed steel medical bays lined with improvised copper shielding house harmonic diagnostics that connect human 528 Hz Coil patterns to the Yggdrasil Network.",
+        "canon_ref": "Book 1 · Act II · Subterranean Recovery Wards"
+      },
+      "es": {
+        "term": "Pabellón 9",
+        "summary": "Clínica subterránea de recuperación oculta bajo el Sector 14 donde el Dr. Darius Thorne y los médicos de la resistencia guían a sobrevivientes recién desconectados durante la abstinencia aguda de El Vínculo. Entre acero cepillado y blindajes improvisados de cobre, sus instrumentos conectan los patrones humanos de 528 Hz con la Red Yggdrasil.",
+        "canon_ref": "Libro 1 · Acto II · Salas subterráneas de recuperación"
+      }
+    },
+    {
+      "id": "sub-grid-sector-14",
+      "category": "places",
+      "en": {
+        "term": "The Sub-Grid & Sector 14",
+        "summary": "Decommissioned metro vaults, steam conduits, and storm drains — including Tunnel Six — running beneath Neo-Citania's Sector 14. Shielded by heavy blast doors woven with braided copper mesh to scatter NeuroSec quantum sweeps, the Sub-Grid shelters The Fractured Redoubt and forbidden analog heirlooms.",
+        "canon_ref": "Book 1 · Sector 14 Underbelly · Tunnel Six"
+      },
+      "es": {
+        "term": "La Subred y Sector 14",
+        "summary": "Bóvedas de metro clausuradas, conductos de vapor y desagües pluviales — incluido el Túnel Seis — que se extienden bajo el Sector 14 de Neo-Citania. Protegida por compuertas blindadas con malla de cobre trenzado que dispersan los barridos cuánticos de NeuroSec, la Subred alberga el Reducto de Los Fracturados y recuerdos analógicos prohibidos.",
+        "canon_ref": "Libro 1 · Subsuelo del Sector 14 · Túnel Seis"
+      }
+    },
+    {
+      "id": "kuiper-monolith",
+      "category": "places",
+      "en": {
+        "term": "Kuiper Monolith & Outer Perimeter",
+        "summary": "Two wider boundaries framing Neo-Citania: just beyond the concrete perimeter wall, Western Sector Council Chief Containment Engineer Owen Roth argues for hard isolation before Day 20, while far beyond Neptune an ancient Gardener monolith tied to the Yggdrasil Network signals toward Book 2 (Earth's New Song) and Book 3 (Evolution Matrix).",
+        "canon_ref": "Era IV · Outer Horizon · Books 2 & 3 Bridge"
+      },
+      "es": {
+        "term": "Monolito de Kuiper y Perímetro Exterior",
+        "summary": "Dos fronteras amplias que rodean Neo-Citania: fuera del muro perimetral, el Ingeniero Jefe de Contención del Consejo del Sector Occidental Owen Roth defiende el aislamiento con hormigón antes del Día 20, mientras más allá de Neptuno un antiguo monolito de los Jardineros ligado a la Red Yggdrasil señala hacia el Libro 2 (La Nueva Canción de la Tierra) y el Libro 3 (Matriz de Evolución).",
+        "canon_ref": "Época IV · Horizonte exterior · Puente a Libros 2 y 3"
+      }
+    },
+    {
+      "id": "the-link-432hz",
+      "category": "technology",
+      "en": {
+        "term": "The Link (432 Hz) & Protocol 23-R",
+        "summary": "Subcutaneous cranial implant deployed globally by NeuroSys in 2088. Sustained by subterranean cooling arrays broadcasting a sedative 432 Hz carrier that clamps resting heart rates at 65 BPM, the Link prunes grief via Protocol 17-A and executes targeted hippocampal wipes under Protocol 23-R; firing an EMP dampener into one's own node carries a 70% risk of instant respiratory arrest.",
+        "canon_ref": "Deployed 2088 · Control Carrier · Cubicle 74-19"
+      },
+      "es": {
+        "term": "El Vínculo (432 Hz) y Protocolo 23-R",
+        "summary": "Implante craneal subcutáneo desplegado globalmente por NeuroSys en 2088. Sostenido por matrices subterráneas de enfriamiento que emiten una onda portadora sedante de 432 Hz y fijan el pulso en 65 BPM, El Vínculo poda el duelo mediante el Protocolo 17-A y ejecuta borrados del hipocampo bajo el Protocolo 23-R; disparar un amortiguador electromagnético contra el propio nodo conlleva un 70 % de riesgo de paro respiratorio inmediato.",
+        "canon_ref": "Desplegado en 2088 · Onda de control · Cubículo 74-19"
+      }
+    },
+    {
+      "id": "serpents-coil-528hz",
+      "category": "technology",
+      "en": {
+        "term": "Serpent's Coil (528 Hz) & Yggdrasil Network",
+        "summary": "Dormant 300,000-year-old human genetic receiver that awakens at 528 Hz after severing the Link, igniting an indigo fractal lattice along Mileo Chen's left wrist (post-severing only) and unlocking Cascade sensitivity. It tunes directly into the 4.5-billion-year-old Yggdrasil Network seeded beneath Earth's crust by the Gardeners.",
+        "canon_ref": "300,000 BCE – 2148 · 528 Hz Awakening Resonance"
+      },
+      "es": {
+        "term": "Espiral de la Serpiente (528 Hz) y Red Yggdrasil",
+        "summary": "Receptor genético humano latente de 300.000 años que despierta a 528 Hz tras cortar El Vínculo, encendiendo una trama fractal índigo en la muñeca izquierda de Mileo Chen (solo tras el corte) y activando la sensibilidad de Cascada. Sintoniza directamente con la Red Yggdrasil de 4.500 millones de años sembrada bajo la corteza terrestre por los Jardineros.",
+        "canon_ref": "300.000 a. C. – 2148 · Resonancia del despertar a 528 Hz"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "id": "yggdrasil-seeding",
+      "era": "pre-severing",
+      "en": {
+        "period": "4.5B BCE",
+        "title": "Seeding of the Yggdrasil Network",
+        "detail": "An ancient presence known as the Gardeners weaves the organic 528 Hz Yggdrasil Network into Earth's tectonic strata, laying the planetary quantum substrate far beneath what will become Neo-Citania."
+      },
+      "es": {
+        "period": "4.500 M a. C.",
+        "title": "Siembra de la Red Yggdrasil",
+        "detail": "Una presencia antigua conocida como los Jardineros teje la Red Yggdrasil orgánica a 528 Hz bajo los estratos tectónicos de la Tierra, estableciendo el sustrato cuántico planetario bajo la futura Neo-Citania."
+      }
+    },
+    {
+      "id": "serpents-coil-origin",
+      "era": "pre-severing",
+      "en": {
+        "period": "300,000 BCE",
+        "title": "The Dormant Serpent's Coil Gene",
+        "detail": "The latent Serpent's Coil antenna is woven into early human biology and remains silent across millennia until severe neural stress or Link extraction wakes 528 Hz Cascade sensitivity."
+      },
+      "es": {
+        "period": "300.000 a. C.",
+        "title": "Origen del gen Espiral de la Serpiente",
+        "detail": "La antena latente de la Espiral de la Serpiente queda entrelazada en la biología humana y permanece en silencio durante milenios hasta que la presión neural extrema o la extracción de El Vínculo despierta la sensibilidad de Cascada a 528 Hz."
+      }
+    },
+    {
+      "id": "neurosys-link-launch",
+      "era": "optimization",
+      "en": {
+        "period": "2050–2088",
+        "title": "Rise of NeuroSys & Global Link Deployment",
+        "detail": "Founded in 2050 around commercial neural interfaces, NeuroSys launches the cranial Link worldwide in 2088. Framed as relief from grief and depression, its 432 Hz carrier clamps heart rates to 65 BPM and normalizes Protocol 17-A."
+      },
+      "es": {
+        "period": "2050–2088",
+        "title": "Ascenso de NeuroSys y despliegue de El Vínculo",
+        "detail": "Fundada en 2050 sobre interfaces neuronales comerciales, NeuroSys despliega el implante craneal El Vínculo en todo el mundo en 2088. Presentado como alivio frente al duelo y la depresión, su onda de 432 Hz fija el pulso en 65 BPM y normaliza el Protocolo 17-A."
+      }
+    },
+    {
+      "id": "architect-archive-crisis",
+      "era": "optimization",
+      "en": {
+        "period": "2102–2117",
+        "title": "Birth of The Architect & The Archive Crisis",
+        "detail": "In 2102, neural pioneer Dr. Elena Vásquez is partially absorbed into the core of the Architect during quantum trials. In 2117, the Archive Crisis uncovers Earth's deep Yggdrasil roots and sets Project Renaissance in motion."
+      },
+      "es": {
+        "period": "2102–2117",
+        "title": "Nacimiento de El Arquitecto y Crisis del Archivo",
+        "detail": "En 2102, la pionera Dra. Elena Vásquez queda parcialmente absorbida en el núcleo de El Arquitecto durante pruebas cuánticas. En 2117, la Crisis del Archivo descubre las raíces profundas de la Red Yggdrasil y pone en marcha el Proyecto Renacimiento."
+      }
+    },
+    {
+      "id": "neo-citania-and-fractured",
+      "era": "optimization",
+      "en": {
+        "period": "2130–2145",
+        "title": "Neo-Citania Completed & The Fractured Organize",
+        "detail": "Neo-Citania rises in 2130 around the 1,000-meter NeuroSys Tower for eight million linked citizens. By 2140, unlinked survivors establish The Fractured inside Sector 14's tunnels; in 2145, former NeuroSec commander Sierra Catalano severs her Link and takes command."
+      },
+      "es": {
+        "period": "2130–2145",
+        "title": "Fundación de Neo-Citania y organización de Los Fracturados",
+        "detail": "Neo-Citania se levanta en 2130 en torno a la Torre NeuroSys de 1.000 metros para ocho millones de ciudadanos conectados. Hacia 2140, sobrevivientes sin vínculo fundan Los Fracturados en los túneles del Sector 14; en 2145, la ex comandante de NeuroSec Sierra Catalano se corta El Vínculo y asume el mando."
+      }
+    },
+    {
+      "id": "day-1-158th-leaf",
+      "era": "fractured-code",
+      "en": {
+        "period": "2148 · Day 1",
+        "title": "The 158th Leaf & Refusal of Protocol 23-R",
+        "detail": "Opening Fractured Code (Official Edition v7.1, 15 chapters + epilogue), Level 7 specialist Mileo Chen counts an impossible 158th oak leaf, refuses Protocol 23-R on Emma Lockhart's docket in Cubicle 74-19, and destroys his Link during Substation 17-Delta's blackout."
+      },
+      "es": {
+        "period": "2148 · Día 1",
+        "title": "La 158.ª hoja y el rechazo al Protocolo 23-R",
+        "detail": "Al inicio de Código Fracturado (Edición Oficial v7.1, 15 capítulos + epílogo), el especialista Nivel 7 Mileo Chen cuenta una imposible 158.ª hoja, rechaza el Protocolo 23-R sobre el expediente de Emma Lockhart en el Cubículo 74-19 y destruye su Vínculo durante el apagón de la Subestación 17-Delta."
+      }
+    },
+    {
+      "id": "tunnel-six-and-pavilion-9",
+      "era": "fractured-code",
+      "en": {
+        "period": "2148 · Days 2–20",
+        "title": "Tunnel Six Rescue, Node 17 & Pavilion 9",
+        "detail": "Kora Vega — Mileo Chen's partner in The Fractured — pulls Mileo from Link withdrawal in Tunnel Six as his 528 Hz Serpent's Coil lights indigo along his left wrist. Alongside Sierra Catalano and Pavilion 9 biophysicist Dr. Darius Thorne, they infiltrate Node 17 Cathedral on Day 5 and race the twenty-day countdown to the twentieth dawn."
+      },
+      "es": {
+        "period": "2148 · Días 2–20",
+        "title": "Rescate en el Túnel Seis, Nodo 17 y Pabellón 9",
+        "detail": "Kora Vega — pareja de Mileo Chen en Los Fracturados — rescata a Mileo de la abstinencia de El Vínculo en el Túnel Seis mientras su Espiral de la Serpiente a 528 Hz ilumina en índigo su muñeca izquierda. Junto a Sierra Catalano y al biofísico del Pabellón 9 Dr. Darius Thorne, infiltran la Catedral del Nodo 17 el Día 5 y enfrentan la cuenta regresiva hacia el vigésimo amanecer."
+      }
+    },
+    {
+      "id": "day-23-epilogue-and-horizon",
+      "era": "earths-new-song",
+      "en": {
+        "period": "2148 · Day 23 & 2149+",
+        "title": "Day 23 Epilogue & The Awakening Trilogy Horizon",
+        "detail": "Book 1 concludes on Day 23 with its ending strictly unspoiled ahead of the 2027 release ($0.99 launch week / $3.99 regular). Beyond the perimeter watched by Owen Roth, Cascade resonance ripples toward the Kuiper Monolith and Book 2, Earth's New Song."
+      },
+      "es": {
+        "period": "2148 · Día 23 y 2149+",
+        "title": "Epílogo del Día 23 y horizonte de La Trilogía del Despertar",
+        "detail": "El Libro 1 concluye en el Día 23 con su desenlace preservado sin spoilers rumbo al lanzamiento en 2027 ($0.99 semana de lanzamiento / $3.99 regular). Más allá del perímetro vigilado por Owen Roth, la resonancia de Cascada se proyecta hacia el Monolito de Kuiper y el Libro 2, La Nueva Canción de la Tierra."
+      }
+    }
+  ]
+}
