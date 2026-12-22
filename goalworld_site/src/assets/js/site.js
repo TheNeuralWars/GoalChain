@@ -232,7 +232,7 @@
   }
 
   function resolveSource(search, pathname, defaultSource, explicitSlug) {
-    var fallback = (typeof defaultSource === "string" && defaultSource.trim()) ? defaultSource.trim() : "book-page";
+    var fallback = sanitizeRef(defaultSource || "") || "book-page";
     var ref = extractRef(search);
     if (!ref) return fallback;
     var page = resolvePageSlug(pathname, explicitSlug);
@@ -376,8 +376,8 @@
     var endpoint = (form.getAttribute("data-kit-endpoint") || "").trim();
     var wantsArc = !!(arcEl && arcEl.checked);
 
-    // Honest pending state while Kit Free endpoint is awaiting configuration
-    if (!/^https:\/\/.+/.test(endpoint)) {
+    // Honest pending state while Kit Free endpoint is awaiting configuration or fails strict host allowlist
+    if (!/^https:\/\/app\.(?:kit|convertkit)\.com\/forms\/\d+\/subscriptions$/.test(endpoint)) {
       var bookStrong = document.createElement("strong");
       bookStrong.textContent = isEs ? "goalworld.fun/es/book" : "goalworld.fun/book";
       var xLink = makeLink("https://x.com/nicopez", "@nicopez on X", true);

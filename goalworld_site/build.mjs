@@ -358,6 +358,7 @@ function buildJsonLd(slug, canonical, meta, body) {
         "@id": `${canonical}#series`,
         url: canonical,
         name: "Las Guerras Neuronales",
+        description: meta.description,
         author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
         publisher: { "@id": ORG_ID },
         inLanguage: "es",
@@ -623,6 +624,10 @@ function build() {
       if (!collNode || collNode.inLanguage !== "es") {
         throw new Error(`es/universe.html missing CollectionPage JSON-LD node with inLanguage="es"`);
       }
+      const esSeries = collNode.about;
+      if (!esSeries || esSeries["@type"] !== "BookSeries" || esSeries.inLanguage !== "es") {
+        throw new Error(`es/universe.html missing BookSeries JSON-LD node with inLanguage="es"`);
+      }
       if (
         !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html) ||
         !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html) ||
@@ -672,12 +677,23 @@ function build() {
   // banned-claims contract: fail build if output contains unverified/banned claims
   const BANNED_ALLOWLIST = [/\bno\s+yield\b/gi];
   const BANNED_CLAIMS = [
-    { label: "pre-order", re: /\bpre-order\b/i },
-    { label: "preorder", re: /\bpreorder\b/i },
-    { label: "preventa", re: /\bpre-?venta\b/i },
-    { label: "prerreserva", re: /\bprerreserva\b/i },
-    { label: "available on Kindle", re: /available\s+on\s+kindle/i },
+    { label: "pre-order", re: /\bpre[-\s]?orders?\b/i },
+    { label: "preventa", re: /\bpre[-\s]?ventas?\b/i },
+    { label: "prerreserva", re: /\bprerreservas?\b/i },
+    { label: "available now", re: /\b(?:available\s+(?:now|today)|out\s+now|ya\s+disponible|disponible\s+(?:ya|ahora|hoy))\b/i },
+    { label: "Amazon", re: /\bAmazon\b/i },
+    { label: "Kindle", re: /\bKindle\b/i },
     { label: "KDP", re: /\bKDP\b/i },
+    { label: "Barnes & Noble", re: /\bBarnes\s*(?:&(?:amp;)?|and)\s*Noble\b/i },
+    { label: "Apple Books", re: /\bApple\s+Books\b/i },
+    { label: "Gumroad", re: /\bGumroad\b/i },
+    { label: "Kobo", re: /\bKobo\b/i },
+    { label: "Audible", re: /\bAudible\b/i },
+    { label: "IngramSpark", re: /\bIngramSpark\b/i },
+    { label: "Draft2Digital", re: /\bDraft2Digital\b/i },
+    { label: "Google Play Books", re: /\bGoogle\s+Play\s+Books\b/i },
+    { label: "Smashwords", re: /\bSmashwords\b/i },
+    { label: "exact 2027 launch date", re: /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?2027\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+2027\b|\b(?:\d{1,2}\s+de\s+)?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)(?:\s+de|\s+del)?\s+2027\b|\b2027-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?\b|\b(?:Q|T)[1-4]\s*(?:of\s+|de\s+)?2027\b/i },
     { label: "yield", re: /\byield\b/i },
     { label: "staking", re: /\bstaking\b/i },
     { label: "NFT market", re: /NFT\s+market/i },
@@ -689,6 +705,7 @@ function build() {
     { label: "audited facial likeness", re: /audited\s+facial\s+likeness/i },
     { label: "C2PA-verified", re: /C2PA-verified/i },
     { label: "Kora Chen", re: /\bKora\s+Chen\b/i },
+    { label: "Kora sister/hermana", re: /\bKora(?:\s+Vega)?\b[^.!?\n]{0,100}\b(?:sisters?|siblings?|hermanas?|hermanitas?)\b|\b(?:sisters?|siblings?|hermanas?|hermanitas?)\b[^.!?\n]{0,100}\bKora\b|\bMileo(?:\s+Chen)?['’]s\s+(?:(?:little|younger|older|big|twin)\s+)?(?:sister|sibling)\b|\bhermana(?:\s+(?:menor|mayor|peque[ñn]a|gemela))?\s+de\s+Mileo\b/i },
   ];
   function walkTextFiles(dir, out = []) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -734,6 +751,9 @@ function build() {
     ...Array.from(LITERARY_SLUGS, (s) => `${s}/index.html`),
     "assets/press-metadata.json",
     "data/dossier-snippets.json",
+    "data/intent-queue-2027.json",
+    "data/intent-queue-es-2027.json",
+    "data/universe-canon.json",
     "site.webmanifest",
     "assets/js/site.js",
     "assets/js/reader-ui.js",

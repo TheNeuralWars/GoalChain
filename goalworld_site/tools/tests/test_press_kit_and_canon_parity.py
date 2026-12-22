@@ -29,6 +29,7 @@ Run:
 from __future__ import annotations
 
 import copy
+import html as html_lib
 import json
 import os
 import re
@@ -135,14 +136,15 @@ STORE_AND_CLAIM_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("store-kdp", re.compile(r"\bKDP\b", re.IGNORECASE), "Banned unverified store/program name: KDP"),
     ("store-apple-books", re.compile(r"\bApple\s+Books\b", re.IGNORECASE), "Banned unverified store name: Apple Books"),
     ("store-kobo", re.compile(r"\bKobo\b", re.IGNORECASE), "Banned unverified store name: Kobo"),
-    ("store-barnes-noble", re.compile(r"\bBarnes\s*(?:&|and)\s*Noble\b", re.IGNORECASE), "Banned unverified store name: Barnes & Noble"),
+    ("store-barnes-noble", re.compile(r"\bBarnes\s*(?:&|and)\s*Noble\b|\bB\s*&\s*N\b", re.IGNORECASE), "Banned unverified store name: Barnes & Noble"),
+    ("store-gumroad", re.compile(r"\bGumroad\b", re.IGNORECASE), "Banned unverified store name: Gumroad"),
     ("store-audible", re.compile(r"\bAudible\b", re.IGNORECASE), "Banned unverified store name: Audible"),
     ("store-ingramspark", re.compile(r"\bIngramSpark\b", re.IGNORECASE), "Banned unverified distributor name: IngramSpark"),
     ("store-draft2digital", re.compile(r"\bDraft2Digital\b", re.IGNORECASE), "Banned unverified distributor name: Draft2Digital"),
     ("store-google-play-books", re.compile(r"\bGoogle\s+Play\s+Books\b", re.IGNORECASE), "Banned unverified store name: Google Play Books"),
     ("store-smashwords", re.compile(r"\bSmashwords\b", re.IGNORECASE), "Banned unverified store name: Smashwords"),
-    ("claim-preorder", re.compile(r"\bpre[-\s]?orders?\b|\bpre[-\s]?ordering\b|\bpre[-\s]?venta\b|\bprerreservas?\b", re.IGNORECASE), "Banned pre-order claim"),
-    ("claim-available-now", re.compile(r"\bavailable\s+(?:now|today)\b|\bout\s+now\b|\bya\s+disponible\b|\bdisponible\s+(?:ya|ahora)\b", re.IGNORECASE), "Banned available-now claim"),
+    ("claim-preorder", re.compile(r"\bpre[-\s\u2010-\u2015]?orders?\b|\bpre[-\s\u2010-\u2015]?ordering\b|\bpre[-\s\u2010-\u2015]?ventas?\b|\bprerreservas?\b", re.IGNORECASE), "Banned pre-order claim"),
+    ("claim-available-now", re.compile(r"\bavailable\s+(?:now|today)\b|\bout\s+now\b|\b(?:buy|order)\s+now\b|\bya\s+disponible\b|\bdisponible\s+(?:ya|ahora|hoy)\b|\b(?:compra|c[oó]mpralo)\s+(?:ya|ahora)\b", re.IGNORECASE), "Banned available-now claim"),
 )
 
 # Exact 2027 launch dates & stale 2025/2026 release claims (Canon v7.1 allows '2027' only)
@@ -236,11 +238,19 @@ CANON_DRIFT_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "canon-wrong-price",
         re.compile(
-            r"[$€£]\s?(?!0[.,]99\b|3[.,]99\b)\d+(?:[.,]\d{1,2})?"
-            r"|\b(?!0[.,]99\b|3[.,]99\b)\d+[.,]\d{2}\s?(?:USD|EUR|GBP|dollars?|d[oó]lares|euros?)\b",
+            # Any non-USD currency symbol price (e.g. €0.99, £3.99, €4.99)
+            r"[€£][ \t]?\d+(?:[.,]\d{1,2})?"
+            # Any USD $ price other than exact $0.99 or $3.99 (including comma decimals $0,99 or $4.99)
+            r"|\$[ \t]?(?!0\.99\b|3\.99\b)\d+(?:[.,]\d{1,3})?"
+            # Any US$ / USD prefix price other than exact 0.99 or 3.99
+            r"|\b(?:US\$|USD)[ \t]*(?!0\.99\b|3\.99\b)\d+(?:[.,]\d{1,3})?"
+            # Any EUR/GBP/euros suffix price regardless of digits
+            r"|(?<![\d.,])\d+(?:[.,]\d{1,2})?[ \t]?(?:EUR|GBP|euros?)\b"
+            # Any USD/dollars/dólares suffix price other than exact 0.99 or 3.99 (catches integer '5 dollars' too)
+            r"|(?<![\d.,])(?!0\.99\b|3\.99\b)\d+(?:[.,]\d{1,2})?[ \t]?(?:USD|dollars?|d[oó]lares?)\b",
             re.IGNORECASE,
         ),
-        "Canon v7.1 violation: allowed public pricing is strictly $0.99 launch week / $3.99 regular",
+        "Canon v7.1 violation: allowed public pricing is strictly USD $0.99 launch week / $3.99 regular",
     ),
     (
         "policy-ai-voices",
@@ -285,9 +295,10 @@ def resolve_dist_artifact(dist_dir: str, candidates: Sequence[str]) -> str:
 
 
 def validate_canon_and_brand_text(text: str, *, label: str = "text") -> list[dict[str, str]]:
-    """Scan text (normalizing Unicode homoglyphs/invisibles) for Canon v7.1 & brand-wall violations."""
+    """Scan text (normalizing HTML entities, Unicode homoglyphs/invisibles) for Canon v7.1 & brand-wall violations."""
     violations: list[dict[str, str]] = []
-    normalized = lcc.normalize_for_scan(text)
+    unescaped = html_lib.unescape(text)
+    normalized = lcc.normalize_for_scan(unescaped)
     stripped = lcc.strip_combining_marks(normalized)
     variants = [normalized] if stripped == normalized else [normalized, stripped]
 
@@ -442,16 +453,19 @@ def _validate_image_magic(ext: str, data: bytes) -> str | None:
 
 
 class LiteraryHtmlInspector(HTMLParser):
-    """Lightweight HTML parser for inspecting forms, inputs, scripts, links, and noscript blocks."""
+    """Lightweight HTML parser for inspecting forms, inputs, buttons, scripts, links, event handlers, and noscript blocks."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.html_lang: str | None = None
         self.forms: list[dict[str, str]] = []
         self.form_inputs: list[list[dict[str, str]]] = []
+        self.form_buttons: list[list[dict[str, str]]] = []
         self.form_noscripts: list[str] = []
         self.scripts: list[dict[str, str]] = []
         self.links: list[str] = []
+        self.inline_event_handlers: list[tuple[str, str]] = []
+        self.javascript_urls: list[tuple[str, str, str]] = []
         self._in_form = False
         self._in_noscript = False
         self._in_script = False
@@ -462,15 +476,23 @@ class LiteraryHtmlInspector(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k.lower(): (v or "") for k, v in attrs}
         t = tag.lower()
+        for k, v in a.items():
+            if k.startswith("on") and len(k) > 2:
+                self.inline_event_handlers.append((t, k))
+            if k in {"href", "src", "action", "formaction", "data"} and re.match(r"^\s*javascript\s*:", v, re.IGNORECASE):
+                self.javascript_urls.append((t, k, v))
         if t == "html":
             self.html_lang = a.get("lang", "").strip() or None
         elif t == "form":
             self._in_form = True
             self.forms.append(a)
             self.form_inputs.append([])
+            self.form_buttons.append([])
             self.form_noscripts.append("")
         elif t == "input" and self._in_form:
             self.form_inputs[-1].append(a)
+        elif t == "button" and self._in_form:
+            self.form_buttons[-1].append(a)
         elif t == "noscript" and self._in_form:
             self._in_noscript = True
             self._noscript_chunks = []
@@ -724,6 +746,39 @@ class TestPressKitAndCanonParity(unittest.TestCase):
         self.assertIn("mileo chen", kora["role"].lower())
         self.assertNotRegex(self.press_meta_raw, r"\b(?:sister|sibling|hermana|Kora\s+Chen)\b", re.IGNORECASE)
 
+        # Verify every URL in press-metadata.json (book.urls + assets + portraits) resolves to a real dist/ file
+        urls_to_check: list[tuple[str, str]] = []
+        for k, v in (book.get("urls") or {}).items():
+            urls_to_check.append((f"book.urls.{k}", str(v)))
+        for k, v in (self.press_meta.get("assets") or {}).items():
+            if isinstance(v, Mapping):
+                for pk, pv in v.items():
+                    urls_to_check.append((f"assets.{k}.{pk}", str(pv)))
+            else:
+                urls_to_check.append((f"assets.{k}", str(v)))
+        self.assertGreaterEqual(len(urls_to_check), 10, "Expected >=10 URLs in press-metadata.json")
+        for field_label, url in urls_to_check:
+            parsed = urllib.parse.urlsplit(url)
+            self.assertEqual("https", parsed.scheme, f"press-metadata.json {field_label} must use https: {url}")
+            self.assertEqual("goalworld.fun", parsed.netloc, f"press-metadata.json {field_label} must be same-origin: {url}")
+            rel = parsed.path.lstrip("/")
+            self.assertTrue(
+                os.path.isfile(os.path.join(DIST_DIR, rel)),
+                f"press-metadata.json {field_label} resolves to missing dist/{rel}",
+            )
+
+        # Verify public dist/press.html copy also complies with Canon v7.1, pricing, Kora partner & Made with AI
+        with open(os.path.join(DIST_DIR, "press.html"), encoding="utf-8") as fh:
+            press_html = fh.read()
+        press_text = re.sub(r"<script\b[^>]*>[\s\S]*?</script>|<style\b[^>]*>[\s\S]*?</style>|<[^>]+>", " ", press_html)
+        press_text = html_lib.unescape(press_text)
+        self.assertEqual([], validate_canon_and_brand_text(press_text, label="dist/press.html"))
+        self.assertIn("$0.99", press_text)
+        self.assertIn("$3.99", press_text)
+        self.assertIn("2027", press_text)
+        self.assertIn("Made with AI", press_text)
+        self.assertRegex(press_text, r"Kora\s+Vega[^.]{0,80}\bpartner\b", "press.html must identify Kora Vega as partner")
+
     # 4. EN/ES Intent-Queue structural, card-count, ID, reel, and URL/ref parity
     def test_04_intent_queue_en_es_structural_and_id_parity(self) -> None:
         # Built dist queues must match checked-in src/data queues verbatim
@@ -791,6 +846,28 @@ class TestPressKitAndCanonParity(unittest.TestCase):
                         f"{cid}: EN intent card must target EN surface, got {card['target_url']}",
                     )
 
+                # Every target_url must resolve to BOTH a canonical .html file AND extensionless mirror in dist/
+                clean_slug = parsed.path.strip("/")
+                self.assertTrue(clean_slug, f"{cid}: empty target_url path")
+                self.assertFalse(parsed.path.endswith("/"), f"{cid}: unexpected trailing slash in target_url: {card['target_url']}")
+                self.assertTrue(
+                    os.path.isfile(os.path.join(DIST_DIR, f"{clean_slug}.html")),
+                    f"{cid}: target_url does not resolve to dist/{clean_slug}.html",
+                )
+                self.assertTrue(
+                    os.path.isfile(os.path.join(DIST_DIR, clean_slug, "index.html")),
+                    f"{cid}: target_url missing extensionless mirror dist/{clean_slug}/index.html",
+                )
+
+                # Reject raw HTML tags / script markup inside intent-queue text fields
+                for field_name in ("reel_title", "craft_note", "pillar", "x_post", "meta_threads_copy", "cta_label"):
+                    val = str(card.get(field_name, ""))
+                    self.assertNotRegex(
+                        val,
+                        r"<\s*/?\s*(?:script|iframe|img|svg|object|embed|style|a)\b|javascript\s*:",
+                        f"{cid}.{field_name}: suspicious HTML/script payload in intent queue copy",
+                    )
+
                 expected_tracked = f"{card['target_url']}?ref={card['ref']}"
                 self.assertIn(expected_tracked, card["x_post"], f"{cid}: x_post missing tracked URL {expected_tracked}")
                 self.assertIn(expected_tracked, card["meta_threads_copy"], f"{cid}: meta_threads_copy missing tracked URL")
@@ -799,6 +876,14 @@ class TestPressKitAndCanonParity(unittest.TestCase):
                     ideck.X_MAX_WEIGHTED_CHARS,
                     f"{cid}: x_post exceeds X 280-char t.co weighted limit",
                 )
+
+        # Verify consistent EN/ES pricing formatting ($0.99 and $3.99 present in both queues)
+        for q_label, q_cards in (("EN", en_cards), ("ES", es_cards)):
+            joined_copy = "\n".join(f"{c['x_post']}\n{c['meta_threads_copy']}" for c in q_cards)
+            self.assertIn("$0.99", joined_copy, f"{q_label} intent queue missing $0.99 launch pricing")
+            self.assertIn("$3.99", joined_copy, f"{q_label} intent queue missing $3.99 regular pricing")
+            self.assertNotIn("$0,99", joined_copy, f"{q_label} intent queue must use consistent '$0.99' decimal formatting")
+            self.assertNotIn("$3,99", joined_copy, f"{q_label} intent queue must use consistent '$3.99' decimal formatting")
 
     # 5. EN/ES Intent-Queue Canon v7.1 copy, bilingual glossary & zero cross-brand leaks
     def test_05_intent_queue_en_es_canon_v71_and_zero_brand_leaks(self) -> None:
@@ -848,8 +933,8 @@ class TestPressKitAndCanonParity(unittest.TestCase):
         form_pages = (
             ("book.html", "en", "en", None),
             ("book/index.html", "en", "en", None),
-            ("reader.html", "en", None, "reader-page"),
-            ("reader/index.html", "en", None, "reader-page"),
+            ("reader.html", "en", "en", "reader-page"),
+            ("reader/index.html", "en", "en", "reader-page"),
             ("es/book.html", "es", "es", "es-book-page"),
             ("es/book/index.html", "es", "es", "es-book-page"),
         )
@@ -888,6 +973,16 @@ class TestPressKitAndCanonParity(unittest.TestCase):
             arc_inputs = [i for i in inputs if i.get("type") == "checkbox" and i.get("name") == "arc_interest" and i.get("value") == "yes"]
             self.assertEqual(1, len(email_inputs), f"dist/{rel}: missing required email_address input")
             self.assertEqual(1, len(arc_inputs), f"dist/{rel}: missing optional arc_interest checkbox")
+
+            # Submit button must exist and never override formaction/formmethod (no form hijacking)
+            buttons = doc.form_buttons[f_idx]
+            submit_btns = [b for b in buttons if b.get("type", "submit").lower() == "submit"]
+            self.assertEqual(1, len(submit_btns), f"dist/{rel}: expected exactly 1 submit button inside Kit form")
+            for btn in buttons:
+                self.assertNotIn("formaction", btn, f"dist/{rel}: forbidden formaction override on waitlist button")
+                self.assertNotIn("formmethod", btn, f"dist/{rel}: forbidden formmethod override on waitlist button")
+            self.assertEqual([], doc.inline_event_handlers, f"dist/{rel}: inline on*= event handlers forbidden")
+            self.assertEqual([], doc.javascript_urls, f"dist/{rel}: javascript: URLs forbidden")
 
             noscript_text = doc.form_noscripts[f_idx].lower()
             self.assertIn("kit", noscript_text, f"dist/{rel}: noscript fallback should mention Kit")
@@ -933,6 +1028,8 @@ class TestPressKitAndCanonParity(unittest.TestCase):
                 raw_html = fh.read()
             doc = LiteraryHtmlInspector()
             doc.feed(raw_html)
+            self.assertEqual([], doc.inline_event_handlers, f"dist/{rel}: inline on*= event handlers forbidden")
+            self.assertEqual([], doc.javascript_urls, f"dist/{rel}: javascript: URLs forbidden")
             for script in doc.scripts:
                 src = script.get("src", "").strip()
                 stype = script.get("type", "").strip().lower()
@@ -1123,6 +1220,31 @@ async function runCase(cfg) {{
       arc: false,
       formAttrs: {{ "data-kit-endpoint": {json.dumps(KIT_ENDPOINT)}, "data-waitlist-lang": "fr;alert(1)" }},
     }},
+    {{
+      name: "xss_ref_and_hostile_default_source_sanitized",
+      htmlLang: "en",
+      pathname: "/book.html",
+      search: "?ref=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+      email: "reader@example.com",
+      arc: false,
+      formAttrs: {{
+        "data-kit-endpoint": {json.dumps(KIT_ENDPOINT)},
+        "data-waitlist-lang": "en",
+        "data-waitlist-source": "evil\\"><script>alert(1)</script>",
+      }},
+    }},
+    {{
+      name: "tampered_non_kit_endpoint_blocked",
+      htmlLang: "en",
+      pathname: "/book.html",
+      search: "?ref=x-h01",
+      email: "reader@example.com",
+      arc: true,
+      formAttrs: {{
+        "data-kit-endpoint": "https://evil.example/forms/10366763/subscriptions",
+        "data-waitlist-lang": "en",
+      }},
+    }},
   ];
   const results = [];
   for (const c of cases) results.push(await runCase(c));
@@ -1138,6 +1260,7 @@ async function runCase(cfg) {{
             "es_book_ref": ("es-book:es-h03", "es", "yes"),
             "es_book_default": ("es-book-page", "es", "no"),
             "hostile_ref_and_lang_sanitized": ("book-page", "en", "no"),
+            "xss_ref_and_hostile_default_source_sanitized": ("book:scriptalert1script", "en", "no"),
         }
         for case_name, (exp_source, exp_lang, exp_arc) in expected_matrix.items():
             row = results[case_name]
@@ -1151,27 +1274,47 @@ async function runCase(cfg) {{
             self.assertEqual(exp_lang, fields["fields[lang]"], f"{case_name}: fields[lang] mismatch")
             self.assertEqual("fc-v71-2027", fields["fields[funnel]"], f"{case_name}: fields[funnel] mismatch")
             self.assertEqual(exp_arc, fields["fields[arc_interest]"], f"{case_name}: fields[arc_interest] mismatch")
+            self.assertNotRegex(fields["fields[source]"], r"[<>\"'`;\s]", f"{case_name}: unsanitized chars in fields[source]")
 
-    # 8. Fail-closed probe: validator rejects banned store, crypto leak, Kora 'sister'/'hermana', etc.
+        # Untrusted non-Kit endpoint must NEVER transmit email via fetch
+        blocked = results["tampered_non_kit_endpoint_blocked"]
+        self.assertFalse(blocked["cookieTouched"])
+        self.assertEqual([], blocked["fetches"], "site.js must refuse to POST email to non-Kit endpoint")
+
+    # 8. Fail-closed probe: validator rejects every banned store, Unicode/entity evasion, crypto leak, Kora drift, exact dates & wrong prices
     def test_08_fail_closed_probe_rejects_banned_store_crypto_and_kora_sister(self) -> None:
         # Sanity control: untouched live press-metadata.json passes with 0 violations
         self.assertEqual([], validate_press_metadata(copy.deepcopy(self.press_meta)))
 
-        # Probe A: banned store names (Amazon, Kindle, KDP, Apple Books, Kobo)
+        # Probe A: each banned store tested INDIVIDUALLY (no single keyword masking another) + Unicode/entity obfuscations
         for store_phrase, expected_code in (
-            ("Available on Amazon and Kindle via KDP in 2027.", "store-amazon"),
-            ("Coming to Apple Books and Kobo in 2027.", "store-apple-books"),
+            ("Available via Amazon in 2027.", "store-amazon"),
+            ("Reader edition for Kindle in 2027.", "store-kindle"),
+            ("Published through KDP in 2027.", "store-kdp"),
+            ("Coming to Barnes & Noble in 2027.", "store-barnes-noble"),
+            ("Coming to Barnes &amp; Noble in 2027.", "store-barnes-noble"),
+            ("Coming to Apple Books in 2027.", "store-apple-books"),
+            ("Direct download via Gumroad in 2027.", "store-gumroad"),
+            ("Coming to Kobo in 2027.", "store-kobo"),
+            ("A\u200bmazon release in 2027.", "store-amazon"),
+            ("&#75;obo release in 2027.", "store-kobo"),
+            ("Pre\u2011orders open for 2027.", "claim-preorder"),
+            ("Preventas abiertas para 2027.", "claim-preorder"),
+            ("Disponible hoy en todo el mundo.", "claim-available-now"),
         ):
             bad_store = copy.deepcopy(self.press_meta)
             bad_store["book"]["synopsis"] = bad_store["book"]["synopsis"] + " " + store_phrase
             hits = validate_press_metadata(bad_store)
             codes = {h["code"] for h in hits}
-            self.assertIn(expected_code, codes, f"Fail-closed probe missed banned store {store_phrase!r}: {hits}")
+            self.assertIn(expected_code, codes, f"Fail-closed probe missed banned store/claim {store_phrase!r}: {hits}")
 
-        # Probe B: crypto / cross-brand leaks (GoalChain, Solana, crypto, token, wallet)
+        # Probe B: each crypto / cross-brand leak tested individually
         for leak_phrase, expected_code in (
-            ("Backed by GoalChain on Solana.", "brand-goalchain"),
-            ("Includes a companion crypto token wallet drop.", "brand-crypto"),
+            ("Backed by GoalChain.", "brand-goalchain"),
+            ("Built on Solana.", "brand-solana"),
+            ("Includes a crypto perk.", "brand-crypto"),
+            ("Utility token drop.", "brand-token"),
+            ("Connect your wallet.", "brand-wallet"),
         ):
             bad_brand = copy.deepcopy(self.press_meta)
             bad_brand["author"]["bio"] = bad_brand["author"]["bio"] + " " + leak_phrase
@@ -1179,11 +1322,13 @@ async function runCase(cfg) {{
             codes = {h["code"] for h in hits}
             self.assertIn(expected_code, codes, f"Fail-closed probe missed crypto/brand leak {leak_phrase!r}: {hits}")
 
-        # Probe C: Kora Vega called 'sister' (EN) or 'hermana' (ES) or 'Kora Chen'
+        # Probe C: each Kora Vega drift variant tested individually (incl. Unicode zero-width bypass)
         for bad_kora_role in (
             "Unlinked Fractured Operative and Mileo Chen's sister",
             "Operativa sin vínculo y hermana de Mileo Chen",
-            "Kora Chen, sibling operative in Tunnel Six",
+            "Kora Chen, unlinked operative in Tunnel Six",
+            "Kora\u200b Chen, unlinked operative in Tunnel Six",
+            "Mileo's younger sibling in Tunnel Six",
         ):
             bad_kora = copy.deepcopy(self.press_meta)
             for char in bad_kora["characters"]:
@@ -1197,11 +1342,28 @@ async function runCase(cfg) {{
                 f"Fail-closed probe missed Kora sister/hermana drift {bad_kora_role!r}: {hits}",
             )
 
-        # Probe D: exact 2027 launch date, wrong chapter count, and wrong price all fail closed
-        bad_date = copy.deepcopy(self.press_meta)
-        bad_date["book"]["release_year"] = "March 15, 2027"
-        date_codes = {h["code"] for h in validate_press_metadata(bad_date)}
-        self.assertTrue({"meta-release-year", "date-exact-month-day-2027"} <= date_codes, f"Exact date probe failed: {date_codes}")
+        # Probe D: exact 2027 launch dates (EN, ES, ISO, month-only, quarter) all fail closed
+        for bad_date_phrase, expected_code in (
+            ("March 15, 2027", "date-exact-month-day-2027"),
+            ("8 de febrero de 2027", "date-exact-month-day-2027"),
+            ("2027-02-08", "date-exact-iso-2027"),
+            ("February 2027", "date-exact-month-season-2027"),
+            ("Q1 2027", "date-exact-quarter-2027"),
+        ):
+            bad_date = copy.deepcopy(self.press_meta)
+            bad_date["book"]["release_year"] = bad_date_phrase
+            date_codes = {h["code"] for h in validate_press_metadata(bad_date)}
+            self.assertTrue(
+                {"meta-release-year", expected_code} <= date_codes,
+                f"Exact date probe failed for {bad_date_phrase!r}: {date_codes}",
+            )
+
+        # Probe E: wrong prices (incl. non-USD €0.99/£3.99, comma decimals $0,99, currency-first USD 4.99, integer 5 dollars)
+        for bad_price in ("$4.99", "€0.99", "£3.99", "$0,99", "USD 4.99", "5 dollars", "5 dólares"):
+            price_hits = validate_canon_and_brand_text(f"Launch edition at {bad_price}.", label="price-probe")
+            price_codes = {h["code"] for h in price_hits}
+            self.assertIn("canon-wrong-price", price_codes, f"Price probe missed {bad_price!r}: {price_hits}")
+        self.assertEqual([], validate_canon_and_brand_text("Launch $0.99 launch week / $3.99 regular.", label="price-ok"))
 
         bad_struct = copy.deepcopy(self.press_meta)
         bad_struct["book"]["chapters"] = 14
@@ -1211,6 +1373,76 @@ async function runCase(cfg) {{
         self.assertTrue(
             {"meta-chapters", "meta-structure", "canon-wrong-chapter-count", "meta-pricing", "canon-wrong-price"} <= struct_codes,
             f"Structure/price probe failed: {struct_codes}",
+        )
+
+    # 9. Intent-Queue EN/ES Approval Deck HTML rendering: zero XSS/script breakout & strict attribute escaping
+    def test_09_intent_queue_approval_deck_html_xss_and_escaping_integrity(self) -> None:
+        # A. Render BOTH live EN and ES queues and verify CSP, escaping, and X intent URL hygiene
+        for label, queue in (("EN", self.en_queue), ("ES", self.es_queue)):
+            compiled, issues, summary = ideck.validate_queue(queue)
+            self.assertEqual(0, summary["errors"], f"{label}: unexpected validation errors: {issues}")
+            deck_html = ideck.render_approval_deck_html(compiled, queue, generated_utc="2026-12-22 12:00 UTC")
+            self.assertIn("default-src 'none'", deck_html, f"{label}: approval deck missing strict CSP")
+            self.assertIn("Made with AI", deck_html, f"{label}: approval deck missing Made with AI badges")
+
+            inspector = LiteraryHtmlInspector()
+            inspector.feed(deck_html)
+            self.assertEqual([], inspector.inline_event_handlers, f"{label}: approval deck has inline on*= handlers")
+            self.assertEqual([], inspector.javascript_urls, f"{label}: approval deck has javascript: URLs")
+            self.assertEqual(1, len(inspector.scripts), f"{label}: expected exactly 1 static local script block")
+            for href in inspector.links:
+                self.assertTrue(
+                    href.startswith("https://x.com/intent/tweet?text="),
+                    f"{label}: unexpected external link in approval deck: {href!r}",
+                )
+
+        # B. Adversarial XSS / </script> breakout / attribute breakout / U+2028 injection probe
+        evil_title = '"><script>alert(1)</script><img src=x onerror=alert(2)>'
+        evil_copy = "</script><svg onload=alert(3)> ' onmouseover='alert(4)\u2028\u2029"
+        poisoned_card = ideck.CompiledCard(
+            id='CARD-XSS" onclick="alert(1)',
+            reel_id="FC-R99",
+            reel_title=evil_title,
+            visual_asset=True,
+            craft_note=evil_copy,
+            channel="x",
+            pillar=evil_title,
+            surface="book",
+            target_url="https://goalworld.fun/book",
+            ref="x-xss",
+            tracked_url="https://goalworld.fun/book?ref=x-xss",
+            source_tag="book:x-xss",
+            x_post_composed=evil_copy,
+            x_weighted_len=42,
+            x_intent_url="javascript:alert(9)",  # renderer must ignore unsafe intent URL and rebuild https://x.com/intent/tweet?text=...
+            meta_threads_copy=evil_copy,
+            cta_label=evil_title,
+        )
+        poisoned_meta = {
+            "book_title": evil_title,
+            "campaign": 'fc" onload="alert(5)',
+            "kit_form_id": "10366763<script>alert(6)</script>",
+            "release_window": "2027</title><script>alert(7)</script>",
+        }
+        rendered = ideck.render_approval_deck_html([poisoned_card], poisoned_meta, generated_utc="2026-12-22 12:00 UTC")
+
+        # Must NEVER allow raw script/svg/img injection, unescaped U+2028/U+2029, or javascript: href
+        self.assertNotIn("<script>alert(", rendered)
+        self.assertNotIn("<svg onload=", rendered)
+        self.assertNotIn("<img src=x onerror=", rendered)
+        self.assertNotIn("\u2028", rendered)
+        self.assertNotIn("\u2029", rendered)
+        self.assertNotIn('href="javascript:', rendered.lower())
+
+        # Parse rendered HTML back: still strictly 1 script block, zero inline handlers, zero javascript: URLs
+        adv_doc = LiteraryHtmlInspector()
+        adv_doc.feed(rendered)
+        self.assertEqual(1, len(adv_doc.scripts), "XSS payload injected an extra <script> tag!")
+        self.assertEqual([], adv_doc.inline_event_handlers, f"Attribute breakout injected event handlers: {adv_doc.inline_event_handlers}")
+        self.assertEqual([], adv_doc.javascript_urls, f"Unsafe javascript: URL survived rendering: {adv_doc.javascript_urls}")
+        self.assertTrue(
+            adv_doc.links and all(u.startswith("https://x.com/intent/tweet?text=") for u in adv_doc.links),
+            f"Poisoned x_intent_url was not safely rebuilt: {adv_doc.links}",
         )
 
 
