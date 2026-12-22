@@ -6,8 +6,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   SimEngine,
+  MAX_REPORTED_ROOT_PREVIEW,
   buildCanonicalEventTranscript,
   computeReplayRoot,
+  normalizeReplayConfig,
+  resolveEffectiveReplayConfig,
   verifyReplayProof,
 } from '../src/workers/sim-engine.ts';
 import {
@@ -401,4 +404,78 @@ test('Proof-of-Matchday: 1-byte tamper detection in webapp SimEngine verifier an
   assert.ok(workerSrc.includes('buildCanonicalEventTranscript'));
   assert.ok(workerSrc.includes('computeReplayRoot'));
   assert.ok(workerSrc.includes('verifyReplayProof'));
+});
+
+test('Opus+Neon Proof-of-Matchday webapp parity: byte-for-byte SDK sync, sloppy runtime config resolution, lone surrogates, and score binding', async () => {
+  // 1. Source-level byte-for-byte parity between sim-engine.ts and goalchain-sdk/src/replayProof.ts
+  const marker = 'export const REPLAY_PROOF_VERSION = 1 as const;';
+  const webSrc = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/workers/sim-engine.ts'), 'utf8');
+  const sdkSrc = fs.readFileSync(path.resolve(WEBAPP_ROOT, '../goalchain-sdk/src/replayProof.ts'), 'utf8');
+  assert.equal(
+    webSrc.slice(webSrc.indexOf(marker)).trimEnd(),
+    sdkSrc.slice(sdkSrc.indexOf(marker)).trimEnd(),
+    'sim-engine.ts Proof-of-Matchday block must match goalchain-sdk/src/replayProof.ts byte-for-byte',
+  );
+
+  // 2. Sloppy runtime SimConfig (NaN/0) resolves via resolveEffectiveReplayConfig so exported proof verifies strictly
+  const sloppyEngine = new SimEngine(
+    {
+      matchDuration: Number.NaN,
+      tickRate: 0,
+      eventProbability: 150,
+      commentaryInterval: 0,
+      seed: 424242,
+    },
+    makeTeam('home', 'Sloppy Home', 195),
+    makeTeam('away', 'Sloppy Away', 190),
+  );
+  for (let i = 0; i < 400; i++) sloppyEngine.step();
+  const sloppyProof = await sloppyEngine.exportReplayProof();
+  assert.deepEqual(sloppyProof.config, resolveEffectiveReplayConfig({ matchDuration: Number.NaN, tickRate: 0, eventProbability: 150 }));
+  assert.deepEqual(sloppyProof.config, { matchDuration: 45, tickRate: 1000, eventProbability: 100 });
+
+  const webVerified = await verifyReplayProof({
+    seed: sloppyProof.seed,
+    config: sloppyProof.config,
+    events: sloppyProof.events,
+    expectedRoot: sloppyProof.replayRoot,
+    expectedScore: sloppyProof.score,
+  });
+  const sdkVerified = await sdkVerifyReplayProof({
+    seed: sloppyProof.seed,
+    config: sloppyProof.config,
+    events: sloppyProof.events,
+    expectedRoot: sloppyProof.replayRoot,
+    expectedScore: sloppyProof.score,
+  });
+  assert.equal(webVerified.valid, true);
+  assert.deepEqual(webVerified, sdkVerified);
+
+  // 3. Out-of-band score forgery rejected with score_mismatch; strict config aliasing & lone surrogates rejected
+  const forged = await verifyReplayProof({
+    seed: sloppyProof.seed,
+    config: sloppyProof.config,
+    events: sloppyProof.events,
+    expectedRoot: sloppyProof.replayRoot,
+    expectedScore: { home: sloppyProof.score.home + 1, away: sloppyProof.score.away },
+  });
+  assert.equal(forged.valid, false);
+  assert.equal(forged.reason, 'score_mismatch');
+
+  assert.throws(() => normalizeReplayConfig({ matchDuration: -5 }), RangeError);
+  const loneSurr = await verifyReplayProof({
+    seed: 1,
+    events: [{ id: 1, tick: 10, type: 'PASS', team: 'home', playerId: 'p\uD800' }],
+    expectedRoot: sloppyProof.replayRoot,
+  });
+  assert.equal(loneSurr.valid, false);
+  assert.equal(loneSurr.reason, 'invalid_input');
+
+  const hugeRoot = await verifyReplayProof({
+    seed: 1,
+    events: [],
+    expectedRoot: 'x'.repeat(5000),
+  });
+  assert.equal(hugeRoot.reason, 'invalid_expected_root');
+  assert.equal(hugeRoot.expectedRoot?.length, MAX_REPORTED_ROOT_PREVIEW);
 });

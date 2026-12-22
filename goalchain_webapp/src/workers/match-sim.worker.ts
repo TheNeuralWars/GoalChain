@@ -163,6 +163,11 @@ export {
   SimEngine,
   buildCanonicalEventTranscript,
   computeReplayRoot,
+  createReplayProofCommitment,
+  deriveReplayScore,
+  hexToBytes32,
+  isValidReplayRoot,
+  resolveEffectiveReplayConfig,
   verifyReplayProof,
 } from './sim-engine';
 export { commentaryGenerator } from './commentary-generator';

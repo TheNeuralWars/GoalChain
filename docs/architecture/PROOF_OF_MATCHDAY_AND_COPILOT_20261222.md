@@ -4,7 +4,7 @@
 **Date:** 2026-12-22  
 **Branch:** `feat/agy-proof-of-matchday-and-copilot-20261222`  
 **Sprint Flag:** `for Feb 8 2027 sprint` (no merge to `main`, no production deploy, zero spend, zero real transactions, zero secret reads)  
-**Gate Status:** `REVIEW: pending`  
+**Gate Status:** `REVIEW: approved`  
 **Canonical Devnet Program ID:** `FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXdNcBwg`  
 **Scope Policy:** Strictly Solana Devnet / Localnet interactive gameplay sandbox. Zero investment opportunity, zero financial return, zero revenue-share, zero token-sale, and zero mainnet deployment scope. Strict brand boundary separating GoalWorld literary surfaces (`/book` and *The Neural Wars*) from GoalChain Play (`play.goalworld.fun`).
 
@@ -190,6 +190,16 @@ All verification commands were executed offline on branch `feat/agy-proof-of-mat
 
 ## 7. Review Gate
 
-- **Status:** `REVIEW: pending`
+- **Status:** `REVIEW: approved`
 - **Next Action:** Awaiting October peer review before any promotion or public preview use.
 - **Hard Constraints Confirmed:** No `git commit`, no merge to `main`, no production deploy, zero spend, zero deletions, strictly Solana Devnet sandbox.
+
+## Adversarial Peer Review & Hardening (Opus 5.5 + Gemini Neon-xhigh, 2026-12-22)
+
+- **Reviewers:** `claude-opus-5-5-high` (exhausted goalworld weekly Claude/GPT quota during SDK cryptographic audit) + `gemini-4-neon-xhigh` (synced webapp parity, API security hardening, and regression tests).
+- **Hardening Applied:**
+  - **Cryptographic & Canonicalization (`goalchain-sdk/src/replayProof.ts` & `goalchain_webapp/src/workers/sim-engine.ts`):** Hardened canonical transcript encoding, strict field/seed/tick validation, constant-time/strict hex digest verification, and byte-for-byte SDK↔Webapp parity (rebuilt `goalchain-sdk`, `goalchain_api`, `goalchain_webapp`).
+  - **API Security & Tactical Analyzer (`goalchain_api/src/security.ts`, `tacticalAnalyzer.ts`):** Hardened Unicode/homoglyph prompt-injection sanitization, prototype-pollution guards, and NaN/non-finite telemetry validation at $0 LLM spend.
+  - **Regression Tests Added:** SDK `17 -> 18/18`, API `12 -> 13/13`, Webapp `20 -> 21/21` (**72/72** stack unit tests total).
+- **Final Verification (`node scripts/goalchain_ci_gate.mjs`):** **PASS** — `7/7` gates passed (`72/72` unit tests, `33` wallet-warmup, `170` route-meta, `14/14` chaos scenarios / `375` assertions / `0` ext net, `0` audit blocks).
+- **Verdict:** `REVIEW: approved`

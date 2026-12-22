@@ -29,8 +29,12 @@ import {
   createFetchWithDefaultTimeout,
   REPLAY_PROOF_VERSION,
   REPLAY_PROOF_DOMAIN,
+  MAX_REPORTED_ROOT_PREVIEW,
+  DEFAULT_REPLAY_CONFIG,
   normalizeReplaySeed,
   normalizeReplayConfig,
+  resolveEffectiveReplayConfig,
+  deriveReplayScore,
   resolveCanonicalEventTick,
   formatCanonicalEventLine,
   buildCanonicalEventTranscript,
@@ -969,4 +973,149 @@ test('Proof-of-Matchday: 1-byte tamper detection across seed, config, events, de
   assert.throws(() => normalizeReplaySeed(0x1_0000_0000), RangeError);
   assert.throws(() => normalizeReplayConfig(['bad']), TypeError);
   assert.throws(() => resolveCanonicalEventTick({ id: 1, minute: 1, second: 60, type: 'PASS', team: 'home' }), RangeError);
+});
+
+test('Opus+Neon Proof-of-Matchday hardening: strict config aliasing, lone surrogates, TOCTOU getters, reflection cap, and score binding', async () => {
+  const baseEvents = [
+    { id: 1, tick: 10, type: 'PASS', team: 'home', playerId: 'home_10' },
+    { id: 2, tick: 75, type: 'GOAL', team: 'home', playerId: 'home_9' },
+    { id: 3, tick: 210, type: 'GOAL', team: 'away', playerId: 'away_9' },
+    { id: 4, tick: 420, type: 'GOAL', team: 'home', playerId: 'home_9' },
+  ];
+  const validRoot = await computeReplayRoot({
+    seed: 20261222,
+    config: DEFAULT_REPLAY_CONFIG,
+    events: baseEvents,
+  });
+
+  // 1. Strict normalizeReplayConfig rejects invalid/out-of-range fields (blocks config aliasing)
+  for (const badCfg of [
+    { matchDuration: -5 },
+    { matchDuration: 0 },
+    { matchDuration: Number.NaN },
+    { tickRate: Number.POSITIVE_INFINITY },
+    { eventProbability: 150 },
+    { eventProbability: -1 },
+    { eventProbability: '30' },
+  ]) {
+    assert.throws(() => normalizeReplayConfig(badCfg), RangeError);
+    const res = await verifyReplayProof({
+      seed: 20261222,
+      config: badCfg,
+      events: baseEvents,
+      expectedRoot: validRoot,
+    });
+    assert.equal(res.valid, false);
+    assert.equal(res.reason, 'invalid_input');
+  }
+  // Lenient resolveEffectiveReplayConfig maps sloppy runtime config into valid canonical defaults
+  assert.deepEqual(
+    resolveEffectiveReplayConfig({ matchDuration: -5, tickRate: Number.NaN, eventProbability: 150 }),
+    { matchDuration: 45, tickRate: 1000, eventProbability: 100 },
+  );
+  // Own-property-only config reads ignore inherited prototype fields
+  const inheritedCfg = Object.create({ matchDuration: 99, tickRate: 500, eventProbability: 99 });
+  assert.deepEqual(normalizeReplayConfig(inheritedCfg), DEFAULT_REPLAY_CONFIG);
+
+  // 2. Unpaired UTF-16 surrogates rejected (prevents TextEncoder U+FFFD canonicalization collision)
+  for (const badStr of ['p\uD800', '\uDC00p', 'home_\uD83D_9']) {
+    assert.throws(
+      () =>
+        formatCanonicalEventLine({
+          id: 1,
+          tick: 10,
+          type: 'PASS',
+          team: 'home',
+          playerId: badStr,
+        }),
+      RangeError,
+    );
+    const res = await verifyReplayProof({
+      seed: 1,
+      events: [{ id: 1, tick: 10, type: badStr, team: 'home' }],
+      expectedRoot: validRoot,
+    });
+    assert.equal(res.valid, false);
+    assert.equal(res.reason, 'invalid_input');
+  }
+  // Valid surrogate pair (emoji) remains accepted
+  assert.doesNotThrow(() =>
+    formatCanonicalEventLine({
+      id: 1,
+      tick: 10,
+      type: 'GOAL',
+      team: 'home',
+      playerId: 'hero_\uD83D\uDD25',
+    }),
+  );
+
+  // 3. Single-read TOCTOU defense against flipping Proxy/getter fields & outer never-throw guard
+  let typeReads = 0;
+  const flippingEvent = {
+    id: 1,
+    tick: 10,
+    team: 'home',
+    get type() {
+      typeReads++;
+      return typeReads === 1 ? 'PASS' : 'PASS\n2:20:GOAL:home:forged';
+    },
+  };
+  const canonicalLine = formatCanonicalEventLine(flippingEvent);
+  assert.equal(typeReads, 1, 'formatCanonicalEventLine must read each field at most once');
+  assert.equal(canonicalLine, '1:10:PASS:home:');
+
+  const throwingPayload = {
+    get expectedRoot() {
+      throw new Error('hostile getter');
+    },
+  };
+  const aborted = await verifyReplayProof(throwingPayload);
+  assert.equal(aborted.valid, false);
+  assert.equal(aborted.reason, 'invalid_input');
+  assert.match(aborted.error ?? '', /Verification aborted/);
+
+  // 4. Oversized malformed expectedRoot truncated to MAX_REPORTED_ROOT_PREVIEW (reflection cap)
+  const hugeBadRoot = 'z'.repeat(10_000);
+  const capped = await verifyReplayProof({
+    seed: 20261222,
+    config: DEFAULT_REPLAY_CONFIG,
+    events: baseEvents,
+    expectedRoot: hugeBadRoot,
+  });
+  assert.equal(capped.valid, false);
+  assert.equal(capped.reason, 'invalid_expected_root');
+  assert.equal(capped.expectedRoot?.length, MAX_REPORTED_ROOT_PREVIEW);
+
+  // 5. Out-of-band score forgery rejected with score_mismatch + derivedScore exposed
+  assert.deepEqual(deriveReplayScore(baseEvents), { home: 2, away: 1 });
+  const okWithScore = await verifyReplayProof({
+    seed: 20261222,
+    config: DEFAULT_REPLAY_CONFIG,
+    events: baseEvents,
+    expectedRoot: validRoot,
+    expectedScore: { home: 2, away: 1 },
+  });
+  assert.equal(okWithScore.valid, true);
+  assert.deepEqual(okWithScore.derivedScore, { home: 2, away: 1 });
+
+  const forgedScore = await verifyReplayProof({
+    seed: 20261222,
+    config: DEFAULT_REPLAY_CONFIG,
+    events: baseEvents,
+    expectedRoot: validRoot,
+    expectedScore: { home: 99, away: 0 },
+  });
+  assert.equal(forgedScore.valid, false);
+  assert.equal(forgedScore.reason, 'score_mismatch');
+  assert.deepEqual(forgedScore.derivedScore, { home: 2, away: 1 });
+
+  const badScoreShape = await verifyReplayProof({
+    seed: 20261222,
+    config: DEFAULT_REPLAY_CONFIG,
+    events: baseEvents,
+    expectedRoot: validRoot,
+    expectedScore: { home: -1, away: 0 },
+  });
+  assert.equal(badScoreShape.valid, false);
+  assert.equal(badScoreShape.reason, 'invalid_input');
 });

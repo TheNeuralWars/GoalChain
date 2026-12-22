@@ -266,16 +266,28 @@ const MOMENTUM_WEIGHTS: Readonly<Record<string, number>> = Object.freeze({
   INJURY: -1.0,
 });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function ownProp(obj: unknown, key: string): unknown {
+  return isRecord(obj) && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 function round1(n: number): number {
-  return Math.round(n * 10) / 10;
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 10) / 10;
+  return Object.is(r, -0) ? 0 : r;
 }
 
 function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
 }
 
 function resolvePhase(minute: number): MatchPhase {
-  if (minute < 30) return "opening";
+  if (!Number.isFinite(minute) || minute < 30) return "opening";
   if (minute < 60) return "midgame";
   if (minute < 75) return "late";
   return "crunch";
@@ -285,13 +297,14 @@ function resolveStaminaPct(
   player: TacticalPlayerInput,
   inferredScale: 100 | 255,
 ): number {
+  const rawMax = ownProp(player, "maxStamina");
   const denom =
-    typeof player.maxStamina === "number" &&
-    Number.isFinite(player.maxStamina) &&
-    player.maxStamina > 0
-      ? player.maxStamina
+    typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 1
+      ? Math.min(1000, rawMax)
       : inferredScale;
-  const raw = Number.isFinite(player.stamina) ? Math.max(0, player.stamina) : 0;
+  const rawStamina = ownProp(player, "stamina");
+  const raw =
+    typeof rawStamina === "number" && Number.isFinite(rawStamina) ? Math.max(0, rawStamina) : 0;
   return Math.max(0, Math.min(100, round1((raw / denom) * 100)));
 }
 
@@ -301,17 +314,23 @@ function analyzeStamina(
   explicitScale: 100 | 255 | undefined,
   legacyContext?: LegacyCoachContextInput,
 ): StaminaDiagnostics {
-  const active = players.filter((p) => !p.isEliminated);
+  const active = players.filter((p) => isRecord(p) && ownProp(p, "isEliminated") !== true);
 
   if (active.length === 0) {
+    const rawLegacyStamina = ownProp(legacyContext, "stamina");
     const legacyStamina =
-      typeof legacyContext?.stamina === "number" && Number.isFinite(legacyContext.stamina)
-        ? Math.max(0, Math.min(100, round1(legacyContext.stamina)))
+      typeof rawLegacyStamina === "number" && Number.isFinite(rawLegacyStamina)
+        ? Math.max(0, Math.min(100, round1(rawLegacyStamina)))
         : 100;
-    const legacyPlayer: CitedPlayer | null = legacyContext?.pName
+    const rawLegacyName = ownProp(legacyContext, "pName");
+    const legacyName =
+      typeof rawLegacyName === "string" && rawLegacyName.trim().length > 0
+        ? rawLegacyName.trim()
+        : null;
+    const legacyPlayer: CitedPlayer | null = legacyName
       ? {
-          playerId: legacyContext.pName,
-          name: legacyContext.pName,
+          playerId: legacyName,
+          name: legacyName,
           staminaPct: legacyStamina,
         }
       : null;
@@ -343,20 +362,35 @@ function analyzeStamina(
     };
   }
 
+  const validExplicitScale = explicitScale === 100 || explicitScale === 255 ? explicitScale : undefined;
   const inferredScale: 100 | 255 =
-    explicitScale ?? (active.some((p) => p.stamina > 100) ? 255 : 100);
+    validExplicitScale ??
+    (active.some((p) => {
+      const s = ownProp(p, "stamina");
+      return typeof s === "number" && Number.isFinite(s) && s > 100;
+    })
+      ? 255
+      : 100);
 
-  const normalized: CitedPlayer[] = active.map((p) => ({
-    playerId: p.playerId,
-    name: p.name,
-    staminaPct: resolveStaminaPct(p, inferredScale),
-    ...(p.role || p.position ? { role: p.role || p.position } : {}),
-  }));
+  const normalized: CitedPlayer[] = active.map((p, idx) => {
+    const rawId = ownProp(p, "playerId");
+    const rawName = ownProp(p, "name");
+    const rawRole = ownProp(p, "role") ?? ownProp(p, "position");
+    const playerId = typeof rawId === "string" && rawId.trim().length > 0 ? rawId : `p_${idx + 1}`;
+    const name = typeof rawName === "string" && rawName.trim().length > 0 ? rawName : playerId;
+    const role = typeof rawRole === "string" && rawRole.trim().length > 0 ? rawRole : undefined;
+    return {
+      playerId,
+      name,
+      staminaPct: resolveStaminaPct(p, inferredScale),
+      ...(role ? { role } : {}),
+    };
+  });
 
-  // Deterministic tie-breaking by playerId so ordering is 100% stable
+  // Deterministic, locale-independent tie-breaking by playerId so ordering is 100% stable
   const sortedByStamina = [...normalized].sort((a, b) => {
     if (a.staminaPct !== b.staminaPct) return a.staminaPct - b.staminaPct;
-    return a.playerId.localeCompare(b.playerId);
+    return a.playerId < b.playerId ? -1 : a.playerId > b.playerId ? 1 : 0;
   });
 
   const sumPct = normalized.reduce((acc, p) => acc + p.staminaPct, 0);
@@ -657,36 +691,106 @@ function buildFormationAdvice(
  */
 export function analyzeTactics(input: TacticalAnalysisInput): TacticalAnalysisResult {
   const startMs = performance.now();
-  const lang: SupportedLang = input.lang === "en" ? "en" : "es";
-  const formation = input.formation?.trim() || "4-3-3";
-  const opponentFormation = input.opponentFormation?.trim() || null;
-  const players = input.players ?? [];
-  const recentEvents = input.recentEvents ?? [];
-  const tactic: TacticalPosture = input.tactic ?? "normal";
+  const safeInput = isRecord(input) ? input : {};
+  const lang: SupportedLang = ownProp(safeInput, "lang") === "en" ? "en" : "es";
 
-  const maxEventMinute = recentEvents.reduce((m, e) => Math.max(m, e.minute), 0);
+  const rawFormation = ownProp(safeInput, "formation");
+  const formation =
+    typeof rawFormation === "string" && rawFormation.trim().length > 0
+      ? rawFormation.trim()
+      : "4-3-3";
+
+  const rawOpponentFormation = ownProp(safeInput, "opponentFormation");
+  const opponentFormation =
+    typeof rawOpponentFormation === "string" && rawOpponentFormation.trim().length > 0
+      ? rawOpponentFormation.trim()
+      : null;
+
+  const rawPlayers = ownProp(safeInput, "players");
+  const players: TacticalPlayerInput[] = Array.isArray(rawPlayers)
+    ? (rawPlayers.filter((p) => isRecord(p)) as unknown as TacticalPlayerInput[])
+    : [];
+
+  const rawEvents = ownProp(safeInput, "recentEvents");
+  const recentEvents: TacticalEventInput[] = Array.isArray(rawEvents)
+    ? rawEvents
+        .filter((e) => {
+          if (!isRecord(e)) return false;
+          const team = ownProp(e, "team");
+          const type = ownProp(e, "type");
+          return typeof type === "string" && (team === "home" || team === "away");
+        })
+        .map((e, idx) => {
+          const evRec = e as Record<string, unknown>;
+          const rawId = ownProp(evRec, "id");
+          const rawMin = ownProp(evRec, "minute");
+          const rawPId = ownProp(evRec, "playerId");
+          const rawPName = ownProp(evRec, "playerName");
+          return {
+            id:
+              typeof rawId === "number" && Number.isFinite(rawId) && rawId >= 0
+                ? Math.floor(rawId)
+                : idx + 1,
+            minute:
+              typeof rawMin === "number" && Number.isFinite(rawMin)
+                ? Math.max(0, Math.min(150, Math.floor(rawMin)))
+                : 0,
+            type: (ownProp(evRec, "type") as string).trim().toUpperCase(),
+            team: ownProp(evRec, "team") as "home" | "away",
+            ...(typeof rawPId === "string" && rawPId.length > 0 ? { playerId: rawPId } : {}),
+            ...(typeof rawPName === "string" && rawPName.length > 0
+              ? { playerName: rawPName }
+              : {}),
+          };
+        })
+    : [];
+
+  const rawTactic = ownProp(safeInput, "tactic");
+  const tactic: TacticalPosture =
+    rawTactic === "defense_total" || rawTactic === "attack_total" || rawTactic === "normal"
+      ? rawTactic
+      : "normal";
+
+  const maxEventMinute = recentEvents.reduce(
+    (m, e) => (Number.isFinite(e.minute) ? Math.max(m, e.minute) : m),
+    0,
+  );
+  const rawMinute = ownProp(safeInput, "minute");
   const minute =
-    typeof input.minute === "number" && Number.isFinite(input.minute)
-      ? Math.max(0, Math.min(150, Math.floor(input.minute)))
+    typeof rawMinute === "number" && Number.isFinite(rawMinute)
+      ? Math.max(0, Math.min(150, Math.floor(rawMinute)))
       : maxEventMinute;
 
+  const rawScore = ownProp(safeInput, "score");
+  const rawHomeScore = ownProp(rawScore, "home");
+  const rawAwayScore = ownProp(rawScore, "away");
   const score = {
     home:
-      typeof input.score?.home === "number" && Number.isFinite(input.score.home)
-        ? Math.max(0, Math.floor(input.score.home))
+      typeof rawHomeScore === "number" && Number.isFinite(rawHomeScore)
+        ? Math.max(0, Math.min(99, Math.floor(rawHomeScore)))
         : recentEvents.filter((e) => e.type === "GOAL" && e.team === "home").length,
     away:
-      typeof input.score?.away === "number" && Number.isFinite(input.score.away)
-        ? Math.max(0, Math.floor(input.score.away))
+      typeof rawAwayScore === "number" && Number.isFinite(rawAwayScore)
+        ? Math.max(0, Math.min(99, Math.floor(rawAwayScore)))
         : recentEvents.filter((e) => e.type === "GOAL" && e.team === "away").length,
   };
   const scoreDiff = score.home - score.away;
   const phase = resolvePhase(minute);
 
-  const replayProofBound = isValidReplayRoot(input.replayRoot);
-  const replayRoot = replayProofBound ? input.replayRoot!.toLowerCase() : null;
+  const rawReplayRoot = ownProp(safeInput, "replayRoot");
+  const replayProofBound = isValidReplayRoot(rawReplayRoot);
+  const replayRoot = replayProofBound ? rawReplayRoot.toLowerCase() : null;
 
-  const stamina = analyzeStamina(players, minute, input.staminaScale, input.legacyContext);
+  const rawScale = ownProp(safeInput, "staminaScale");
+  const staminaScale: 100 | 255 | undefined =
+    rawScale === 100 || rawScale === 255 ? rawScale : undefined;
+
+  const rawLegacyCtx = ownProp(safeInput, "legacyContext");
+  const legacyContext = isRecord(rawLegacyCtx)
+    ? (rawLegacyCtx as unknown as LegacyCoachContextInput)
+    : undefined;
+
+  const stamina = analyzeStamina(players, minute, staminaScale, legacyContext);
   const shotEfficiency = analyzeShots(recentEvents, score);
   const momentum = analyzeMomentum(recentEvents);
   const formationAdvice = buildFormationAdvice(
@@ -777,13 +881,24 @@ export function analyzeTactics(input: TacticalAnalysisInput): TacticalAnalysisRe
     });
   }
 
+  const rawSameCountry = ownProp(legacyContext, "sameCountry");
+  const rawSameClub = ownProp(legacyContext, "sameClub");
+  const validSameCountry =
+    typeof rawSameCountry === "number" && Number.isFinite(rawSameCountry)
+      ? Math.max(0, Math.min(11, Math.floor(rawSameCountry)))
+      : undefined;
+  const validSameClub =
+    typeof rawSameClub === "number" && Number.isFinite(rawSameClub)
+      ? Math.max(0, Math.min(11, Math.floor(rawSameClub)))
+      : undefined;
+
   if (
-    input.legacyContext &&
-    ((typeof input.legacyContext.sameCountry === "number" && input.legacyContext.sameCountry < 11) ||
-      (typeof input.legacyContext.sameClub === "number" && input.legacyContext.sameClub < 11))
+    legacyContext &&
+    ((validSameCountry !== undefined && validSameCountry < 11) ||
+      (validSameClub !== undefined && validSameClub < 11))
   ) {
-    const sc = input.legacyContext.sameCountry ?? 1;
-    const cl = input.legacyContext.sameClub ?? 1;
+    const sc = validSameCountry ?? 1;
+    const cl = validSameClub ?? 1;
     alerts.push({
       code: "SYNERGY_OPPORTUNITY",
       severity: "info",
@@ -794,7 +909,7 @@ export function analyzeTactics(input: TacticalAnalysisInput): TacticalAnalysisRe
     });
   }
 
-  if (input.replayRoot && !replayProofBound) {
+  if (rawReplayRoot && !replayProofBound) {
     alerts.push({
       code: "REPLAY_PROOF_UNBOUND",
       severity: "info",
@@ -827,10 +942,16 @@ export function analyzeTactics(input: TacticalAnalysisInput): TacticalAnalysisRe
   // Build concise, grounded EN/ES headline, tacticalCall, and query-aware commentary
   const scoreStr = `${score.home}-${score.away}`;
   const proofTag = replayProofBound && replayRoot ? ` [proof:${replayRoot.slice(0, 10)}]` : "";
+  const rawSpotlightPlayerId = ownProp(safeInput, "playerId");
+  const rawLegacyPName = ownProp(legacyContext, "pName");
   const spotlightName =
-    input.playerId ||
+    (typeof rawSpotlightPlayerId === "string" && rawSpotlightPlayerId.trim().length > 0
+      ? rawSpotlightPlayerId.trim()
+      : null) ||
     stamina.lowestPlayer?.name ||
-    input.legacyContext?.pName ||
+    (typeof rawLegacyPName === "string" && rawLegacyPName.trim().length > 0
+      ? rawLegacyPName.trim()
+      : null) ||
     (lang === "en" ? "the squad" : "la plantilla");
 
   const headline =
@@ -843,7 +964,8 @@ export function analyzeTactics(input: TacticalAnalysisInput): TacticalAnalysisRe
       ? `Call: ${formationAdvice.recommendedFormation} (${formationAdvice.recommendedTactic}). ${formationAdvice.rationale}`
       : `Orden táctica: ${formationAdvice.recommendedFormation} (${formationAdvice.recommendedTactic}). ${formationAdvice.rationale}`;
 
-  const queryLower = (input.query || "").toLowerCase();
+  const rawQuery = ownProp(safeInput, "query");
+  const queryLower = (typeof rawQuery === "string" ? rawQuery.normalize("NFC") : "").toLowerCase();
   const asksStamina = /stamina|estamina|fatig|tired|cansad|energ|poti|poci[oó]n|sub/.test(queryLower);
   const asksFormation = /formaci[oó]n|formation|counter|contra|tactic|t[aá]ctic|system|sistema|esquema/.test(queryLower);
   const asksShots = /shot|tiro|gol|goal|efic|conver|remat|ataq|attack|porter/.test(queryLower);

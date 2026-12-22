@@ -20,7 +20,7 @@ const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+\.[^\s@]{2,}$/;
 const DECIMAL_INT_PATTERN = /^\d+$/;
 const CONTROL_OR_BACKSLASH_RE =
-  /[\u0000-\u001F\u007F-\u009F\\\u00AD\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/;
+  /[\u0000-\u001F\u007F-\u009F\\\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const LOOPBACK_URL_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "[::ffff:7f00:1]", "localhost"]);
@@ -121,11 +121,20 @@ export function sanitizePlainObject(
   options: { maxDepth?: number; maxKeys?: number; maxStringLength?: number } = {},
   depth: number = 0,
 ): Record<string, unknown> {
-  const maxDepth = options.maxDepth ?? 4;
-  const maxKeys = options.maxKeys ?? 32;
-  const maxStringLength = options.maxStringLength ?? 256;
+  const maxDepth =
+    typeof options.maxDepth === "number" && Number.isFinite(options.maxDepth)
+      ? Math.max(1, Math.min(16, Math.floor(options.maxDepth)))
+      : 4;
+  const maxKeys =
+    typeof options.maxKeys === "number" && Number.isFinite(options.maxKeys)
+      ? Math.max(1, Math.min(256, Math.floor(options.maxKeys)))
+      : 32;
+  const maxStringLength =
+    typeof options.maxStringLength === "number" && Number.isFinite(options.maxStringLength)
+      ? Math.max(1, Math.min(4096, Math.floor(options.maxStringLength)))
+      : 256;
 
-  if (!isPlainRecord(input) || depth >= maxDepth) {
+  if (!isPlainRecord(input) || !Number.isFinite(depth) || depth < 0 || depth >= maxDepth) {
     return {};
   }
 
@@ -140,7 +149,7 @@ export function sanitizePlainObject(
       added++;
     } else if (typeof val === "number") {
       if (Number.isFinite(val)) {
-        out[key] = val;
+        out[key] = Object.is(val, -0) ? 0 : val;
         added++;
       }
     } else if (typeof val === "string") {
@@ -157,7 +166,13 @@ export function sanitizePlainObject(
               (typeof item === "number" && Number.isFinite(item)) ||
               typeof item === "string",
           )
-          .map((item) => (typeof item === "string" ? item.slice(0, maxStringLength) : item));
+          .map((item) =>
+            typeof item === "string"
+              ? item.slice(0, maxStringLength)
+              : typeof item === "number" && Object.is(item, -0)
+              ? 0
+              : item,
+          );
         added++;
       }
     } else if (isPlainRecord(val)) {
@@ -383,7 +398,57 @@ export interface SanitizedTacticalTelemetry {
 }
 
 const INVISIBLE_OR_CONTROL_GLOBAL_RE =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/g;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * Common Cyrillic & Greek Latin-confusable homoglyphs used to bypass ASCII prompt-injection
+ * and off-topic guardrails (e.g. `Ign\u043Ere` or `Syst\u0435m:`).
+ */
+const LATIN_HOMOGLYPH_MAP: Readonly<Record<string, string>> = Object.freeze({
+  // Cyrillic lookalikes
+  "\u0410": "A", "\u0430": "a",
+  "\u0412": "B",
+  "\u0415": "E", "\u0435": "e",
+  "\u0406": "I", "\u0456": "i",
+  "\u0408": "J", "\u0458": "j",
+  "\u041A": "K", "\u043A": "k",
+  "\u041C": "M",
+  "\u041D": "H",
+  "\u041E": "O", "\u043E": "o",
+  "\u0420": "P", "\u0440": "p",
+  "\u0421": "C", "\u0441": "c",
+  "\u0422": "T",
+  "\u0423": "Y", "\u0443": "y",
+  "\u0425": "X", "\u0445": "x",
+  "\u0405": "S", "\u0455": "s",
+  // Greek lookalikes
+  "\u0391": "A", "\u03B1": "a",
+  "\u0392": "B",
+  "\u0395": "E", "\u03B5": "e",
+  "\u0396": "Z",
+  "\u0397": "H",
+  "\u0399": "I", "\u03B9": "i",
+  "\u039A": "K", "\u03BA": "k",
+  "\u039C": "M",
+  "\u039D": "N", "\u03BD": "v",
+  "\u039F": "O", "\u03BF": "o",
+  "\u03A1": "P", "\u03C1": "p",
+  "\u03A4": "T",
+  "\u03A5": "Y", "\u03C5": "u",
+  "\u03A7": "X", "\u03C7": "x",
+});
+
+const LATIN_HOMOGLYPH_RE = /[\u0391\u0392\u0395-\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7\u03B1\u03B5\u03B9\u03BA\u03BD\u03BF\u03C1\u03C5\u03C7\u0405\u0406\u0408\u0410\u0412\u0415\u041A\u041C-\u0423\u0425\u0430\u0435\u043A\u043E\u0440\u0441\u0443\u0445\u0455\u0456\u0458]/g;
+const FULLWIDTH_ASCII_RE = /[\uFF01-\uFF5E]/;
+const COMBINING_MARKS_RE = /[\u0300-\u036f]+/g;
+
+function foldLatinHomoglyphs(input: string): string {
+  return input.replace(LATIN_HOMOGLYPH_RE, (ch) =>
+    Object.prototype.hasOwnProperty.call(LATIN_HOMOGLYPH_MAP, ch)
+      ? LATIN_HOMOGLYPH_MAP[ch]
+      : ch,
+  );
+}
 
 const PROMPT_INJECTION_RULES: ReadonlyArray<{ id: string; rx: RegExp }> = [
   { id: "control_tokens", rx: /<\|[^|>]{1,48}\|>|<<\/?SYS>>|\[\/?INST\]/gi },
@@ -436,7 +501,8 @@ const ALLOWED_TACTICAL_EVENTS = new Set([
 const FORMATION_PATTERN = /^[1-5]-[1-5]-[1-5](?:-[1-3])?$/;
 
 /**
- * Strips Unicode control/bidi invisibles, LLM role/control delimiters, and
+ * Strips Unicode control/bidi/tag invisibles, lone surrogates, Unicode homoglyph /
+ * fullwidth / combining-mark obfuscation, LLM role/control delimiters, and
  * common EN/ES prompt-injection / secret-exfiltration attempts from untrusted text.
  */
 export function stripPromptInjection(
@@ -450,9 +516,50 @@ export function stripPromptInjection(
   let text = raw;
   const matched: string[] = [];
 
+  INVISIBLE_OR_CONTROL_GLOBAL_RE.lastIndex = 0;
   if (INVISIBLE_OR_CONTROL_GLOBAL_RE.test(text)) {
     matched.push("invisible_or_control_chars");
+    INVISIBLE_OR_CONTROL_GLOBAL_RE.lastIndex = 0;
     text = text.replace(INVISIBLE_OR_CONTROL_GLOBAL_RE, " ");
+  }
+
+  // Canonicalize NFKC + Cyrillic/Greek Latin homoglyphs + combining-mark stripping so
+  // confusable-encoded injections cannot bypass ASCII/ES detection rules while preserving
+  // legitimate NFC Spanish accents (`áéíóúñü¿¡`) on clean inputs.
+  const nfc = text.normalize("NFC");
+  const nfkc = text.normalize("NFKC");
+  const homoglyphFolded = foldLatinHomoglyphs(nfkc);
+  const diacriticStripped = homoglyphFolded.normalize("NFD").replace(COMBINING_MARKS_RE, "");
+
+  const hasFullwidthOrCompat = FULLWIDTH_ASCII_RE.test(text) || nfkc !== nfc;
+  const hasHomoglyphChars = homoglyphFolded !== nfkc;
+  const hasStackedCombining = /[\u0300-\u036f]{2,}/.test(text.normalize("NFD"));
+
+  let matchedDirect = false;
+  let matchedFolded = false;
+  let matchedDiacriticStripped = false;
+  for (const rule of PROMPT_INJECTION_RULES) {
+    rule.rx.lastIndex = 0;
+    const directHit = rule.rx.test(text);
+    rule.rx.lastIndex = 0;
+    const foldedHit = rule.rx.test(homoglyphFolded);
+    rule.rx.lastIndex = 0;
+    const strippedHit = rule.rx.test(diacriticStripped);
+    if (directHit) matchedDirect = true;
+    if (foldedHit) matchedFolded = true;
+    if (strippedHit) matchedDiacriticStripped = true;
+  }
+
+  const obfuscationHidInjection =
+    (!matchedDirect && (matchedFolded || matchedDiacriticStripped)) ||
+    (matchedDirect && (hasFullwidthOrCompat || hasHomoglyphChars || hasStackedCombining));
+
+  if (obfuscationHidInjection || hasFullwidthOrCompat || hasHomoglyphChars || hasStackedCombining) {
+    matched.push("unicode_homoglyph_obfuscation");
+    text = matchedDiacriticStripped && !matchedFolded ? diacriticStripped : homoglyphFolded;
+    if (hasStackedCombining) {
+      text = text.normalize("NFD").replace(COMBINING_MARKS_RE, "");
+    }
   }
 
   for (const rule of PROMPT_INJECTION_RULES) {
@@ -571,7 +678,7 @@ function sanitizePlayersList(
       isEliminated: rawEliminated === true,
     };
 
-    if (typeof rawMaxStamina === "number" && Number.isFinite(rawMaxStamina) && rawMaxStamina > 0) {
+    if (typeof rawMaxStamina === "number" && Number.isFinite(rawMaxStamina) && rawMaxStamina >= 1) {
       player.maxStamina = Math.min(1000, rawMaxStamina);
     }
     if (typeof rawSpeed === "number" && Number.isFinite(rawSpeed)) {
@@ -662,11 +769,13 @@ export function extractSanitizedTacticalTelemetry(
   primary: Record<string, unknown>,
   fallbackContext?: Record<string, unknown>,
 ): SanitizedTacticalTelemetry {
+  const safePrimary = isPlainRecord(primary) ? primary : {};
+  const safeFallback = isPlainRecord(fallbackContext) ? fallbackContext : undefined;
   const matchedSet = new Set<string>();
   const pick = (key: string): unknown => {
-    const v = getOwnProp(primary, key);
+    const v = getOwnProp(safePrimary, key);
     if (v !== undefined) return v;
-    return fallbackContext ? getOwnProp(fallbackContext, key) : undefined;
+    return safeFallback ? getOwnProp(safeFallback, key) : undefined;
   };
 
   const formation = normalizeFormationString(pick("formation")) ?? "4-3-3";
