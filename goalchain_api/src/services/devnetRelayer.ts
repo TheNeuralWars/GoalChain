@@ -52,6 +52,52 @@ import {
 import { createBoundedRateLimiter, sanitizePlainObject } from "../security";
 
 const SESSION_ID_RE = /^sess_[0-9a-f]{32}$/;
+const PROTOTYPE_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isForbiddenProtoKeyString(value: unknown): boolean {
+  return typeof value === "string" && PROTOTYPE_POLLUTION_KEYS.has(value.trim());
+}
+
+function containsPrototypePollutionKey(
+  value: unknown,
+  depth: number = 0,
+  seen: Set<object> = new Set(),
+): boolean {
+  if (value === null || value === undefined || typeof value !== "object") {
+    return false;
+  }
+  if (depth > 12) return true;
+  const ref = value as object;
+  if (seen.has(ref)) return true;
+  seen.add(ref);
+  try {
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        if (containsPrototypePollutionKey(value[i], depth + 1, seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
+        return true;
+      }
+      if (
+        containsPrototypePollutionKey(
+          (value as Record<string, unknown>)[key],
+          depth + 1,
+          seen,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    seen.delete(ref);
+  }
+}
 
 export interface DevnetSessionRelayerOptions {
   cluster?: string;
@@ -244,6 +290,7 @@ export class DevnetSessionRelayer {
 
   private readonly sessions: Map<string, StoredSessionRecord>;
   private readonly revocations: Map<string, RevocationTombstone>;
+  private readonly sessionLocks: Map<string, Promise<void>>;
   private readonly nonceTracker: SessionNonceTracker;
   private readonly sessionRateLimiter: ReturnType<typeof createBoundedRateLimiter>;
   private readonly managerRateLimiter: ReturnType<typeof createBoundedRateLimiter>;
@@ -292,6 +339,7 @@ export class DevnetSessionRelayer {
 
     this.sessions = new Map();
     this.revocations = new Map();
+    this.sessionLocks = new Map();
     this.nonceTracker = new SessionNonceTracker({
       maxSessions: Math.max(1024, this.maxSessions),
       maxStringNoncesPerSession: Math.max(256, this.maxActionsPerSession),
@@ -335,6 +383,28 @@ export class DevnetSessionRelayer {
     };
   }
 
+  private async withSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.sessionLocks.get(sessionId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(
+      () => current,
+      () => current,
+    );
+    this.sessionLocks.set(sessionId, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.sessionLocks.get(sessionId) === tail) {
+        this.sessionLocks.delete(sessionId);
+      }
+    }
+  }
+
   private pruneExpiredSessions(nowSec: number): void {
     for (const [id, record] of this.sessions.entries()) {
       if (isSessionExpired(record.grant, nowSec)) {
@@ -342,9 +412,13 @@ export class DevnetSessionRelayer {
         this.nonceTracker.clearSession(id);
       }
     }
-    for (const [id, tomb] of this.revocations.entries()) {
-      if (nowSec >= tomb.expiresAt) {
-        this.revocations.delete(id);
+    // Retain revocation tombstones until cache capacity requires reclaiming expired entries,
+    // ensuring revoked sessionIds can never be re-granted or replayed.
+    if (this.revocations.size >= this.maxRevocationTombstones) {
+      for (const [id, tomb] of this.revocations.entries()) {
+        if (nowSec >= tomb.expiresAt) {
+          this.revocations.delete(id);
+        }
       }
     }
   }
@@ -404,6 +478,17 @@ export class DevnetSessionRelayer {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return this.fail(400, "INVALID_PAYLOAD", "Grant payload must be a JSON object.");
     }
+    if (
+      containsPrototypePollutionKey(input) ||
+      isForbiddenProtoKeyString(input.manager) ||
+      isForbiddenProtoKeyString(input.sessionKey)
+    ) {
+      return this.fail(
+        400,
+        "PROTOTYPE_POLLUTION_REJECTED",
+        "Prototype-pollution keys (__proto__, constructor, prototype) are forbidden.",
+      );
+    }
 
     // Hard Devnet guardrail — throws DevnetGuardrailError on mainnet/disallowed cluster or RPC
     const cluster = assertDevnetCluster(input.cluster ?? this.cluster);
@@ -445,7 +530,7 @@ export class DevnetSessionRelayer {
       input.maxActions !== undefined ? input.maxActions : this.maxActionsPerSession;
     if (
       typeof requestedMaxActions !== "number" ||
-      !Number.isInteger(requestedMaxActions) ||
+      !Number.isSafeInteger(requestedMaxActions) ||
       requestedMaxActions < 1 ||
       requestedMaxActions > HARD_MAX_SESSION_ACTIONS
     ) {
@@ -460,19 +545,20 @@ export class DevnetSessionRelayer {
     const issuedAt = input.issuedAt === undefined ? nowSec : input.issuedAt;
     if (
       typeof issuedAt !== "number" ||
-      !Number.isInteger(issuedAt) ||
+      !Number.isSafeInteger(issuedAt) ||
       issuedAt <= 0 ||
-      issuedAt > nowSec + 300
+      issuedAt > nowSec
     ) {
       return this.fail(
         400,
         "INVALID_TIMESTAMP",
-        "issuedAt must be a valid Unix timestamp in seconds (not >300s in the future).",
+        "issuedAt must be a valid Unix timestamp in seconds and cannot be in the future.",
       );
     }
 
     let grant: SessionGrant;
     try {
+      const rawExpiresAt = (input as unknown as Record<string, unknown>).expiresAt;
       grant = createSessionGrant({
         manager: input.manager,
         sessionKey: input.sessionKey,
@@ -482,6 +568,7 @@ export class DevnetSessionRelayer {
         rpcUrl,
         programId: input.programId ?? this.programId,
         issuedAt,
+        ...(rawExpiresAt !== undefined ? { expiresAt: rawExpiresAt as number } : {}),
         maxActions: requestedMaxActions,
         signatureScheme: input.signatureScheme,
         signature: input.signature,
@@ -497,95 +584,105 @@ export class DevnetSessionRelayer {
       );
     }
 
-    const validation = validateSessionGrant(grant, {
-      nowSec,
-      expectedProgramId: this.programId,
-      requireSignature: this.requireGrantSignature,
-    });
-    if (!validation.valid) {
-      const statusCode =
-        validation.reason === "signature_required"
-          ? 401
-          : validation.reason === "expired" || validation.reason === "revoked"
-            ? 403
-            : 400;
-      return this.fail(
-        statusCode,
-        validation.reason.toUpperCase(),
-        validation.error ?? `Session grant invalid (${validation.reason}).`,
-      );
-    }
+    return this.withSessionLock(grant.sessionId, async () => {
+      const lockedNowSec = this.nowSec();
 
-    // Refuse re-registration of explicitly revoked sessions
-    if (this.revocations.has(grant.sessionId)) {
-      return this.fail(403, "SESSION_REVOKED", "Session grant was already revoked.");
-    }
-
-    // Verify attached signature (or required signature) fail-closed
-    if (grant.signature !== undefined || this.requireGrantSignature) {
-      let sigOk = false;
-      if (grant.signatureScheme === "ed25519") {
-        sigOk = await verifySessionGrantSignature(grant, {
-          scheme: "ed25519",
-          publicKey: grant.manager,
-        });
-      } else if (grant.signatureScheme === "hmac-sha256") {
-        if (!this.hmacSecret) {
-          return this.fail(
-            401,
-            "HMAC_SECRET_NOT_CONFIGURED",
-            "Relayer HMAC secret is not configured to verify HMAC-SHA256 grants.",
-          );
-        }
-        sigOk = await verifySessionGrantSignature(grant, {
-          scheme: "hmac-sha256",
-          secret: this.hmacSecret,
-        });
+      // Refuse re-registration of explicitly revoked sessions immediately (before validation/expiry)
+      const existingBefore = this.sessions.get(grant.sessionId);
+      if (this.revocations.has(grant.sessionId) || existingBefore?.grant.revoked) {
+        return this.fail(403, "SESSION_REVOKED", "Session grant was already revoked and cannot be re-granted.");
       }
-      if (!sigOk) {
-        return this.fail(401, "INVALID_SIGNATURE", "Session grant signature verification failed.");
-      }
-    }
 
-    // Enforce per-manager active session cap
-    const existing = this.sessions.get(grant.sessionId);
-    if (!existing) {
-      const activeForManager = this.countActiveSessionsForManager(grant.manager, nowSec);
-      if (activeForManager >= this.maxActiveSessionsPerManager) {
+      const validation = validateSessionGrant(grant, {
+        nowSec: lockedNowSec,
+        expectedProgramId: this.programId,
+        requireSignature: this.requireGrantSignature,
+      });
+      if (!validation.valid) {
+        const statusCode =
+          validation.reason === "signature_required"
+            ? 401
+            : validation.reason === "expired" || validation.reason === "revoked"
+              ? 403
+              : 400;
         return this.fail(
-          429,
-          "MANAGER_SESSION_LIMIT_EXCEEDED",
-          `Manager already has ${activeForManager} active devnet sandbox sessions (max ${this.maxActiveSessionsPerManager}). Revoke an existing session first.`,
+          statusCode,
+          validation.reason.toUpperCase(),
+          validation.error ?? `Session grant invalid (${validation.reason}).`,
         );
       }
-      this.evictIfNeeded(nowSec);
-      this.sessions.set(grant.sessionId, {
-        grant,
-        actionsExecuted: 0,
-        effectiveMaxActions,
-        lastNonce: null,
-        lastActionAt: null,
-      });
-    } else {
-      // Refresh LRU position if identical active session is re-submitted
-      this.sessions.delete(grant.sessionId);
-      this.sessions.set(grant.sessionId, existing);
-    }
 
-    const stored = this.sessions.get(grant.sessionId)!;
-    return {
-      ok: true,
-      statusCode: 201,
-      sandbox: true,
-      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
-      grant: stored.grant,
-      limits: {
-        maxActions: stored.effectiveMaxActions,
-        remainingActions: Math.max(0, stored.effectiveMaxActions - stored.actionsExecuted),
-        sessionRateLimitMax: this.sessionRateLimitMax,
-        managerRateLimitMax: this.managerRateLimitMax,
-      },
-    };
+      // Verify attached signature (or required signature) fail-closed
+      if (grant.signature !== undefined || this.requireGrantSignature) {
+        let sigOk = false;
+        if (grant.signatureScheme === "ed25519") {
+          sigOk = await verifySessionGrantSignature(grant, {
+            scheme: "ed25519",
+            publicKey: grant.manager,
+          });
+        } else if (grant.signatureScheme === "hmac-sha256") {
+          if (!this.hmacSecret) {
+            return this.fail(
+              401,
+              "HMAC_SECRET_NOT_CONFIGURED",
+              "Relayer HMAC secret is not configured to verify HMAC-SHA256 grants.",
+            );
+          }
+          sigOk = await verifySessionGrantSignature(grant, {
+            scheme: "hmac-sha256",
+            secret: this.hmacSecret,
+          });
+        }
+        if (!sigOk) {
+          return this.fail(401, "INVALID_SIGNATURE", "Session grant signature verification failed.");
+        }
+      }
+
+      // Re-check revocation atomically after async signature verification
+      const existing = this.sessions.get(grant.sessionId);
+      if (this.revocations.has(grant.sessionId) || existing?.grant.revoked) {
+        return this.fail(403, "SESSION_REVOKED", "Session grant was already revoked and cannot be re-granted.");
+      }
+
+      const postVerifyNowSec = this.nowSec();
+      if (!existing) {
+        const activeForManager = this.countActiveSessionsForManager(grant.manager, postVerifyNowSec);
+        if (activeForManager >= this.maxActiveSessionsPerManager) {
+          return this.fail(
+            429,
+            "MANAGER_SESSION_LIMIT_EXCEEDED",
+            `Manager already has ${activeForManager} active devnet sandbox sessions (max ${this.maxActiveSessionsPerManager}). Revoke an existing session first.`,
+          );
+        }
+        this.evictIfNeeded(postVerifyNowSec);
+        this.sessions.set(grant.sessionId, {
+          grant,
+          actionsExecuted: 0,
+          effectiveMaxActions,
+          lastNonce: null,
+          lastActionAt: null,
+        });
+      } else {
+        // Refresh LRU position if identical active session is re-submitted
+        this.sessions.delete(grant.sessionId);
+        this.sessions.set(grant.sessionId, existing);
+      }
+
+      const stored = this.sessions.get(grant.sessionId)!;
+      return {
+        ok: true,
+        statusCode: 201,
+        sandbox: true,
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+        grant: stored.grant,
+        limits: {
+          maxActions: stored.effectiveMaxActions,
+          remainingActions: Math.max(0, stored.effectiveMaxActions - stored.actionsExecuted),
+          sessionRateLimitMax: this.sessionRateLimitMax,
+          managerRateLimitMax: this.managerRateLimitMax,
+        },
+      };
+    });
   }
 
   /**
@@ -599,6 +696,16 @@ export class DevnetSessionRelayer {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return this.fail(400, "INVALID_PAYLOAD", "Relay payload must be a JSON object.");
     }
+    if (
+      isForbiddenProtoKeyString(input.sessionId) ||
+      containsPrototypePollutionKey(input)
+    ) {
+      return this.fail(
+        400,
+        "PROTOTYPE_POLLUTION_REJECTED",
+        "Prototype-pollution keys (__proto__, constructor, prototype) are forbidden.",
+      );
+    }
 
     // Hard Devnet guardrail — throws DevnetGuardrailError on mainnet/disallowed cluster or RPC
     const cluster = assertDevnetCluster(input.cluster ?? this.cluster);
@@ -610,226 +717,241 @@ export class DevnetSessionRelayer {
       return this.fail(400, "INVALID_SESSION_ID", "sessionId must match sess_<32-hex>.");
     }
 
-    const nowSec = this.nowSec();
     const sessionId = input.sessionId.trim();
 
-    if (this.revocations.has(sessionId)) {
-      return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
-    }
+    // Serialize rapid concurrent burst calls per sessionId so monotonic nonce checks,
+    // revocation checks, and action caps cannot race across async signature verification.
+    return this.withSessionLock(sessionId, async () => {
+      const nowSec = this.nowSec();
 
-    const record = this.sessions.get(sessionId);
-    if (!record) {
-      return this.fail(404, "SESSION_NOT_FOUND", `Devnet session "${sessionId}" not found.`);
-    }
+      if (this.revocations.has(sessionId)) {
+        return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
+      }
 
-    // Refresh LRU order
-    this.sessions.delete(sessionId);
-    this.sessions.set(sessionId, record);
+      const record = this.sessions.get(sessionId);
+      if (!record) {
+        return this.fail(404, "SESSION_NOT_FOUND", `Devnet session "${sessionId}" not found.`);
+      }
 
-    if (record.grant.cluster !== cluster) {
-      return this.fail(
-        403,
-        "CLUSTER_MISMATCH",
-        `Session is bound to "${record.grant.cluster}" and cannot relay on "${cluster}".`,
-      );
-    }
+      // Refresh LRU order
+      this.sessions.delete(sessionId);
+      this.sessions.set(sessionId, record);
 
-    if (record.grant.revoked) {
-      return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
-    }
-
-    if (isSessionExpired(record.grant, nowSec)) {
-      return this.fail(403, "SESSION_EXPIRED", "Session has expired; create a fresh Devnet session.");
-    }
-
-    // Reject unknown / privileged / zero / multi-bit action bits
-    let validBit: SessionActionBit;
-    try {
-      validBit = assertValidSingleActionBit(input.actionBit);
-    } catch (err) {
-      return this.fail(
-        403,
-        "PRIVILEGED_OR_INVALID_ACTION_BIT",
-        err instanceof Error ? err.message : "Action bit is outside allowed gameplay mask.",
-      );
-    }
-
-    if (!canExecuteAction(record.grant, validBit, nowSec)) {
-      return this.fail(
-        403,
-        "ACTION_NOT_PERMITTED",
-        `Action ${getActionNameFromBit(validBit)} (bit ${validBit}) is not enabled in session mask 0b${record.grant.actionMask.toString(2)}.`,
-      );
-    }
-
-    // Sanitize optional action payload
-    const safePayload =
-      input.payload !== undefined &&
-      input.payload !== null &&
-      typeof input.payload === "object" &&
-      !Array.isArray(input.payload)
-        ? sanitizePlainObject(input.payload, { maxDepth: 4, maxKeys: 24, maxStringLength: 256 })
-        : input.payload ?? null;
-
-    // Verify optional / required action signature BEFORE consuming nonce or action budget
-    let signatureVerified = false;
-    if (input.signature !== undefined || this.requireActionSignature) {
-      if (
-        typeof input.signature !== "string" ||
-        (input.signatureScheme !== "ed25519" && input.signatureScheme !== "hmac-sha256")
-      ) {
+      if (record.grant.cluster !== cluster) {
         return this.fail(
-          401,
-          "SIGNATURE_REQUIRED",
-          "Valid signature and signatureScheme ('ed25519' or 'hmac-sha256') are required.",
+          403,
+          "CLUSTER_MISMATCH",
+          `Session is bound to "${record.grant.cluster}" and cannot relay on "${cluster}".`,
         );
       }
 
-      const envelopeIssuedAt = input.issuedAt ?? nowSec;
-      let envelope;
+      if (record.grant.revoked) {
+        return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
+      }
+
+      if (isSessionExpired(record.grant, nowSec)) {
+        return this.fail(403, "SESSION_EXPIRED", "Session has expired; create a fresh Devnet session.");
+      }
+
+      // Reject unknown / privileged / zero / multi-bit action bits
+      let validBit: SessionActionBit;
       try {
-        envelope = {
-          ...createActionEnvelope({
-            grant: record.grant,
-            actionBit: validBit,
-            nonce: input.nonce,
-            payload: safePayload,
-            issuedAt: envelopeIssuedAt,
-          }),
-          signatureScheme: input.signatureScheme,
-          signature: input.signature.trim().toLowerCase(),
-        };
+        validBit = assertValidSingleActionBit(input.actionBit);
       } catch (err) {
         return this.fail(
-          400,
-          err instanceof SessionKeyError ? err.code : "INVALID_ENVELOPE",
-          err instanceof Error ? err.message : "Invalid action envelope.",
+          403,
+          "PRIVILEGED_OR_INVALID_ACTION_BIT",
+          err instanceof Error ? err.message : "Action bit is outside allowed gameplay mask.",
         );
       }
 
-      if (input.signatureScheme === "ed25519") {
-        signatureVerified = await verifyActionEnvelope(
-          envelope,
-          record.grant,
-          { scheme: "ed25519", publicKey: record.grant.sessionKey },
-          nowSec,
+      if (!canExecuteAction(record.grant, validBit, nowSec)) {
+        return this.fail(
+          403,
+          "ACTION_NOT_PERMITTED",
+          `Action ${getActionNameFromBit(validBit)} (bit ${validBit}) is not enabled in session mask 0b${record.grant.actionMask.toString(2)}.`,
         );
-      } else {
-        if (!this.hmacSecret) {
+      }
+
+      // Sanitize optional action payload
+      const safePayload =
+        input.payload !== undefined &&
+        input.payload !== null &&
+        typeof input.payload === "object" &&
+        !Array.isArray(input.payload)
+          ? sanitizePlainObject(input.payload, { maxDepth: 4, maxKeys: 24, maxStringLength: 256 })
+          : input.payload ?? null;
+
+      // Verify optional / required action signature BEFORE consuming nonce or action budget
+      let signatureVerified = false;
+      if (input.signature !== undefined || this.requireActionSignature) {
+        if (
+          typeof input.signature !== "string" ||
+          (input.signatureScheme !== "ed25519" && input.signatureScheme !== "hmac-sha256")
+        ) {
           return this.fail(
             401,
-            "HMAC_SECRET_NOT_CONFIGURED",
-            "Relayer HMAC secret is not configured to verify HMAC-SHA256 action envelopes.",
+            "SIGNATURE_REQUIRED",
+            "Valid signature and signatureScheme ('ed25519' or 'hmac-sha256') are required.",
           );
         }
-        signatureVerified = await verifyActionEnvelope(
-          envelope,
-          record.grant,
-          { scheme: "hmac-sha256", secret: this.hmacSecret },
-          nowSec,
-        );
+
+        const envelopeIssuedAt = input.issuedAt ?? nowSec;
+        let envelope;
+        try {
+          envelope = {
+            ...createActionEnvelope({
+              grant: record.grant,
+              actionBit: validBit,
+              nonce: input.nonce,
+              payload: safePayload,
+              issuedAt: envelopeIssuedAt,
+            }),
+            signatureScheme: input.signatureScheme,
+            signature: input.signature.trim().toLowerCase(),
+          };
+        } catch (err) {
+          return this.fail(
+            400,
+            err instanceof SessionKeyError ? err.code : "INVALID_ENVELOPE",
+            err instanceof Error ? err.message : "Invalid action envelope.",
+          );
+        }
+
+        if (input.signatureScheme === "ed25519") {
+          signatureVerified = await verifyActionEnvelope(
+            envelope,
+            record.grant,
+            { scheme: "ed25519", publicKey: record.grant.sessionKey },
+            nowSec,
+          );
+        } else {
+          if (!this.hmacSecret) {
+            return this.fail(
+              401,
+              "HMAC_SECRET_NOT_CONFIGURED",
+              "Relayer HMAC secret is not configured to verify HMAC-SHA256 action envelopes.",
+            );
+          }
+          signatureVerified = await verifyActionEnvelope(
+            envelope,
+            record.grant,
+            { scheme: "hmac-sha256", secret: this.hmacSecret },
+            nowSec,
+          );
+        }
+
+        if (!signatureVerified) {
+          return this.fail(
+            401,
+            "INVALID_SIGNATURE",
+            "Ephemeral session action signature verification failed.",
+          );
+        }
       }
 
-      if (!signatureVerified) {
+      // Atomic post-await re-checks so synchronous revocation or expiration occurring during
+      // async signature verification immediately blocks relay before consuming nonce/quota.
+      const commitNowSec = this.nowSec();
+      if (this.revocations.has(sessionId) || record.grant.revoked) {
+        return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
+      }
+      if (isSessionExpired(record.grant, commitNowSec)) {
+        return this.fail(403, "SESSION_EXPIRED", "Session has expired; create a fresh Devnet session.");
+      }
+
+      // Per-session total action cap
+      if (record.actionsExecuted >= record.effectiveMaxActions) {
         return this.fail(
-          401,
-          "INVALID_SIGNATURE",
-          "Ephemeral session action signature verification failed.",
+          429,
+          "SESSION_ACTION_CAP_EXCEEDED",
+          `Session action cap (${record.effectiveMaxActions}) reached; open a new Devnet session.`,
         );
       }
-    }
 
-    // Per-session total action cap
-    if (record.actionsExecuted >= record.effectiveMaxActions) {
-      return this.fail(
-        429,
-        "SESSION_ACTION_CAP_EXCEEDED",
-        `Session action cap (${record.effectiveMaxActions}) reached; open a new Devnet session.`,
-      );
-    }
+      // Anti-replay monotonic/unique nonce check BEFORE consuming rate-limit quotas so legitimate
+      // replay checks report 409 NONCE_REPLAY cleanly and never burn action cap.
+      const nonceResult = this.nonceTracker.consume(sessionId, input.nonce);
+      if (!nonceResult.accepted) {
+        const statusCode =
+          nonceResult.reason === "invalid_nonce"
+            ? 400
+            : nonceResult.reason === "nonce_capacity_exceeded"
+              ? 429
+              : 409;
+        return this.fail(
+          statusCode,
+          nonceResult.reason.toUpperCase(),
+          nonceResult.error ?? "Nonce rejected.",
+        );
+      }
 
-    // Anti-replay monotonic/unique nonce check BEFORE consuming rate-limit quotas so legitimate
-    // replay checks report 409 NONCE_REPLAY cleanly and never burn action cap.
-    const nonceResult = this.nonceTracker.consume(sessionId, input.nonce);
-    if (!nonceResult.accepted) {
-      const statusCode =
-        nonceResult.reason === "invalid_nonce"
-          ? 400
-          : nonceResult.reason === "nonce_capacity_exceeded"
-            ? 429
-            : 409;
-      return this.fail(
-        statusCode,
-        nonceResult.reason.toUpperCase(),
-        nonceResult.error ?? "Nonce rejected.",
-      );
-    }
+      // Per-session rate limit
+      const sessionLimit = this.sessionRateLimiter.check(`sess:${sessionId}`);
+      if (!sessionLimit.allowed) {
+        return this.fail(
+          429,
+          "SESSION_RATE_LIMIT_EXCEEDED",
+          `Session relay rate limit (${this.sessionRateLimitMax} actions/window) exceeded.`,
+          sessionLimit.retryAfterSec,
+        );
+      }
 
-    // Per-session rate limit
-    const sessionLimit = this.sessionRateLimiter.check(`sess:${sessionId}`);
-    if (!sessionLimit.allowed) {
-      return this.fail(
-        429,
-        "SESSION_RATE_LIMIT_EXCEEDED",
-        `Session relay rate limit (${this.sessionRateLimitMax} actions/window) exceeded.`,
-        sessionLimit.retryAfterSec,
-      );
-    }
+      // Per-manager rate limit across all active sessions
+      const managerLimit = this.managerRateLimiter.check(`mgr:${record.grant.manager}`);
+      if (!managerLimit.allowed) {
+        return this.fail(
+          429,
+          "MANAGER_RATE_LIMIT_EXCEEDED",
+          `Manager relay rate limit (${this.managerRateLimitMax} actions/window) exceeded.`,
+          managerLimit.retryAfterSec,
+        );
+      }
 
-    // Per-manager rate limit across all active sessions
-    const managerLimit = this.managerRateLimiter.check(`mgr:${record.grant.manager}`);
-    if (!managerLimit.allowed) {
-      return this.fail(
-        429,
-        "MANAGER_RATE_LIMIT_EXCEEDED",
-        `Manager relay rate limit (${this.managerRateLimitMax} actions/window) exceeded.`,
-        managerLimit.retryAfterSec,
-      );
-    }
+      record.actionsExecuted += 1;
+      record.lastNonce = input.nonce;
+      record.lastActionAt = commitNowSec;
 
-    record.actionsExecuted += 1;
-    record.lastNonce = input.nonce;
-    record.lastActionAt = nowSec;
+      const actionName = getActionNameFromBit(validBit);
+      const payloadHash = hashSessionPayloadSync(safePayload);
+      const simulatedTxHash = crypto
+        .createHash("sha256")
+        .update(
+          `goalchain:devnet-relay:v1|${cluster}|${sessionId}|${validBit}|${String(input.nonce)}|${payloadHash}|${commitNowSec}`,
+        )
+        .digest("hex");
 
-    const actionName = getActionNameFromBit(validBit);
-    const payloadHash = hashSessionPayloadSync(safePayload);
-    const simulatedTxHash = crypto
-      .createHash("sha256")
-      .update(
-        `goalchain:devnet-relay:v1|${cluster}|${sessionId}|${validBit}|${String(input.nonce)}|${payloadHash}|${nowSec}`,
-      )
-      .digest("hex");
-
-    return {
-      ok: true,
-      statusCode: 200,
-      sandbox: true,
-      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
-      receipt: {
-        relayId: `rly_${simulatedTxHash.slice(0, 24)}`,
-        sandboxMode: "devnet-simulated-relay",
-        realFundsMoved: false,
-        playCreditsOnly: true,
-        cluster,
-        sessionId,
-        manager: record.grant.manager,
-        sessionKey: record.grant.sessionKey,
-        actionBit: validBit,
-        actionName,
-        nonce: input.nonce,
-        payloadHash,
-        simulatedTxHash,
-        signatureVerified,
-        relayedAt: nowSec,
-      },
-      sessionSummary: {
-        sessionId,
-        actionsExecuted: record.actionsExecuted,
-        maxActions: record.effectiveMaxActions,
-        remainingActions: Math.max(0, record.effectiveMaxActions - record.actionsExecuted),
-        remainingTtlSeconds: getSessionRemainingTtlSeconds(record.grant, nowSec),
-      },
-    };
+      return {
+        ok: true,
+        statusCode: 200,
+        sandbox: true,
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+        receipt: {
+          relayId: `rly_${simulatedTxHash.slice(0, 24)}`,
+          sandboxMode: "devnet-simulated-relay",
+          realFundsMoved: false,
+          playCreditsOnly: true,
+          cluster,
+          sessionId,
+          manager: record.grant.manager,
+          sessionKey: record.grant.sessionKey,
+          actionBit: validBit,
+          actionName,
+          nonce: input.nonce,
+          payloadHash,
+          simulatedTxHash,
+          signatureVerified,
+          relayedAt: commitNowSec,
+        },
+        sessionSummary: {
+          sessionId,
+          actionsExecuted: record.actionsExecuted,
+          maxActions: record.effectiveMaxActions,
+          remainingActions: Math.max(0, record.effectiveMaxActions - record.actionsExecuted),
+          remainingTtlSeconds: getSessionRemainingTtlSeconds(record.grant, commitNowSec),
+        },
+      };
+    });
   }
 
   /**
@@ -839,6 +961,17 @@ export class DevnetSessionRelayer {
   public revokeSession(input: RevokeSessionInput): RelayerResult<RevokeSessionSuccess> {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return this.fail(400, "INVALID_PAYLOAD", "Revoke payload must be a JSON object.");
+    }
+    if (
+      isForbiddenProtoKeyString(input.sessionId) ||
+      isForbiddenProtoKeyString(input.manager) ||
+      containsPrototypePollutionKey(input)
+    ) {
+      return this.fail(
+        400,
+        "PROTOTYPE_POLLUTION_REJECTED",
+        "Prototype-pollution keys (__proto__, constructor, prototype) are forbidden.",
+      );
     }
 
     assertDevnetCluster(input.cluster ?? this.cluster);
@@ -924,6 +1057,13 @@ export class DevnetSessionRelayer {
    * Returns current status, remaining TTL, action counters, and canonical grant metadata.
    */
   public getSessionStatus(sessionId: string): RelayerResult<SessionStatusSuccess> {
+    if (isForbiddenProtoKeyString(sessionId)) {
+      return this.fail(
+        400,
+        "PROTOTYPE_POLLUTION_REJECTED",
+        "Prototype-pollution keys (__proto__, constructor, prototype) are forbidden.",
+      );
+    }
     if (!isValidSessionIdFormat(sessionId)) {
       return this.fail(400, "INVALID_SESSION_ID", "sessionId must match sess_<32-hex>.");
     }
@@ -987,6 +1127,7 @@ export class DevnetSessionRelayer {
   public reset(): void {
     this.sessions.clear();
     this.revocations.clear();
+    this.sessionLocks.clear();
     this.nonceTracker.clear();
     this.sessionRateLimiter.clear();
     this.managerRateLimiter.clear();

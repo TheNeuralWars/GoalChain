@@ -160,13 +160,72 @@ function hexToBytes(hex) {
     }
     return out;
 }
-function constantTimeEqualStrings(a, b) {
-    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) {
+let cachedTimingSafeEqual = undefined;
+function getNodeTimingSafeEqualSync() {
+    if (cachedTimingSafeEqual !== undefined) {
+        return cachedTimingSafeEqual;
+    }
+    try {
+        const g = globalThis;
+        const mod = g.process?.getBuiltinModule?.('node:' + 'crypto');
+        if (mod && typeof mod.timingSafeEqual === 'function') {
+            cachedTimingSafeEqual = mod.timingSafeEqual;
+            return cachedTimingSafeEqual;
+        }
+    }
+    catch {
+        // Non-Node / browser runtime — fall back to pure-TS constant-time path.
+    }
+    return null;
+}
+async function ensureNodeTimingSafeEqualAsync() {
+    const syncFn = getNodeTimingSafeEqualSync();
+    if (syncFn)
+        return syncFn;
+    try {
+        const nodeCryptoSpec = 'node:' + 'crypto';
+        const mod = (await import(/* @vite-ignore */ nodeCryptoSpec));
+        if (mod && typeof mod.timingSafeEqual === 'function') {
+            cachedTimingSafeEqual = mod.timingSafeEqual;
+            return cachedTimingSafeEqual;
+        }
+    }
+    catch {
+        // Browser runtime without node:crypto.
+    }
+    cachedTimingSafeEqual = null;
+    return null;
+}
+/**
+ * Constant-time string comparison backed by `crypto.timingSafeEqual` on Node.js
+ * (comparing 32-byte SHA-256 digests first so length mismatches cannot short-circuit
+ * or throw `RangeError`, then verifying raw byte equality on matched lengths), with a
+ * fixed-iteration XOR fallback in browser environments.
+ */
+export function constantTimeEqualStrings(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') {
         return false;
     }
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) {
-        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    const bytesA = TEXT_ENCODER.encode(a);
+    const bytesB = TEXT_ENCODER.encode(b);
+    const hashA = sha256BytesSync(bytesA);
+    const hashB = sha256BytesSync(bytesB);
+    const tse = getNodeTimingSafeEqualSync();
+    if (tse) {
+        const digestsMatch = tse(hashA, hashB);
+        if (bytesA.byteLength !== bytesB.byteLength) {
+            return false;
+        }
+        return digestsMatch && (bytesA.byteLength === 0 || tse(bytesA, bytesB));
+    }
+    let diff = bytesA.byteLength ^ bytesB.byteLength;
+    for (let i = 0; i < 32; i++) {
+        diff |= hashA[i] ^ hashB[i];
+    }
+    if (bytesA.byteLength === bytesB.byteLength) {
+        for (let i = 0; i < bytesA.byteLength; i++) {
+            diff |= bytesA[i] ^ bytesB[i];
+        }
     }
     return diff === 0;
 }
@@ -257,13 +316,15 @@ export function hashSessionPayloadSync(payload) {
  * - Privileged / admin / authority / transfer / withdrawal bits are impossible by construction.
  */
 export function assertValidGameplayMask(mask) {
-    if (typeof mask !== 'number' || !Number.isInteger(mask) || !Number.isFinite(mask)) {
+    if (typeof mask !== 'number' ||
+        !Number.isFinite(mask) ||
+        !Number.isSafeInteger(mask)) {
         throw new SessionKeyError('INVALID_ACTION_MASK', 'Session action mask must be a finite integer bitmask.', { receivedType: typeof mask });
     }
-    if (mask === 0) {
-        throw new SessionKeyError('INVALID_ACTION_MASK', 'Session action mask must enable at least one gameplay action (mask cannot be 0).', { mask });
+    if (mask <= 0) {
+        throw new SessionKeyError('INVALID_ACTION_MASK', 'Session action mask must be a positive gameplay bitmask (cannot be zero or negative).', { mask });
     }
-    if (mask < 0 || mask > ALLOWED_GAMEPLAY_MASK || (mask & ~ALLOWED_GAMEPLAY_MASK) !== 0) {
+    if (mask > ALLOWED_GAMEPLAY_MASK || (mask & ~ALLOWED_GAMEPLAY_MASK) !== 0) {
         throw new SessionKeyError('INVALID_ACTION_MASK', `Blocked disallowed or privileged action bits in mask 0b${(mask >>> 0).toString(2)} (allowed: 0b${ALLOWED_GAMEPLAY_MASK.toString(2)}).`, { mask, allowedMask: ALLOWED_GAMEPLAY_MASK });
     }
     return mask;
@@ -272,10 +333,12 @@ export function assertValidGameplayMask(mask) {
  * Validates that `actionBit` is exactly ONE valid gameplay bit in `SESSION_ACTION_BITS`.
  */
 export function assertValidSingleActionBit(actionBit) {
-    if (typeof actionBit !== 'number' || !Number.isInteger(actionBit) || !Number.isFinite(actionBit)) {
+    if (typeof actionBit !== 'number' ||
+        !Number.isFinite(actionBit) ||
+        !Number.isSafeInteger(actionBit)) {
         throw new SessionKeyError('INVALID_ACTION_BIT', 'Action bit must be a single valid gameplay action bit.');
     }
-    const isSingleBit = actionBit > 0 && (actionBit & (actionBit - 1)) === 0;
+    const isSingleBit = actionBit > 0 && actionBit <= ALLOWED_GAMEPLAY_MASK && (actionBit & (actionBit - 1)) === 0;
     if (!isSingleBit || (actionBit & ~ALLOWED_GAMEPLAY_MASK) !== 0) {
         throw new SessionKeyError('INVALID_ACTION_BIT', `Blocked unknown or privileged action bit ${actionBit}; only single gameplay bits within 0b${ALLOWED_GAMEPLAY_MASK.toString(2)} are permitted.`, { actionBit, allowedMask: ALLOWED_GAMEPLAY_MASK });
     }
@@ -303,8 +366,10 @@ export function decodeActionMask(mask) {
  * Enforces hard session TTL bounds: `60 <= ttlSeconds <= 86_400` (1 min to 24 hours).
  */
 export function assertValidSessionTtl(ttlSeconds) {
-    if (typeof ttlSeconds !== 'number' || !Number.isInteger(ttlSeconds) || !Number.isFinite(ttlSeconds)) {
-        throw new SessionKeyError('INVALID_TTL', `Session TTL must be an integer between ${MIN_SESSION_TTL_SECONDS} and ${MAX_SESSION_TTL_SECONDS} seconds.`, { ttlSeconds });
+    if (typeof ttlSeconds !== 'number' ||
+        !Number.isFinite(ttlSeconds) ||
+        !Number.isSafeInteger(ttlSeconds)) {
+        throw new SessionKeyError('INVALID_TTL', `Session TTL must be a finite integer between ${MIN_SESSION_TTL_SECONDS} and ${MAX_SESSION_TTL_SECONDS} seconds.`, { ttlSeconds });
     }
     if (ttlSeconds < MIN_SESSION_TTL_SECONDS || ttlSeconds > MAX_SESSION_TTL_SECONDS) {
         throw new SessionKeyError('INVALID_TTL', `Session TTL (${ttlSeconds}s) out of bounds [${MIN_SESSION_TTL_SECONDS}s, ${MAX_SESSION_TTL_SECONDS}s].`, { ttlSeconds, minTtl: MIN_SESSION_TTL_SECONDS, maxTtl: MAX_SESSION_TTL_SECONDS });
@@ -322,9 +387,14 @@ function normalizePubkeyInput(value, fieldName) {
     }
     return validatePublicKey(value, fieldName);
 }
+const MAX_SAFE_ISSUED_AT_SECONDS = Number.MAX_SAFE_INTEGER - MAX_SESSION_TTL_SECONDS;
 function normalizeUnixSeconds(value, fieldName) {
-    if (typeof value !== 'number' || !Number.isInteger(value) || !Number.isFinite(value) || value <= 0) {
-        throw new SessionKeyError('INVALID_TIMESTAMP', `${fieldName} must be a positive Unix timestamp in seconds.`);
+    if (typeof value !== 'number' ||
+        !Number.isFinite(value) ||
+        !Number.isSafeInteger(value) ||
+        value <= 0 ||
+        value > MAX_SAFE_ISSUED_AT_SECONDS) {
+        throw new SessionKeyError('INVALID_TIMESTAMP', `${fieldName} must be a positive safe-integer Unix timestamp in seconds.`);
     }
     return value;
 }
@@ -492,9 +562,34 @@ export function createSessionGrant(input) {
     const programPk = normalizePubkeyInput(input.programId === undefined ? DEFAULT_PROGRAM_ID_BASE58 : input.programId, 'programId');
     const actionMask = assertValidGameplayMask(input.actionMask === undefined ? ALLOWED_GAMEPLAY_MASK : input.actionMask);
     const allowedActions = decodeActionMask(actionMask);
-    const ttlSeconds = assertValidSessionTtl(input.ttlSeconds === undefined ? DEFAULT_SESSION_TTL_SECONDS : input.ttlSeconds);
     const issuedAt = normalizeUnixSeconds(input.issuedAt === undefined ? Math.floor(Date.now() / 1000) : input.issuedAt, 'issuedAt');
-    const expiresAt = issuedAt + ttlSeconds;
+    let ttlSeconds;
+    let expiresAt;
+    if (input.expiresAt !== undefined) {
+        expiresAt = normalizeUnixSeconds(input.expiresAt, 'expiresAt');
+        if (expiresAt <= issuedAt) {
+            throw new SessionKeyError('INVALID_TIMESTAMP', 'expiresAt must be strictly greater than issuedAt (backward drift rejected).');
+        }
+        const span = expiresAt - issuedAt;
+        assertValidSessionTtl(span);
+        if (input.ttlSeconds !== undefined) {
+            const explicitTtl = assertValidSessionTtl(input.ttlSeconds);
+            if (explicitTtl !== span) {
+                throw new SessionKeyError('INVALID_TTL', `ttlSeconds (${explicitTtl}s) does not match expiresAt - issuedAt (${span}s).`);
+            }
+        }
+        ttlSeconds = span;
+    }
+    else {
+        ttlSeconds = assertValidSessionTtl(input.ttlSeconds === undefined ? DEFAULT_SESSION_TTL_SECONDS : input.ttlSeconds);
+        expiresAt = issuedAt + ttlSeconds;
+    }
+    if (!Number.isSafeInteger(expiresAt) ||
+        expiresAt <= issuedAt ||
+        expiresAt - issuedAt > MAX_SESSION_TTL_SECONDS ||
+        expiresAt - issuedAt !== ttlSeconds) {
+        throw new SessionKeyError('INVALID_TIMESTAMP', 'Session grant issuedAt/expiresAt bounds violated.');
+    }
     const maxActions = normalizeMaxActions(input.maxActions);
     const pdaInfo = deriveSessionGrantPda(managerPk, sessionPk, programPk);
     const baseFields = {
@@ -577,6 +672,7 @@ export async function verifySessionGrantSignature(grant, verifier) {
         if (!HEX_64_RE.test(grant.signature))
             return false;
         try {
+            await ensureNodeTimingSafeEqualAsync();
             const expected = hmacSha256HexSync(canonical, verifier.secret);
             return constantTimeEqualStrings(expected, grant.signature.toLowerCase());
         }
@@ -599,26 +695,34 @@ export function isSessionExpired(grant, nowSec = Math.floor(Date.now() / 1000)) 
         return true;
     if (typeof nowSec !== 'number' ||
         !Number.isFinite(nowSec) ||
+        nowSec <= 0 ||
         typeof grant.issuedAt !== 'number' ||
-        !Number.isInteger(grant.issuedAt) ||
+        !Number.isSafeInteger(grant.issuedAt) ||
+        grant.issuedAt <= 0 ||
         typeof grant.expiresAt !== 'number' ||
-        !Number.isInteger(grant.expiresAt)) {
+        !Number.isSafeInteger(grant.expiresAt) ||
+        grant.expiresAt <= grant.issuedAt) {
         return true;
     }
     const ttl = grant.expiresAt - grant.issuedAt;
     if (ttl < MIN_SESSION_TTL_SECONDS || ttl > MAX_SESSION_TTL_SECONDS) {
         return true;
     }
+    // Reject backward clock drift (`nowSec < issuedAt`) which would otherwise extend
+    // effective lifetime past `MAX_SESSION_TTL_SECONDS`.
+    if (nowSec < grant.issuedAt) {
+        return true;
+    }
     return nowSec >= grant.expiresAt;
 }
 /**
- * Returns remaining TTL in whole seconds (`0` when expired or revoked).
+ * Returns remaining TTL in whole seconds (`0` when expired, backward-drifted, or revoked).
  */
 export function getSessionRemainingTtlSeconds(grant, nowSec = Math.floor(Date.now() / 1000)) {
     if (!grant || grant.revoked || isSessionExpired(grant, nowSec)) {
         return 0;
     }
-    return Math.max(0, Math.floor(grant.expiresAt - nowSec));
+    return Math.min(MAX_SESSION_TTL_SECONDS, Math.max(0, Math.floor(grant.expiresAt - nowSec)));
 }
 /**
  * Pure check whether a grant authorizes a single gameplay action bit right now.
@@ -653,9 +757,12 @@ export function revokeSessionGrant(grant, reason = 'user_revoked', nowSec = Math
     const safeReason = typeof reason === 'string' && reason.trim().length > 0
         ? reason.trim().slice(0, 128)
         : 'user_revoked';
-    const revokedAt = typeof nowSec === 'number' && Number.isFinite(nowSec) && nowSec > 0
+    const rawRevokedAt = typeof nowSec === 'number' && Number.isFinite(nowSec) && nowSec > 0
         ? Math.floor(nowSec)
         : Math.floor(Date.now() / 1000);
+    const revokedAt = typeof grant.issuedAt === 'number' && Number.isSafeInteger(grant.issuedAt) && rawRevokedAt < grant.issuedAt
+        ? grant.issuedAt
+        : rawRevokedAt;
     return Object.freeze({
         ...grant,
         revoked: true,
@@ -729,10 +836,10 @@ export function validateSessionGrant(grant, options = {}) {
         return fail('invalid_action_mask', err instanceof Error ? err.message : String(err));
     }
     if (typeof g.issuedAt !== 'number' ||
-        !Number.isInteger(g.issuedAt) ||
+        !Number.isSafeInteger(g.issuedAt) ||
         g.issuedAt <= 0 ||
         typeof g.expiresAt !== 'number' ||
-        !Number.isInteger(g.expiresAt) ||
+        !Number.isSafeInteger(g.expiresAt) ||
         g.expiresAt <= g.issuedAt) {
         return fail('invalid_ttl', 'Session grant issuedAt/expiresAt timestamps are invalid.');
     }
@@ -780,6 +887,12 @@ export function validateSessionGrant(grant, options = {}) {
         return fail('invalid_shape', 'Session grant revoked flag must be boolean.');
     }
     const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+    if (typeof nowSec !== 'number' || !Number.isFinite(nowSec) || nowSec <= 0) {
+        return fail('invalid_ttl', 'Evaluation timestamp nowSec must be a positive finite number.');
+    }
+    if (nowSec < g.issuedAt || g.expiresAt - nowSec > MAX_SESSION_TTL_SECONDS) {
+        return fail('invalid_ttl', 'Session grant timestamp drifted backward or remaining lifetime exceeds MAX_SESSION_TTL_SECONDS.');
+    }
     if (isSessionExpired({ issuedAt: g.issuedAt, expiresAt: g.expiresAt }, nowSec)) {
         return fail('expired', 'Session grant has expired.');
     }
@@ -812,7 +925,7 @@ export function validateSessionGrant(grant, options = {}) {
     return Object.freeze({
         valid: true,
         reason: 'valid',
-        remainingTtlSeconds: Math.max(0, Math.floor(g.expiresAt - nowSec)),
+        remainingTtlSeconds: Math.min(MAX_SESSION_TTL_SECONDS, Math.max(0, Math.floor(g.expiresAt - nowSec))),
         allowedActions,
     });
 }
@@ -820,6 +933,9 @@ export function validateSessionGrant(grant, options = {}) {
 export function createActionEnvelope(input) {
     const { grant, actionBit, nonce, payload, hmacSecret } = input;
     const issuedAt = normalizeUnixSeconds(input.issuedAt === undefined ? Math.floor(Date.now() / 1000) : input.issuedAt, 'issuedAt');
+    if (grant && typeof grant === 'object' && typeof grant.issuedAt === 'number' && issuedAt < grant.issuedAt) {
+        throw new SessionKeyError('INVALID_TIMESTAMP', 'Action envelope issuedAt cannot precede session grant issuedAt.');
+    }
     const validBit = assertValidSingleActionBit(actionBit);
     if (!canExecuteAction(grant, validBit, issuedAt)) {
         throw new SessionKeyError('ACTION_NOT_PERMITTED', `Session ${grant?.sessionId ?? '<unknown>'} cannot execute action bit ${validBit}.`);
@@ -870,6 +986,13 @@ export async function verifyActionEnvelope(envelope, grant, verifier, nowSec = M
         envelope.sessionKey !== grant.sessionKey) {
         return false;
     }
+    if (typeof envelope.issuedAt !== 'number' ||
+        !Number.isSafeInteger(envelope.issuedAt) ||
+        envelope.issuedAt < grant.issuedAt ||
+        envelope.issuedAt >= grant.expiresAt ||
+        envelope.issuedAt > nowSec) {
+        return false;
+    }
     if (!canExecuteAction(grant, envelope.actionBit, nowSec)) {
         return false;
     }
@@ -887,6 +1010,7 @@ export async function verifyActionEnvelope(envelope, grant, verifier, nowSec = M
         if (!HEX_64_RE.test(envelope.signature))
             return false;
         try {
+            await ensureNodeTimingSafeEqualAsync();
             const expected = hmacSha256HexSync(canonical, verifier.secret);
             return constantTimeEqualStrings(expected, envelope.signature.toLowerCase());
         }

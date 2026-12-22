@@ -82,6 +82,7 @@ export interface CreateSessionGrantInput {
     rpcUrl?: string;
     programId?: string | PublicKey;
     issuedAt?: number;
+    expiresAt?: number;
     maxActions?: number;
     hmacSecret?: string | Uint8Array;
     signatureScheme?: SessionSignatureScheme;
@@ -146,6 +147,13 @@ export interface NonceConsumeResult {
     readonly seenCount: number;
 }
 /**
+ * Constant-time string comparison backed by `crypto.timingSafeEqual` on Node.js
+ * (comparing 32-byte SHA-256 digests first so length mismatches cannot short-circuit
+ * or throw `RangeError`, then verifying raw byte equality on matched lengths), with a
+ * fixed-iteration XOR fallback in browser environments.
+ */
+export declare function constantTimeEqualStrings(a: string, b: string): boolean;
+/**
  * Synchronous, zero-dependency HMAC-SHA256 hex digest (works identically in Browser and Node).
  */
 export declare function hmacSha256HexSync(message: string | Uint8Array, secret: string | Uint8Array): string;
@@ -203,7 +211,7 @@ export declare function verifySessionGrantSignature(grant: SessionGrant, verifie
  */
 export declare function isSessionExpired(grant: Pick<SessionGrant, 'issuedAt' | 'expiresAt'>, nowSec?: number): boolean;
 /**
- * Returns remaining TTL in whole seconds (`0` when expired or revoked).
+ * Returns remaining TTL in whole seconds (`0` when expired, backward-drifted, or revoked).
  */
 export declare function getSessionRemainingTtlSeconds(grant: Pick<SessionGrant, 'issuedAt' | 'expiresAt' | 'revoked'>, nowSec?: number): number;
 /**

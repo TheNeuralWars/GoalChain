@@ -90,3 +90,11 @@ TypeScript compilation (`./node_modules/.bin/tsc` in `goalchain-sdk` and `goalch
 | `node --test goalchain_api/tests/api.test.mjs` | **15** | **15** | **0** | `DevnetSessionRelayer` unit tests (mainnet rejection, TTL, bitmask, forged signature fail-closed, anti-replay, rate limits, action caps, revocation) + Express HTTP integration across all 4 `/api/devnet/session/*` endpoints, plus existing API security/Copilot tests. |
 | `node --test goalchain_webapp/tests/webapp.test.mjs` | **12** | **12** | **0** | `ArcadeSessionManager` `<15s` 1-click guest bootstrap, honest HUD badge, TTL helpers, mainnet `DevnetGuardrailError`, TTL/bitmask enforcement, signing, and safe `revokeAndWipe`, plus existing SimEngine/Proof-of-Matchday tests. |
 | **Combined Total** | **48** | **48** | **0** | **100% green** (mock/in-memory simulated relay; no mainnet or live RPC writes). |
+
+---
+
+## 5. Cross-Account Peer-Review Hardening (`REVIEW: approved`)
+- **Gate Verdict:** `REVIEW: approved` (2026-12-22, cross-account security hardening pass; no commit/merge to `main`, Devnet sandbox only).
+- **SDK Hardening (`goalchain-sdk/src/sessionKey.ts`):** Enforced strict finite safe-integer positive bounds on `actionMask`/`ttlSeconds`, blocked backward `issuedAt`/`expiresAt`/`nowSec` drift and `> MAX_SESSION_TTL_SECONDS` lifetimes, and wired `constantTimeEqualStrings()` to `crypto.timingSafeEqual` (32-byte digest + raw-byte check) closing HMAC timing side channels.
+- **Relayer Hardening (`goalchain_api/src/services/devnetRelayer.ts`):** Added per-session FIFO lock serialization (`withSessionLock`) for strict monotonic/replay nonce rejection across rapid concurrent bursts, recursive rejection of `__proto__`/`constructor`/`prototype` across `sessionId`/`manager`/payloads (`400 PROTOTYPE_POLLUTION_REJECTED`), and atomic post-await revocation checks + persistent bounded tombstones preventing re-grant or replay of revoked `sessionId`s (`403 SESSION_REVOKED`).
+- **Verification:** Rebuilt `goalchain-sdk` & `goalchain_api` (`tsc`) and typechecked `goalchain_webapp` (`tsc --noEmit`); all 3 test suites pass 100% green (**51/51**: SDK **22/22**, API **17/17**, Webapp **12/12**).

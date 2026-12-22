@@ -70,6 +70,7 @@ import {
   createActionEnvelope,
   signActionEnvelope,
   verifyActionEnvelope,
+  constantTimeEqualStrings,
 } from '../dist/index.js';
 
 test('SDK exports valid PROGRAM_ID, SEEDS, and IDL aligned to devnet program', () => {
@@ -1359,4 +1360,88 @@ test('SessionKey Ed25519 & HMAC signing, action permissions, revocation, and non
   assert.equal(tracker.consume(edGrant.sessionId, 'str-1').reason, 'nonce_replay');
   assert.equal(tracker.consume(edGrant.sessionId, 'str-2').accepted, true);
   assert.equal(tracker.consume(edGrant.sessionId, 'str-3').reason, 'nonce_capacity_exceeded');
+});
+
+test('Peer-review hardening (SDK): non-integer/negative/NaN/Infinity mask & TTL, backward timestamp drift, and timingSafeEqual HMAC checks', async () => {
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+  const nowSec = 1_800_000_000;
+  const hmacSecret = 'peer-review-constant-time-secret';
+
+  // 1. Non-integer / negative / NaN / ±Infinity actionMask & ttlSeconds rejected
+  for (const badMask of [-0, -1, -15, 1.25, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(
+      () => assertValidGameplayMask(badMask),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+    );
+    assert.throws(
+      () => assertValidSingleActionBit(badMask),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_BIT',
+    );
+  }
+  for (const badTtl of [-0, -60, 60.1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(
+      () => assertValidSessionTtl(badTtl),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
+    );
+  }
+
+  // 2. issuedAt/expiresAt cannot drift backward or exceed MAX_SESSION_TTL_SECONDS
+  assert.throws(
+    () => createSessionGrant({ manager: managerKp.publicKey, sessionKey: sessionKp.publicKey, issuedAt: nowSec, expiresAt: nowSec - 10 }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TIMESTAMP',
+  );
+  assert.throws(
+    () => createSessionGrant({ manager: managerKp.publicKey, sessionKey: sessionKp.publicKey, issuedAt: nowSec, expiresAt: nowSec }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TIMESTAMP',
+  );
+  assert.throws(
+    () =>
+      createSessionGrant({
+        manager: managerKp.publicKey,
+        sessionKey: sessionKp.publicKey,
+        issuedAt: nowSec,
+        expiresAt: nowSec + MAX_SESSION_TTL_SECONDS + 1,
+      }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
+  );
+  assert.throws(
+    () =>
+      createSessionGrant({
+        manager: managerKp.publicKey,
+        sessionKey: sessionKp.publicKey,
+        issuedAt: Number.MAX_SAFE_INTEGER,
+        ttlSeconds: 60,
+      }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TIMESTAMP',
+  );
+
+  const grant = createSessionGrant({
+    manager: managerKp.publicKey,
+    sessionKey: sessionKp.publicKey,
+    actionMask: ALLOWED_GAMEPLAY_MASK,
+    ttlSeconds: MAX_SESSION_TTL_SECONDS,
+    issuedAt: nowSec,
+    hmacSecret,
+  });
+  // Backward clock drift (nowSec < grant.issuedAt) must fail closed & never yield remaining > MAX_SESSION_TTL_SECONDS
+  assert.equal(isSessionExpired(grant, nowSec - 1), true);
+  assert.equal(getSessionRemainingTtlSeconds(grant, nowSec - 100), 0);
+  assert.equal(canExecuteAction(grant, SESSION_ACTION_BITS.FEED_POTION, nowSec - 1), false);
+  assert.equal(validateSessionGrant(grant, { nowSec: nowSec - 1, hmacSecret }).valid, false);
+  assert.equal(validateSessionGrant(grant, { nowSec: nowSec - 1, hmacSecret }).reason, 'invalid_ttl');
+  assert.throws(
+    () => createActionEnvelope({ grant, actionBit: SESSION_ACTION_BITS.FEED_POTION, nonce: 1, issuedAt: nowSec - 5 }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TIMESTAMP',
+  );
+
+  // 3. Constant-time comparison (crypto.timingSafeEqual) handles equal, mismatched, and differing-length signatures safely
+  assert.equal(constantTimeEqualStrings(grant.signature, grant.signature), true);
+  assert.equal(constantTimeEqualStrings(grant.signature, '0'.repeat(64)), false);
+  assert.equal(constantTimeEqualStrings(grant.signature, 'short'), false);
+  assert.equal(constantTimeEqualStrings(grant.signature, null), false);
+  assert.equal(await verifySessionGrantSignature(grant, { scheme: 'hmac-sha256', secret: hmacSecret }), true);
+  const flipped = `${grant.signature.slice(0, 63)}${grant.signature[63] === '0' ? '1' : '0'}`;
+  assert.equal(await verifySessionGrantSignature({ ...grant, signature: flipped }, { scheme: 'hmac-sha256', secret: hmacSecret }), false);
+  assert.equal(validateSessionGrant({ ...grant, signature: 'abc' }, { nowSec, hmacSecret }).reason, 'invalid_signature');
 });

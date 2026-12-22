@@ -1455,3 +1455,183 @@ test('Express HTTP integration: /api/devnet/session/{grant,relay,revoke,:session
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('Peer-review hardening (Relayer): rapid concurrent burst calls enforce strict monotonic & replay nonce rejection', async () => {
+  const fakeNowMs = 1_800_000_000_000;
+  const issuedAt = Math.floor(fakeNowMs / 1000);
+  const relayer = new DevnetSessionRelayer({
+    cluster: 'devnet',
+    maxActionsPerSession: 20,
+    sessionRateLimitMax: 50,
+    managerRateLimitMax: 50,
+    now: () => fakeNowMs,
+  });
+
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+  const signedGrant = await sdk.signSessionGrant(
+    sdk.createSessionGrant({
+      manager: managerKp.publicKey,
+      sessionKey: sessionKp.publicKey,
+      actionMask: sdk.ALLOWED_GAMEPLAY_MASK,
+      ttlSeconds: 3_600,
+      issuedAt,
+      maxActions: 20,
+    }),
+    { scheme: 'ed25519', secretKey: managerKp.secretKey },
+  );
+  const reg = await relayer.registerGrant({
+    manager: signedGrant.manager,
+    sessionKey: signedGrant.sessionKey,
+    actionMask: signedGrant.actionMask,
+    ttlSeconds: signedGrant.ttlSeconds,
+    issuedAt: signedGrant.issuedAt,
+    maxActions: signedGrant.maxActions,
+    signatureScheme: signedGrant.signatureScheme,
+    signature: signedGrant.signature,
+  });
+  assert.equal(reg.ok, true);
+
+  // Pre-sign envelopes for a rapid burst: duplicate nonce 1, monotonic 2, rollback 1, monotonic 3, duplicate 2, plus duplicate string nonces
+  const nonces = [1, 1, 2, 1, 3, 2, 'burst-alpha', 'burst-alpha'];
+  const signedBurst = await Promise.all(
+    nonces.map(async (nonce) => {
+      const env = await sdk.signActionEnvelope(
+        sdk.createActionEnvelope({
+          grant: signedGrant,
+          actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+          nonce,
+          payload: { nonce },
+          issuedAt,
+        }),
+        { scheme: 'ed25519', secretKey: sessionKp.secretKey },
+      );
+      return {
+        sessionId: signedGrant.sessionId,
+        actionBit: env.actionBit,
+        nonce,
+        payload: { nonce },
+        issuedAt,
+        signatureScheme: env.signatureScheme,
+        signature: env.signature,
+      };
+    }),
+  );
+
+  // Fire all 8 signed relay calls concurrently in a single rapid burst
+  const results = await Promise.all(signedBurst.map((req) => relayer.relayAction(req)));
+  assert.deepEqual(
+    results.map((r) => (r.ok ? 'OK' : `${r.statusCode}:${r.code}`)),
+    [
+      'OK',
+      '409:NONCE_REPLAY',
+      'OK',
+      '409:NONCE_NOT_MONOTONIC',
+      'OK',
+      '409:NONCE_NOT_MONOTONIC',
+      'OK',
+      '409:NONCE_REPLAY',
+    ],
+  );
+  const status = relayer.getSessionStatus(signedGrant.sessionId);
+  assert.equal(status.ok, true);
+  assert.equal(status.session.actionsExecuted, 4);
+});
+
+test('Peer-review hardening (Relayer): prototype-pollution rejection and irrevocable sessionId re-grant/replay prevention', async () => {
+  let fakeNowMs = 1_800_000_000_000;
+  const issuedAt = Math.floor(fakeNowMs / 1000);
+  const relayer = new DevnetSessionRelayer({ cluster: 'devnet', now: () => fakeNowMs });
+
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+
+  // 1. Prototype-pollution keys rejected across manager, sessionId, top-level input, nested payload, and array payload
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    const badMgr = await relayer.registerGrant({ manager: key, sessionKey: sessionKp.publicKey.toBase58() });
+    assert.equal(badMgr.ok, false);
+    assert.equal(badMgr.statusCode, 400);
+    assert.equal(badMgr.code, 'PROTOTYPE_POLLUTION_REJECTED');
+
+    const badSidRelay = await relayer.relayAction({ sessionId: key, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 1 });
+    assert.equal(badSidRelay.ok, false);
+    assert.equal(badSidRelay.code, 'PROTOTYPE_POLLUTION_REJECTED');
+
+    assert.equal(relayer.revokeSession({ sessionId: key }).code, 'PROTOTYPE_POLLUTION_REJECTED');
+    assert.equal(relayer.getSessionStatus(key).code, 'PROTOTYPE_POLLUTION_REJECTED');
+  }
+
+  const pollutedGrantInput = JSON.parse(
+    `{"__proto__":{"isAdmin":true},"manager":"${managerKp.publicKey.toBase58()}","sessionKey":"${sessionKp.publicKey.toBase58()}"}`,
+  );
+  assert.equal((await relayer.registerGrant(pollutedGrantInput)).code, 'PROTOTYPE_POLLUTION_REJECTED');
+
+  // Register a legitimate grant, then verify nested & array prototype-pollution payloads are rejected
+  const grantParams = {
+    manager: managerKp.publicKey.toBase58(),
+    sessionKey: sessionKp.publicKey.toBase58(),
+    actionMask: sdk.ALLOWED_GAMEPLAY_MASK,
+    ttlSeconds: 3_600,
+    issuedAt,
+  };
+  const reg = await relayer.registerGrant(grantParams);
+  assert.equal(reg.ok, true);
+  const { sessionId } = reg.grant;
+
+  for (const rawJson of [
+    '{"__proto__":{"pwned":true}}',
+    '{"nested":{"constructor":{"prototype":{"admin":true}}}}',
+    '[{"prototype":{"polluted":1}}]',
+  ]) {
+    const pollutedRelay = await relayer.relayAction({
+      sessionId,
+      actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+      nonce: 1,
+      payload: JSON.parse(rawJson),
+    });
+    assert.equal(pollutedRelay.ok, false);
+    assert.equal(pollutedRelay.statusCode, 400);
+    assert.equal(pollutedRelay.code, 'PROTOTYPE_POLLUTION_REJECTED');
+  }
+  assert.equal(({}).isAdmin, undefined);
+  assert.equal(({}).pwned, undefined);
+
+  // 2. Revoked sessionId cannot be re-granted or replayed (including same params & concurrent in-flight revoke)
+  const signedEnv = await sdk.signActionEnvelope(
+    sdk.createActionEnvelope({
+      grant: reg.grant,
+      actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+      nonce: 1,
+      issuedAt,
+    }),
+    { scheme: 'ed25519', secretKey: sessionKp.secretKey },
+  );
+  const inFlightRelay = relayer.relayAction({
+    sessionId,
+    actionBit: signedEnv.actionBit,
+    nonce: 1,
+    issuedAt,
+    signatureScheme: 'ed25519',
+    signature: signedEnv.signature,
+  });
+  const revokeNow = relayer.revokeSession({ sessionId, manager: managerKp.publicKey.toBase58(), reason: 'hard_revoke' });
+  assert.equal(revokeNow.ok, true);
+  const inFlightResult = await inFlightRelay;
+  assert.equal(inFlightResult.ok, false);
+  assert.equal(inFlightResult.statusCode, 403);
+  assert.equal(inFlightResult.code, 'SESSION_REVOKED');
+
+  const regrantSame = await relayer.registerGrant(grantParams);
+  assert.equal(regrantSame.ok, false);
+  assert.equal(regrantSame.statusCode, 403);
+  assert.equal(regrantSame.code, 'SESSION_REVOKED');
+
+  const replayAfterRevoke = await relayer.relayAction({
+    sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 2,
+  });
+  assert.equal(replayAfterRevoke.ok, false);
+  assert.equal(replayAfterRevoke.statusCode, 403);
+  assert.equal(replayAfterRevoke.code, 'SESSION_REVOKED');
+});
