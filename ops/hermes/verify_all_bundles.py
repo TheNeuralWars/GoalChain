@@ -460,8 +460,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalchain-devnet-20261222",
         "merge_order": 3,
         "domain": "goalchain",
-        "verified_head_sha": "fedc3b90",
-        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Milestone-Escrow, Hardened Audit-Chain, Hardened Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
+        "verified_head_sha": "48c0640b",
+        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Hardened Milestone-Escrow, Hardened Audit-Chain, Hardened Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
         "checks": (
             _check_spec(
                 "tests-goalchain-core",
@@ -481,7 +481,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-goalchain-extended",
-                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene, Hardened Leaderboard Replay Verifier & Milestone Escrow Verifier Node tests (54 tests)",
+                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene, Hardened Leaderboard Replay Verifier & Hardened Milestone Escrow Verifier Node tests (60 tests)",
                 "unit_tests",
                 (
                     "node",

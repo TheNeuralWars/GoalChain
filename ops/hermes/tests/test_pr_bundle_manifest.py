@@ -89,17 +89,17 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 673)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 679)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
         self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "352d03ea")
         self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "4308167e")
-        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "fedc3b90")
+        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "48c0640b")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
         self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 275)
         self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 194)
-        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 145)
+        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 151)
         self.assertEqual(pr_by_id["peer-qa-relay"]["test_counts"]["total"], 59)
         for pr in prs:
             self.assertEqual(
@@ -107,7 +107,7 @@ class TestPrBundleManifest(unittest.TestCase):
                 pr["test_counts"]["total"],
                 msg=f"Suite sum mismatch for {pr['bundle_id']}",
             )
-        for sha in ("352d03ea", "4308167e", "fedc3b90"):
+        for sha in ("352d03ea", "4308167e", "48c0640b"):
             self.assertIn(sha, markdown)
         site_suites = {s["file"]: s["count"] for s in pr_by_id["goalworld-site"]["test_counts"]["suites"]}
         film_suites = {s["file"]: s["count"] for s in pr_by_id["film-pipeline"]["test_counts"]["suites"]}
@@ -126,7 +126,7 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(gc_suites["goalchain-sdk/tests/questDagVerifier.test.mjs"], 9)
         self.assertEqual(gc_suites["goalchain-sdk/tests/auditChainVerifier.test.mjs"], 9)
         self.assertEqual(gc_suites["tests/test_goalchain_leaderboard_verifier.mjs"], 11)
-        self.assertEqual(gc_suites["goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs"], 7)
+        self.assertEqual(gc_suites["goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs"], 13)
         for recent_suite in (
             "goalworld_site/tools/tests/test_universe_canon_explorer.py",
             "goalworld_site/tools/tests/test_universe_glossary_and_timeline.py",

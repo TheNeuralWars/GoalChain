@@ -430,7 +430,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "goalchain-devnet": {
         "kind": "consolidated_bundle",
         "merge_order": 3,
-        "head_sha": "fedc3b90",
+        "head_sha": "48c0640b",
         "pr_title": "feat(goalchain): consolidate Devnet Arcade Sandbox, Proof-of-Matchday & Ephemeral Session Keys (2026-12-22)",
         "merge_rationale": (
             "Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from "
@@ -452,16 +452,19 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/"
             "prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, "
             "strict devnet-only & zero-investment fail-closed guards), "
-            "the deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier "
-            "(`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt "
-            "`goalchain-sdk/dist/`: devnet-only & zero-investment/zero-token-sale guards, monotonic "
-            "`pending -> verified -> claimed | expired` state machine, idempotency keys & duplicate-claim "
-            "replay rejection, strict 64-hex/Base58 pubkey/timestamp/u64/TOCTOU/Proxy/prototype-pollution "
-            "guards, deterministic canonical digest), "
+            "the cross-account peer-review hardened deterministic offline-testable Devnet Milestone Escrow "
+            "State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in "
+            "`index.ts`, rebuilt `goalchain-sdk/dist/`: devnet-only & zero-investment/zero-token-sale guards, "
+            "monotonic `pending -> verified -> claimed | expired` state machine, case-insensitive idempotency "
+            "replay & global high-water-mark timestamp rollback protection, cross-transition consistency, "
+            "TOCTOU/Proxy/exotic built-ins/array-index getters/non-enumerable properties, Cherokee/"
+            "negative-squared/Unicode-tag/FVS/interlinear homoglyph & non-ASCII cluster/state/policy spoofing, "
+            "obfuscated prototype-pollution keys, strict hex/Base58/u64 & lone-surrogate sanitization, and "
+            "deterministic canonical digest fallback), "
             "and Devnet-only guardrails."
         ),
         "summary": (
-            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`fedc3b90`) across SDK, API, "
+            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`48c0640b`) across SDK, API, "
             "and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp "
             "E2E/i18n/a11y audit fixes (0 a11y/i18n/E2E findings), deterministic SHA-256 Proof-of-Matchday "
             "verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade "
@@ -491,16 +494,20 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "`goalchain-sdk/dist/`: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain "
             "continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt "
             "u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, and strict devnet-only & "
-            "zero-investment fail-closed guards), and the deterministic offline-testable Devnet "
-            "Milestone Escrow State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, "
-            "exported in `index.ts`, rebuilt `goalchain-sdk/dist/`: devnet-only & zero-investment/"
-            "zero-token-sale guards, monotonic `pending -> verified -> claimed | expired` state machine, "
-            "idempotency keys & duplicate-claim replay rejection, strict 64-hex/Base58 pubkey/timestamp/"
-            "u64/TOCTOU/Proxy/prototype-pollution guards, and deterministic canonical digest), "
-            "all 12 Node suites green (145 verified Node tests across core 91 across 7 suites [SDK, "
-            "Season Snapshot, Quest-DAG, Hardened Audit-Chain, API, Webapp, Arcade E2E] + extended 54 "
+            "zero-investment fail-closed guards), and the cross-account peer-review hardened "
+            "deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier "
+            "(`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt "
+            "`goalchain-sdk/dist/`: devnet-only & zero-investment/zero-token-sale guards, monotonic "
+            "`pending -> verified -> claimed | expired` state machine, case-insensitive idempotency "
+            "replay & global high-water-mark timestamp rollback protection, cross-transition consistency, "
+            "TOCTOU/Proxy/exotic built-ins/array-index getters/non-enumerable properties, Cherokee/"
+            "negative-squared/Unicode-tag/FVS/interlinear homoglyph & non-ASCII cluster/state/policy "
+            "spoofing, obfuscated prototype-pollution keys, strict hex/Base58/u64 & lone-surrogate "
+            "sanitization, and deterministic canonical digest fallback), "
+            "all 12 Node suites green (151 verified Node tests across core 91 across 7 suites [SDK, "
+            "Season Snapshot, Quest-DAG, Hardened Audit-Chain, API, Webapp, Arcade E2E] + extended 60 "
             "across 5 suites [a11y/i18n, chaos, Devnet hygiene, 11/11 Leaderboard Replay Verifier, "
-            "7/7 Milestone Escrow Verifier]) plus 7/7 unified CI gates and unified offline Devnet "
+            "13/13 Hardened Milestone Escrow Verifier]) plus 7/7 unified CI gates and unified offline Devnet "
             "Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
         ),
         "included_branches": (
@@ -527,7 +534,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             {
                 "label": (
                     "Run Webapp a11y/i18n, Chaos Harness, Devnet Hygiene, "
-                    "Leaderboard Replay Verifier & Milestone Escrow Verifier Node tests (54 tests)"
+                    "Leaderboard Replay Verifier & Hardened Milestone Escrow Verifier Node tests (60 tests)"
                 ),
                 "command": (
                     "node --test goalchain_webapp/tests/webapp_a11y_i18n_e2e.test.mjs "
@@ -545,7 +552,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 145,
+            "total": 151,
             "runner": (
                 "node --test goalchain-sdk/tests/sdk.test.mjs goalchain-sdk/tests/seasonSnapshot.test.mjs "
                 "goalchain-sdk/tests/questDagVerifier.test.mjs goalchain-sdk/tests/auditChainVerifier.test.mjs "
@@ -567,11 +574,11 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "tests/test_goalchain_chaos_harness.mjs", "count": 16},
                 {"file": "tests/test_goalchain_devnet_hygiene.mjs", "count": 9},
                 {"file": "tests/test_goalchain_leaderboard_verifier.mjs", "count": 11},
-                {"file": "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs", "count": 7},
+                {"file": "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs", "count": 13},
             ),
         },
         "checklist": (
-            "Verified head `fedc3b90`: Devnet-only; includes deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs` [7 tests]: devnet-only & zero-investment/zero-token-sale guards, monotonic `pending -> verified -> claimed | expired` state machine, idempotency keys & duplicate-claim replay rejection, strict 64-hex/Base58 pubkey/timestamp/u64/TOCTOU/Proxy/prototype-pollution guards, deterministic canonical digest), cross-account peer-review hardened pure offline-testable Deterministic Devnet Event-Log & Audit-Trail Hash-Chain Verifier (`goalchain-sdk/src/auditChainVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/auditChainVerifier.test.mjs` [9 tests]: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened pure offline-testable Deterministic Devnet Quest-DAG & Milestone Unlock Verifier (`goalchain-sdk/src/questDagVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/questDagVerifier.test.mjs` [9 tests]: cycle detection, diamond & disconnected DAG deterministic validation, prerequisite-proof verification, idempotent replay protection, TOCTOU getter/Symbol/ZWSP-proto rejection, Armenian/small-cap homoglyph parity, BigInt u64 hardening, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/seasonSnapshot.test.mjs` [5 tests]: canonical JSON + odd-leaf domain-separated Merkle roots & proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema versioning, TOCTOU getter/Symbol/ZWSP-proto rejection & BigInt bounds hardening, strict devnet-only & zero-investment/zero-yield fail-closed guards), cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary), and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 12 Node suites green (`145` Node tests: core 91 across 7 suites + extended 54 across 5 suites + `7/7` unified CI gates + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
+            "Verified head `48c0640b`: Devnet-only; includes cross-account peer-review hardened deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs` [13 tests, including 6 targeted peer-review regression tests]: devnet-only & zero-investment/zero-token-sale guards, monotonic `pending -> verified -> claimed | expired` state machine, case-insensitive idempotency replay & global high-water-mark timestamp rollback protection, cross-transition consistency, TOCTOU/Proxy/exotic built-ins/array-index getters/non-enumerable properties, Cherokee/negative-squared/Unicode-tag/FVS/interlinear homoglyph & non-ASCII cluster/state/policy spoofing, obfuscated prototype-pollution keys, strict hex/Base58/u64 & lone-surrogate sanitization, deterministic canonical digest fallback), cross-account peer-review hardened pure offline-testable Deterministic Devnet Event-Log & Audit-Trail Hash-Chain Verifier (`goalchain-sdk/src/auditChainVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/auditChainVerifier.test.mjs` [9 tests]: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened pure offline-testable Deterministic Devnet Quest-DAG & Milestone Unlock Verifier (`goalchain-sdk/src/questDagVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/questDagVerifier.test.mjs` [9 tests]: cycle detection, diamond & disconnected DAG deterministic validation, prerequisite-proof verification, idempotent replay protection, TOCTOU getter/Symbol/ZWSP-proto rejection, Armenian/small-cap homoglyph parity, BigInt u64 hardening, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/seasonSnapshot.test.mjs` [5 tests]: canonical JSON + odd-leaf domain-separated Merkle roots & proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema versioning, TOCTOU getter/Symbol/ZWSP-proto rejection & BigInt bounds hardening, strict devnet-only & zero-investment/zero-yield fail-closed guards), cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary), and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 12 Node suites green (`151` Node tests: core 91 across 7 suites + extended 60 across 5 suites + `7/7` unified CI gates + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
             "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, milestone-escrow verifier, audit-chain verifier, quest-DAG verifier, season snapshot verifier, leaderboard replay verifier, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
             "Arcade copy compliance verified: zero investment language, zero presale language, zero revenue-share language, zero yield language, zero P2E language.",
             "Brand-wall book guard verified in `goalchain_arcade_e2e_smoke.mjs --strict` (literary surfaces remain completely decoupled from Devnet arcade tooling).",
@@ -665,7 +672,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Python 3 stdlib only; zero external network calls, zero destructive git ops, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py` + `verify_all_bundles.py`, 59 ops unit tests green).",
             "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal, trailing-slash/FIFO rejection, and atomic temp+replace writes verified on `--out-md`, `--out-json`, `--verify-json`, and `--bundle-status`.",
             "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term, secret, and offline-command guards; strict finite RFC 8259 JSON (`allow_nan=False`) and fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
-            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`352d03ea`, `4308167e`, `fedc3b90`) + standalone ops branch (`4/4` branches, 673 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
+            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`352d03ea`, `4308167e`, `48c0640b`) + standalone ops branch (`4/4` branches, 679 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",
