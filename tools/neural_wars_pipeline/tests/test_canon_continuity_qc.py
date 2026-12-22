@@ -744,5 +744,210 @@ class TestCliAndRealPipelineIntegration(unittest.TestCase):
         self.assertIn("HYGIENE-PATH-TRAVERSAL", {f.rule_id for f in rep_s06a.findings})
 
 
+class TestPeerReviewHardeningRegressions(unittest.TestCase):
+    def test_double_encoded_traversal_nul_backslash_uri_and_symlink_dir_escape(self) -> None:
+        sb = _make_valid_storyboard()
+        sb["shots"][0]["reference_images"] = [
+            "%252e%252e/secrets.txt",
+            "%252fetc/passwd",
+            "\\Windows\\system32\\cmd.exe",
+            "renders/shot%00.png",
+            "javascript:alert(1)",
+            "data:image/png;base64,AA==",
+        ]
+        rep = qc.audit_content(json.dumps(sb), file_label="hardened_paths.json")
+        rules = [f.rule_id for f in rep.findings]
+        self.assertIn("HYGIENE-PATH-TRAVERSAL", rules)
+        self.assertGreaterEqual(rules.count("HYGIENE-ABSOLUTE-PATH"), 2)
+        self.assertGreaterEqual(rules.count("HYGIENE-UNSAFE-PATH"), 3)
+
+        # Intermediate symlinked directory escaping base_dir even when leaf file does not exist
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "project"
+            outside = root / "outside"
+            proj.mkdir()
+            outside.mkdir()
+            (proj / "escape_dir").symlink_to(outside, target_is_directory=True)
+
+            sb2 = _make_valid_storyboard()
+            sb2["wardrobe_doc"] = "wardrobe.md"
+            sb2["shots"][0]["reference_images"] = ["escape_dir/future_render.png"]
+            sb2["shots"][1]["reference_images"] = []
+            sb2["shots"][2]["reference_images"] = []
+            sb_path = proj / "scene.json"
+            sb_path.write_text(json.dumps(sb2), encoding="utf-8")
+
+            rep2 = qc.audit_file(
+                sb_path,
+                config=qc.QcConfig(base_dir=proj, check_assets_exist=False),
+            )
+            self.assertIn("HYGIENE-PATH-TRAVERSAL", {f.rule_id for f in rep2.findings})
+
+    def test_ai_voice_caught_across_all_scopes_and_engine_variants(self) -> None:
+        sb = _make_valid_storyboard()
+        sb["voice_type"] = "ElevenLabs v2"
+        sb["audio_manifest"] = {"tts_engine": "OpenAI TTS", "voiceover": []}
+        sb["shots"][0]["ai_voice"] = True
+        rep = qc.audit_content(json.dumps(sb), file_label="ai_scopes.json")
+        ai_findings = [f for f in rep.findings if f.rule_id == "CANON-NO-AI-VOICE"]
+        self.assertGreaterEqual(len(ai_findings), 3)
+
+        audio_manifest = {
+            "duration_s": 6.0,
+            "narrator_type": "neural-tts",
+            "tracks": [
+                {
+                    "voice_source": "play.ht",
+                    "cues": [{"start_s": 0.0, "end_s": 2.0, "text": "Tunnel Six holds."}],
+                }
+            ],
+        }
+        rep_audio = qc.audit_content(json.dumps(audio_manifest), file_label="audio_ai.json")
+        self.assertEqual(
+            len([f for f in rep_audio.findings if f.rule_id == "CANON-NO-AI-VOICE"]),
+            2,
+        )
+
+        # Clean human Nico metadata produces zero AI voice findings
+        sb_ok = _make_valid_storyboard()
+        sb_ok["voice_type"] = "human"
+        sb_ok["audio_manifest"] = {"voice_source": "Nico", "captions": []}
+        rep_ok = qc.audit_content(json.dumps(sb_ok), file_label="human_ok.json")
+        self.assertTrue(rep_ok.passed, rep_ok.to_dict())
+
+    def test_manifest_metadata_structured_wardrobe_and_scoped_lock_negation(self) -> None:
+        # Multi-scene top-level metadata & structured wardrobe canon leaks
+        sb = _make_valid_storyboard()
+        sb["shots"][0]["wardrobe"] = {"mileo_chen": "GoalChain dark underlayer"}
+        multi = {
+            "title": "Fractured Code — 12 chapters on Solana",
+            "launch_year": "2026",
+            "scenes": [sb],
+        }
+        rep_multi = qc.audit_content(json.dumps(multi), file_label="multi_canon.json")
+        multi_rules = {f.rule_id for f in rep_multi.findings}
+        self.assertIn("CANON-CHAPTER-COUNT", multi_rules)
+        self.assertIn("CANON-BRAND-SEPARATION", multi_rules)
+        self.assertIn("CANON-LAUNCH-DATE", multi_rules)
+
+        # Standalone audio manifest top-level metadata leak
+        audio_bad = {
+            "title": "Kora Chen 2025 teaser",
+            "launch_year": "2025",
+            "duration_s": 5.0,
+            "captions": [{"start_s": 0.0, "end_s": 2.0, "text": "Neo-Citania sleeps."}],
+        }
+        rep_aud = qc.audit_content(json.dumps(audio_bad), file_label="aud_meta.json")
+        aud_rules = {f.rule_id for f in rep_aud.findings}
+        self.assertIn("CANON-KORA-NAME", aud_rules)
+        self.assertIn("CANON-LAUNCH-DATE", aud_rules)
+
+        # Earlier unrelated negation cannot mask a real lock violation
+        sb_neg = _make_valid_storyboard()
+        sb_neg["shots"][1]["image_prompt"] = (
+            "Kora Vega has a scar behind her right ear, not her left, "
+            "and wears a cybernetic ear implant. Chiaroscuro lighting."
+        )
+        rep_neg = qc.audit_content(json.dumps(sb_neg), file_label="neg_bypass.json")
+        self.assertIn("CANON-CHAR-LOCK", {f.rule_id for f in rep_neg.findings})
+
+        # Possessive parenthetical "(Mileo's partner)" does not attribute Kora's eyes to Mileo
+        sb_paren = _make_valid_storyboard()
+        sb_paren["shots"][1]["image_prompt"] = (
+            "Kora Vega (Mileo's partner), Latina mestiza woman ~24, brown eyes with indigo flecks, "
+            "copper-bronze vest, chiaroscuro lighting."
+        )
+        rep_paren = qc.audit_content(json.dumps(sb_paren), file_label="paren_ok.json")
+        self.assertTrue(rep_paren.passed, rep_paren.to_dict())
+
+    def test_malformed_storyboard_bounds_scene_shot_aspect_and_none_transition(self) -> None:
+        sb = _make_valid_storyboard()
+        sb["start_shot_index"] = "abc"
+        sb["max_shots"] = 0
+        sb["min_shot_duration_s"] = 12.0
+        sb["max_shot_duration_s"] = 4.0
+        sb["min_duration_s"] = 50.0  # > duration_budget_s (30.0)
+        sb["visual_grammar"]["aspect"] = "16:9"
+        for sh in sb["shots"]:
+            sh["aspect_ratio"] = "9:16"
+        # "none" transition must NOT suppress location jump
+        del sb["shots"][2]["location_transition"]
+        sb["shots"][2]["transition"] = "none"
+        sb["shots"][2]["action"] = "Sierra waits silently."
+        sb["shots"][2]["camera"] = "static medium shot"
+        sb["shots"][2]["video_prompt"] = "Static camera, subtle dust."
+
+        rep = qc.audit_content(json.dumps(sb), file_label="bounds_bad.json")
+        rules = {f.rule_id for f in rep.findings}
+        self.assertIn("CONTINUITY-SHOT-ORDER", rules)
+        self.assertIn("CONTINUITY-MAX-SHOTS-INVALID", rules)
+        self.assertIn("CONTINUITY-DURATION-INVALID", rules)
+        self.assertIn("CONTINUITY-SCENE-BUDGET", rules)
+        self.assertIn("CONTINUITY-ASPECT-MISMATCH", rules)
+        self.assertIn("CONTINUITY-LOCATION-JUMP", rules)
+
+        # Singular/plural location tokens ("Tunnel" vs "tunnels") avoid false warning
+        sb_pl = _make_valid_storyboard()
+        for sh in sb_pl["shots"]:
+            sh.pop("location_id", None)
+            sh.pop("location_transition", None)
+            sh["action"] = "Quiet observation."
+            sh["camera"] = "static medium shot"
+            sh["video_prompt"] = "Fog drifts slowly."
+        sb_pl["shots"][0]["location"] = "Tunnel floor near vent"
+        sb_pl["shots"][1]["location"] = "Forgotten labyrinth of tunnels"
+        sb_pl["shots"][2]["location"] = "Tunnel corridor deep section"
+        rep_pl = qc.audit_content(json.dumps(sb_pl), file_label="plural_loc.json")
+        self.assertNotIn("CONTINUITY-LOCATION-JUMP", {f.rule_id for f in rep_pl.findings})
+
+    def test_nested_cue_overlap_max_end_and_srt_line_numbers(self) -> None:
+        # Cue 1 [1, 2] is nested inside Cue 0 [0, 5]; Cue 2 [3, 4] STILL overlaps Cue 0!
+        beats = [
+            {"start_s": 0.0, "end_s": 5.0, "text": "Long opening voiceover line."},
+            {"start_s": 1.0, "end_s": 2.0, "text": "Nested short beat."},
+            {"start_s": 3.0, "end_s": 4.0, "text": "Still overlaps first beat."},
+        ]
+        rep = qc.audit_content(json.dumps(beats), file_label="nested_overlap.json")
+        overlaps = [f for f in rep.findings if f.rule_id == "AUDIO-TIMECODE-OVERLAP"]
+        self.assertEqual(len(overlaps), 2)
+
+        # SRT canon finding reports actual line number (> 1), not always line 1
+        srt = (
+            "1\n00:00:00,000 --> 00:00:02,500\n"
+            "Neo-Citania sleeps under fog.\n\n"
+            "2\n00:00:03,000 --> 00:00:05,500\n"
+            "Kora Chen waits in 2025.\n"
+        )
+        rep_srt = qc.audit_content(srt, file_label="lines.srt", suffix=".srt")
+        kora_findings = [f for f in rep_srt.findings if f.rule_id == "CANON-KORA-NAME"]
+        self.assertEqual(len(kora_findings), 1)
+        self.assertGreater(kora_findings[0].line, 1)
+
+    def test_utf8_bom_and_dangling_symlink_output_guard(self) -> None:
+        raw_bom = "\ufeff" + json.dumps(_make_valid_storyboard(), indent=2)
+        rep_mem = qc.audit_content(raw_bom, file_label="bom.json")
+        self.assertTrue(rep_mem.passed, rep_mem.to_dict())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bom_path = root / "bom_disk.json"
+            bom_path.write_bytes(raw_bom.encode("utf-8"))
+            rep_disk = qc.audit_file(bom_path)
+            self.assertTrue(rep_disk.passed, rep_disk.to_dict())
+
+            # Dangling symlink at --output must be refused without --overwrite
+            dangling = root / "dangling_report.json"
+            dangling.symlink_to(root / "nonexistent_target.json")
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc_refuse = qc.main([str(bom_path), "--json", "-o", str(dangling)])
+            self.assertEqual(rc_refuse, 2)
+
+            rc_ok = qc.main([str(bom_path), "--json", "-o", str(dangling), "--overwrite"])
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(json.loads(dangling.read_text(encoding="utf-8"))["status"], "pass")
+
+
 if __name__ == "__main__":
     unittest.main()

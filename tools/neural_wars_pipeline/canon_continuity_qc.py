@@ -42,11 +42,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import math
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import unquote
@@ -92,6 +94,27 @@ class QcConfig:
     check_assets_exist: bool = False
     base_dir: Path | None = None
     world_tokens: dict[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        for fname in (
+            "min_shot_duration_s",
+            "max_shot_duration_s",
+            "max_scene_duration_s",
+            "warn_wpm",
+            "max_wpm",
+        ):
+            val = getattr(self, fname)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
+                raise ValueError(f"QcConfig.{fname} must be a finite positive number (got {val!r}).")
+        if self.min_shot_duration_s > self.max_shot_duration_s:
+            raise ValueError(
+                f"QcConfig.min_shot_duration_s ({self.min_shot_duration_s}) "
+                f"exceeds max_shot_duration_s ({self.max_shot_duration_s})."
+            )
+        if self.warn_wpm > self.max_wpm:
+            raise ValueError(
+                f"QcConfig.warn_wpm ({self.warn_wpm}) exceeds max_wpm ({self.max_wpm})."
+            )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -177,10 +200,48 @@ class AuditReport:
 # ---------------------------------------------------------------------------
 
 # Canon v7.1: Kora's surname is Vega, NEVER Chen
-KORA_CHEN_RE = re.compile(r"\bkora[\s\-_]+chen\b", re.IGNORECASE)
+KORA_CHEN_RE = re.compile(r"\bkora(?:[\s\-_]+chen|chen)\b", re.IGNORECASE)
 KORA_NAME_NEGATION_RE = re.compile(
-    r"\b(?:never|not|no|avoid|forbid(?:s|den)?|instead\s+of|rather\s+than|nunca)\s+"
-    r"(?:called\s+|named\s+)?(?:[\"'(]\s*)?$",
+    r"\b(?:never|not|no|avoid|forbid(?:s|den)?|instead\s+of|rather\s+than|nunca|"
+    r"do\s+not|don't)\s+"
+    r"(?:(?:be|use|write|say|called|named|call(?:\s+her)?|refer\s+to(?:\s+her)?\s+as)\s+)?"
+    r"(?:[\"'(]\s*)?$",
+    re.IGNORECASE,
+)
+
+# Anchored negation prefix immediately preceding a sister/sibling/brother match
+_KORA_REL_NEGATION_PREFIX_RE = re.compile(
+    r"\b(?:never|not|no\s+es|no\s+son|nunca|neither|nor|rather\s+than|instead\s+of|"
+    r"do\s+not|don't|avoid|forbid(?:s|den)?|no)\s+"
+    r"(?:(?:be|is|are|refer\s+to|describe|call|make|depict|portray)\s+)?"
+    r"(?:(?:kora(?:\s+vega)?|mileo(?:\s+chen)?|her|him|them)\s+)?"
+    r"(?:(?:as|to\s+be)\s+)?"
+    r"(?:(?:a|an|his|her|their|su|la|el|mileo(?:\s+chen)?'s|kora(?:\s+vega)?'s)\s+)?"
+    r"(?:(?:biological|estranged|younger|older|little|twin|half-|step-)\s*){0,2}$",
+    re.IGNORECASE,
+)
+
+# Extended reverse-brother phrasing supplementing canon_lint.KORA_BROTHER_MILEO_RE
+KORA_BROTHER_MILEO_EXTRA_RE = re.compile(
+    r"\b(?:"
+    r"kora(?:[\s\-]+vega)?'s\s+(?:older\s+|younger\s+|little\s+|estranged\s+)?brother\s*(?:,|\bis\b)\s*mileo(?:\s+chen)?|"
+    r"mileo(?:\s+chen)?\s*(?:,\s*kora(?:[\s\-]+vega)?'s\s+(?:older\s+|younger\s+|little\s+)?brother\b|"
+    r"is\s+kora(?:[\s\-]+vega)?'s\s+(?:older\s+|younger\s+|little\s+|estranged\s+)?brother\b)"
+    r")",
+    re.IGNORECASE,
+)
+
+# Extra brand-separation pattern handling underscore-joined identifiers & case-insensitive $sol
+EXTRA_BRAND_SEPARATION_CI_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:"
+    r"goal[\s\-_]*chain|solana|web[\s\-_]?3(?:\.0)?|"
+    r"crypto(?:currency|currencies|wallet|wallets|asset|assets)?|"
+    r"blockchain(?:s)?|nfts?|devnet|mainnet|testnet|"
+    r"on[\s\-_]?chain|off[\s\-_]?chain|"
+    r"memecoin(?:s)?|stablecoin(?:s)?|altcoin(?:s)?|airdrop(?:s)?|"
+    r"smart[\s\-_]?contract(?:s)?|play[\s\-_]?to[\s\-_]?earn"
+    r")(?![A-Za-z0-9])|"
+    r"\$sol(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 
@@ -201,21 +262,23 @@ _NON_DATE_UNITS = (
 )
 
 LAUNCH_DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # Stale 2025/2026/2028/2029 release/launch/edition claims (EN & ES)
+    # Stale 2025/2026/2028/2029 release/launch/edition claims (EN & ES, incl. past tense & colon/dash)
     re.compile(
         r"\b(?:2025|2026|2028|2029)\s+"
         r"(?:release|launch|edition|waitlist|debut|drop|pub(?:lication|lishing)?|"
         r"premiere|trailer|lanzamiento|estreno|edicion)\b|"
-        r"\b(?:releas(?:e|es|ing)|launch(?:es|ing)?|coming|out|drops?|arriving|"
-        r"available|publish(?:es|ing|ed)?|waitlist|edition|premiere|"
-        r"lanzamiento|estreno|sale|publicacion)\s+"
+        r"\b(?:releas(?:e|es|ed|ing)|launch(?:es|ed|ing)?|coming|out|drops?|dropped|"
+        r"debut(?:s|ed|ing)?|arriving|available|publish(?:es|ing|ed)?|waitlist|edition|"
+        r"premiere|lanzamiento|estreno|sale|publicacion)\s*(?:[:\-]\s*|\s+)"
         r"(?:in\s+|en\s+|for\s+|para\s+|on\s+)?(?:2025|2026|2028|2029)\b",
         re.IGNORECASE,
     ),
-    # Quarter or season + 2025..2029
+    # Quarter, half-year, or season + 2025..2029 (either order)
     re.compile(
-        r"\b(?:Q[1-4]|spring|summer|fall|autumn|winter|"
-        r"primavera|verano|otono|invierno)\s+202[5-9]\b",
+        r"\b(?:Q[1-4]|H[12]|spring|summer|fall|autumn|winter|"
+        r"primavera|verano|otono|invierno)[\s\-]+202[5-9]\b|"
+        r"\b202[5-9][\s\-]+(?:Q[1-4]|H[12])\b|"
+        r"\b(?:early|mid|late)[\s\-]+(?:2025|2026|2028|2029)\b",
         re.IGNORECASE,
     ),
     # Month + day (+ optional year 2025..2029)
@@ -298,22 +361,36 @@ EXTRA_VISUAL_LOCK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Chapter count patterns (canon v7.1 = 15 chapters + epilogue)
 CHAPTER_COUNT_TOTAL_RE = re.compile(
-    r"\b(?P<count>\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
+    r"\b(?P<count>\d{1,3}|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
     r"twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|"
-    r"diez|once|doce|trece|catorce|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\s+"
-    r"(?:chapters|capitulos)\b",
+    r"cero|diez|once|doce|trece|catorce|dieciseis|diecisiete|dieciocho|diecinueve|veinte)"
+    r"(?:[\s\-]+)(?:chapters?|capitulos?)\b",
+    re.IGNORECASE,
+)
+CHAPTER_KEY_COUNT_RE = re.compile(
+    r"\b(?:total\s+)?(?:chapters|capitulos)\s*[:=]\s*(?P<count>\d{1,3})\b",
     re.IGNORECASE,
 )
 CHAPTER_TOTAL_CONTEXT_RE = re.compile(
     r"\b(?:has|have|contains?|features?|includes?|spans?|total(?:s|ing)?|of|"
-    r"book|novel|trilogy|fractured\s+code|edition|tiene|consta\s+de)\s+$",
+    r"a|an|the|book|novel|thriller|trilogy|fractured\s+code|edition|tiene|consta\s+de)\s+$",
     re.IGNORECASE,
 )
 CHAPTER_OVERFLOW_RE = re.compile(
-    r"\b(?:chapter|ch\.|capitulo|cap\.)\s*(1[6-9]|[2-9]\d)\b",
+    r"\b(?:chapter|ch\.?|capitulo|cap\.?)\s*#?\s*"
+    r"(?:1[6-9]|[2-9]\d|\d{3,}|sixteen|seventeen|eighteen|nineteen|twenty|"
+    r"dieciseis|diecisiete|dieciocho|diecinueve|veinte)\b",
+    re.IGNORECASE,
+)
+EPILOGUE_DRIFT_RE = re.compile(
+    r"\b(?:(?:15|fifteen|quince)\s+(?:chapters|capitulos)[^.;\n]{0,24}"
+    r"(?:no\s+epilogue|without\s+(?:an?\s+)?epilogue|sin\s+epilogo|"
+    r"(?:[2-9]|two|three|dos|tres)\s+epilogues?)|"
+    r"(?:[2-9]|two|three|dos|tres)\s+epilogues)\b",
     re.IGNORECASE,
 )
 _WORD_NUM_MAP: dict[str, int] = {
+    "zero": 0, "cero": 0,
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
     "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
@@ -375,6 +452,15 @@ SINGLE_PATH_KEYS = frozenset({
     "source_path",
     "wardrobe_doc",
     "lock_sheet",
+    "lock_sheet_path",
+    "reference_image",
+    "ref_image",
+    "ref_path",
+    "subtitle_file",
+    "srt_file",
+    "storyboard_path",
+    "manifest_path",
+    "output_path",
     "refs_dir",
     "last_qc",
     "png",
@@ -497,12 +583,124 @@ CHAR_ALIAS_MAP: dict[str, str] = {
 }
 
 SYNTHETIC_VOICE_VALUES = frozenset({
-    "ai", "ai_voice", "synthetic", "tts", "elevenlabs", "openai_tts",
-    "cloned", "voice_clone", "neural_tts", "bot",
+    "ai", "ai_voice", "synthetic", "synthesized", "tts", "elevenlabs", "openai_tts",
+    "cloned", "voice_clone", "neural_tts", "bot", "playht", "murf", "cartesia", "coqui", "bark",
+})
+SYNTHETIC_VOICE_RE = re.compile(
+    r"(?:^|[\s_\-/:.])(?:ai|ai[\s_\-]+voice|synthetic|synthesized|tts|elevenlabs|"
+    r"openai[\s_\-]*tts|cloned|voice[\s_\-]*clone|neural[\s_\-]*tts|"
+    r"play[\s_\-.]*ht|murf|cartesia|coqui|bark|bot)(?:$|[\s_\-/:.\d])",
+    re.IGNORECASE,
+)
+VOICE_META_KEYS = (
+    "voice_type",
+    "voice_source",
+    "tts_engine",
+    "voice_mode",
+    "voice_engine",
+    "narrator_type",
+    "audio_source",
+)
+NON_HTTP_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,}:")
+NO_LOCATION_TRANSITION_VALUES = frozenset({
+    "", "none", "false", "no", "continuous", "same", "same_location", "match",
 })
 
-# Markdown local asset link pattern
-MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)")
+# Markdown local asset link patterns (inline incl. angle-brackets/spaces & reference definitions)
+MD_LINK_RE = re.compile(
+    r"!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+)
+MD_REF_LINK_RE = re.compile(
+    r"^[ ]{0,3}\[[^\]]+\]:[ \t]*(?:<([^>\n]+)>|([^\s]+))",
+    re.MULTILINE,
+)
+
+# Unicode confusable / homoglyph, zero-width, dash, and space normalization tables
+_ZERO_WIDTH_CHARS = frozenset({
+    "\u00ad", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff",
+})
+_UNICODE_DASHES = frozenset({
+    "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
+    "\u2212", "\ufe58", "\ufe63", "\uff0d",
+})
+_UNICODE_SPACES = frozenset({
+    "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004",
+    "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a",
+    "\u202f", "\u205f", "\u3000",
+})
+_HOMOGLYPH_MAP: dict[str, str] = {
+    # Cyrillic Latin-confusables
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J",
+    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0455": "s",
+    "\u0458": "j", "\u0501": "d",
+    # Greek Latin-confusables
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
+    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c7": "x",
+}
+
+
+def _fold_canon_text_with_map(text: str) -> tuple[str, list[int]]:
+    """Fold accents, Unicode dashes/spaces, zero-width chars, fullwidth, and homoglyphs."""
+    folded_chars: list[str] = []
+    index_map: list[int] = []
+    for orig_idx, ch in enumerate(text):
+        if ch in _ZERO_WIDTH_CHARS:
+            continue
+        if ch in _UNICODE_DASHES:
+            folded_chars.append("-")
+            index_map.append(orig_idx)
+            continue
+        if ch in _UNICODE_SPACES:
+            folded_chars.append(" ")
+            index_map.append(orig_idx)
+            continue
+        if ch in ("\u2018", "\u2019", "\u02bc"):
+            folded_chars.append("'")
+            index_map.append(orig_idx)
+            continue
+        if ch in ("\u201c", "\u201d"):
+            folded_chars.append('"')
+            index_map.append(orig_idx)
+            continue
+        mapped = _HOMOGLYPH_MAP.get(ch)
+        if mapped is not None:
+            folded_chars.append(mapped)
+            index_map.append(orig_idx)
+            continue
+        if ord(ch) < 128:
+            folded_chars.append(ch)
+            index_map.append(orig_idx)
+            continue
+        compat = unicodedata.normalize("NFKC", ch)
+        for cch in compat:
+            if cch in _ZERO_WIDTH_CHARS:
+                continue
+            if cch in _UNICODE_DASHES:
+                folded_chars.append("-")
+                index_map.append(orig_idx)
+                continue
+            if cch in _UNICODE_SPACES:
+                folded_chars.append(" ")
+                index_map.append(orig_idx)
+                continue
+            hm = _HOMOGLYPH_MAP.get(cch)
+            if hm is not None:
+                folded_chars.append(hm)
+                index_map.append(orig_idx)
+                continue
+            decomp = unicodedata.normalize("NFD", cch)
+            for dch in decomp:
+                if unicodedata.category(dch) != "Mn":
+                    folded_chars.append(dch)
+                    index_map.append(orig_idx)
+    index_map.append(len(text))
+    return "".join(folded_chars), index_map
 
 # Timecode parsing: HH:MM:SS[,.]mmm or MM:SS([,.]mmm)?
 TIMECODE_HMS_RE = re.compile(
@@ -559,7 +757,9 @@ def parse_timecode_seconds(raw: Any) -> float | None:
         ms_raw = m_ms.group("ms") or "0"
         ms = int(ms_raw.ljust(3, "0"))
         return int(m_ms.group("m")) * 60.0 + int(m_ms.group("s")) + ms / 1000.0
-    # Plain numeric string
+    # Plain numeric string (reject Python numeric underscores like "1_000")
+    if "_" in s:
+        return None
     try:
         num = float(s)
         return num if math.isfinite(num) else None
@@ -634,6 +834,100 @@ def _extract_aspect_ratios(raw: str) -> tuple[list[str], list[str]]:
 # Pillar A: Canon v7.1 & Character Lock checks
 # ---------------------------------------------------------------------------
 
+def _is_kora_rel_negated(folded: str, match_start: int) -> bool:
+    """Return True only when the clause immediately preceding match_start negates this match."""
+    raw_pre = folded[max(0, match_start - 90) : match_start]
+    # Split at sentence boundaries and contrast pivots so an earlier negation
+    # (e.g. "Mileo has no brother, only his sister Kora" or "Sierra is not a sister. Kora is ...")
+    # cannot mask a subsequent affirmative relation violation.
+    clause = re.split(
+        r"[.!?\n;]+|,\s*(?:only|but|yet|while|whereas|instead|actually|really)\b",
+        raw_pre,
+        flags=re.IGNORECASE,
+    )[-1]
+    return bool(_KORA_REL_NEGATION_PREFIX_RE.search(clause))
+
+
+def _check_kora_relation_hardened(
+    file_label: str,
+    text: str,
+    folded: str,
+    index_map: Sequence[int],
+    *,
+    location: str,
+    shot_id: str,
+    base_line: int,
+) -> list[QcFinding]:
+    """Check Kora Vega relationship canon (partner, never sister/sibling) with scoped negation."""
+    findings: list[QcFinding] = []
+    seen_spans: set[tuple[int, int]] = set()
+
+    def _emit(start: int, end: int, msg_suffix: str) -> None:
+        span = (start, end)
+        if any(s <= start and end <= e for s, e in seen_spans):
+            return
+        seen_spans.add(span)
+        o_start = index_map[start]
+        o_end = index_map[end]
+        if o_end <= o_start:
+            o_end = min(len(text), o_start + 1)
+        orig_match = text[o_start:o_end]
+        rel_line = _line_for_offset(text, o_start)
+        findings.append(
+            QcFinding(
+                file=file_label,
+                category="canon",
+                rule_id="CANON-KORA-RELATION",
+                severity="error",
+                message=f"Kora Vega relationship drift ('{orig_match}'): {msg_suffix}",
+                shot_id=shot_id,
+                location=location,
+                line=base_line + rel_line - 1,
+                match=orig_match,
+            )
+        )
+
+    for m in canon_lint.SISTER_TERM_RE.finditer(folded):
+        start, end = m.span()
+        ctx_start = max(0, start - 120)
+        ctx_end = min(len(folded), end + 120)
+        context = folded[ctx_start:ctx_end]
+
+        rel_start = start - ctx_start
+        before = context[:rel_start]
+        after = context[rel_start:]
+        if "\n\n" in before:
+            before = before.split("\n\n")[-1]
+        if "\n\n" in after:
+            after = after.split("\n\n")[0]
+        local_ctx = before + after
+
+        if not canon_lint.KORA_CONTEXT_RE.search(local_ctx):
+            continue
+
+        # Reduce cross-sentence false positives when another named character is the subject
+        # of the sentence containing 'sister' and Kora is NOT mentioned in that sentence.
+        sent_before = re.split(r"[.!?](?:\s+|$)|\n", before)[-1]
+        sent_after = re.split(r"[.!?](?:\s+|$)|\n", after)[0]
+        same_sentence = sent_before + sent_after
+        if not canon_lint.KORA_CONTEXT_RE.search(same_sentence) and canon_lint.OTHER_NAMED_SUBJECT_RE.search(same_sentence):
+            continue
+
+        if _is_kora_rel_negated(folded, start):
+            continue
+
+        _emit(start, end, "Kora Vega is Mileo Chen's PARTNER, never his sister/sibling.")
+
+    for pat in (canon_lint.KORA_BROTHER_MILEO_RE, KORA_BROTHER_MILEO_EXTRA_RE):
+        for m in pat.finditer(folded):
+            start, end = m.span()
+            if _is_kora_rel_negated(folded, start):
+                continue
+            _emit(start, end, "Kora Vega is Mileo Chen's PARTNER, never his sibling.")
+
+    return findings
+
+
 def _check_canon_text(
     file_label: str,
     text: str,
@@ -651,10 +945,12 @@ def _check_canon_text(
         return []
 
     findings: list[QcFinding] = []
-    folded, index_map = canon_lint._fold_accents_with_map(text)
+    folded, index_map = _fold_canon_text_with_map(text)
 
     def _add(rule_id: str, severity: str, msg: str, match_start: int, match_end: int) -> None:
         o_start, o_end = index_map[match_start], index_map[match_end]
+        if o_end <= o_start:
+            o_end = min(len(text), o_start + 1)
         orig_match = text[o_start:o_end]
         rel_line = _line_for_offset(text, o_start)
         findings.append(
@@ -671,28 +967,22 @@ def _check_canon_text(
             )
         )
 
-    # 1. Kora Vega relationship check (partner, NEVER sister/sibling)
-    kora_findings = canon_lint._check_kora_relation(
-        file_label, text, folded, index_map, text.splitlines(), None, {}
-    )
-    for kf in kora_findings:
-        findings.append(
-            QcFinding(
-                file=file_label,
-                category="canon",
-                rule_id="CANON-KORA-RELATION",
-                severity="error",
-                message=kf.message,
-                shot_id=shot_id,
-                location=location,
-                line=base_line + kf.line - 1,
-                match=kf.match,
-            )
+    # 1. Kora Vega relationship check (partner, NEVER sister/sibling; scoped negation)
+    findings.extend(
+        _check_kora_relation_hardened(
+            file_label,
+            text,
+            folded,
+            index_map,
+            location=location,
+            shot_id=shot_id,
+            base_line=base_line,
         )
+    )
 
     # 2. Kora Vega surname check (NEVER Kora Chen)
     for m in KORA_CHEN_RE.finditer(folded):
-        pre = folded[max(0, m.start() - 48) : m.start()]
+        pre = folded[max(0, m.start() - 56) : m.start()]
         if KORA_NAME_NEGATION_RE.search(pre):
             continue
         _add(
@@ -704,9 +994,21 @@ def _check_canon_text(
         )
 
     # 3. Brand separation (ZERO GoalChain/Solana/crypto/token/web3)
-    for pat in (canon_lint.BRAND_SEPARATION_CI_RE, canon_lint.BRAND_SEPARATION_CS_RE):
+    brand_spans: set[tuple[int, int]] = set()
+    for pat in (
+        canon_lint.BRAND_SEPARATION_CI_RE,
+        canon_lint.BRAND_SEPARATION_CS_RE,
+        EXTRA_BRAND_SEPARATION_CI_RE,
+    ):
         for m in pat.finditer(folded):
-            orig = text[index_map[m.start()] : index_map[m.end()]]
+            span = m.span()
+            if any(s <= span[0] and span[1] <= e for s, e in brand_spans):
+                continue
+            brand_spans.add(span)
+            o_start, o_end = index_map[span[0]], index_map[span[1]]
+            if o_end <= o_start:
+                o_end = min(len(text), o_start + 1)
+            orig = text[o_start:o_end]
             _add(
                 "CANON-BRAND-SEPARATION",
                 "error",
@@ -714,8 +1016,8 @@ def _check_canon_text(
                     f"Brand-separation leak ('{orig}'): book/film narrative surfaces must have "
                     "ZERO GoalChain/Solana/crypto/token/web3 mentions."
                 ),
-                m.start(),
-                m.end(),
+                span[0],
+                span[1],
             )
 
     # 4. Pre-v7 legacy names (Neo-Veridia, Eli Roth, Voice of the Void)
@@ -789,12 +1091,29 @@ def _check_canon_text(
     if check_chapter_counts:
         for m in CHAPTER_COUNT_TOTAL_RE.finditer(folded):
             tok = m.group("count").lower()
-            val = int(tok) if tok.isdigit() else _WORD_NUM_MAP.get(tok, 0)
-            if val == 15 or val == 0 or val > 40:
+            val = int(tok) if tok.isdigit() else _WORD_NUM_MAP.get(tok, -1)
+            if val == 15 or val < 0:
                 continue
             pre = folded[max(0, m.start() - 40) : m.start()]
-            # Allow small relative counts like "3 chapters ago" unless explicitly book-total phrased
-            if val < 5 and not CHAPTER_TOTAL_CONTEXT_RE.search(pre):
+            has_total_ctx = bool(CHAPTER_TOTAL_CONTEXT_RE.search(pre))
+            # Allow small relative counts ("3 chapters ago") or huge metaphorical counts ("100 chapters")
+            # unless explicitly book-total phrased or hyphenated ("14-chapter thriller")
+            is_hyphenated = "-" in m.group(0)
+            if val < 5 and not (has_total_ctx or is_hyphenated):
+                continue
+            if val > 40 and not has_total_ctx:
+                continue
+            orig = text[index_map[m.start()] : index_map[m.end()]]
+            _add(
+                "CANON-CHAPTER-COUNT",
+                "error",
+                f"Wrong chapter count '{orig}': Fractured Code v7.1 canon is 15 chapters + epilogue.",
+                m.start(),
+                m.end(),
+            )
+        for m in CHAPTER_KEY_COUNT_RE.finditer(folded):
+            val = int(m.group("count"))
+            if val == 15:
                 continue
             orig = text[index_map[m.start()] : index_map[m.end()]]
             _add(
@@ -810,6 +1129,15 @@ def _check_canon_text(
                 "CANON-CHAPTER-COUNT",
                 "error",
                 f"Out-of-range chapter reference '{orig}': Fractured Code v7.1 canon has 15 chapters + epilogue.",
+                m.start(),
+                m.end(),
+            )
+        for m in EPILOGUE_DRIFT_RE.finditer(folded):
+            orig = text[index_map[m.start()] : index_map[m.end()]]
+            _add(
+                "CANON-CHAPTER-COUNT",
+                "error",
+                f"Epilogue count contradiction '{orig}': Fractured Code v7.1 canon is 15 chapters + epilogue.",
                 m.start(),
                 m.end(),
             )
@@ -836,12 +1164,34 @@ def _check_canon_text(
             for m in pat.finditer(folded):
                 if canon_lint._is_negated(folded, m.start()):
                     continue
-                if re.search(
-                    r"\b(?:never|not|no)\s+(?:on\s+|behind\s+|under\s+)?(?:right|left|her|his)\b",
-                    m.group(0),
+                matched_text = m.group(0)
+                # Guard against attributing an outer character's traits to a character named
+                # inside a possessive/parenthetical modifier (e.g. "Kora Vega (Mileo's partner), ... brown eyes").
+                if re.match(
+                    r"^(?:mileo|kora|sierra)(?:\s+\w+)?['’]s\s+(?:partner|ally|mentor|friend|colleague|contact)\b",
+                    matched_text,
+                    re.IGNORECASE,
+                ) or (")" in matched_text and "(" not in matched_text):
+                    continue
+                # Only treat inline negation as suppressing the violation if it directly
+                # modifies the offending trait (not an earlier unrelated clause like
+                # "not behind her left ear, and wears a cybernetic ear implant").
+                last_neg = None
+                for nm in re.finditer(
+                    r"\b(?:never|not|no|without|avoid)\b",
+                    matched_text,
                     re.IGNORECASE,
                 ):
-                    continue
+                    last_neg = nm
+                if last_neg is not None:
+                    after_neg = matched_text[last_neg.end() :]
+                    if not re.search(
+                        r"[,;]\s*(?:and|but|with|wears?|shows?|has)\b|"
+                        r"\b(?:and|but|with|wears?|shows?|has|featuring)\b",
+                        after_neg,
+                        re.IGNORECASE,
+                    ) and len(after_neg) <= 44:
+                        continue
                 _add(
                     "CANON-CHAR-LOCK",
                     "error",
@@ -849,6 +1199,176 @@ def _check_canon_text(
                     m.start(),
                     m.end(),
                 )
+
+    return findings
+
+
+def _check_ai_voice_fields(
+    obj: Mapping[str, Any],
+    *,
+    file_label: str,
+    location: str,
+    shot_id: str = "",
+    lines: Sequence[str] = (),
+) -> list[QcFinding]:
+    """Enforce zero synthetic/AI voiceover across scene, audio-manifest, shot, and cue dicts."""
+    findings: list[QcFinding] = []
+    loc_prefix = f"{location}." if location else ""
+
+    for bkey in ("synthetic_voice", "ai_voice"):
+        if obj.get(bkey) is True:
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="canon",
+                    rule_id="CANON-NO-AI-VOICE",
+                    severity="error",
+                    message=(
+                        f"Synthetic/AI voiceover ({bkey}=true) is forbidden by Fractured Code "
+                        "policy (use Nico's voice or captions)."
+                    ),
+                    shot_id=shot_id,
+                    location=f"{loc_prefix}{bkey}",
+                    line=_find_json_line(lines, bkey) if lines else 0,
+                    match=bkey,
+                )
+            )
+
+    for vk in VOICE_META_KEYS:
+        vval = obj.get(vk)
+        if isinstance(vval, str) and vval.strip():
+            norm = vval.strip().lower()
+            if norm in SYNTHETIC_VOICE_VALUES or SYNTHETIC_VOICE_RE.search(norm):
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="canon",
+                        rule_id="CANON-NO-AI-VOICE",
+                        severity="error",
+                        message=(
+                            f"Synthetic/AI voiceover ({vk}={vval!r}) is forbidden "
+                            "(use Nico's voice or captions)."
+                        ),
+                        shot_id=shot_id,
+                        location=f"{loc_prefix}{vk}",
+                        line=_find_json_line(lines, vval, key=vk) if lines else 0,
+                        match=vval,
+                    )
+                )
+
+    return findings
+
+
+def _check_manifest_canon_metadata(
+    payload: Mapping[str, Any],
+    *,
+    file_label: str,
+    lines: Sequence[str],
+    path_prefix: str = "",
+) -> list[QcFinding]:
+    """Check top-level manifest/scene canon metadata (dates, chapters, copy, AI voice)."""
+    findings: list[QcFinding] = []
+
+    def _loc(suffix: str) -> str:
+        return f"{path_prefix}.{suffix}" if path_prefix else suffix
+
+    findings.extend(
+        _check_ai_voice_fields(
+            payload,
+            file_label=file_label,
+            location=path_prefix,
+            lines=lines,
+        )
+    )
+
+    for key in EXPLICIT_LAUNCH_DATE_KEYS:
+        if key in payload and payload[key] is not None:
+            raw_val = str(payload[key]).strip()
+            if raw_val != "2027":
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="canon",
+                        rule_id="CANON-LAUNCH-DATE",
+                        severity="error",
+                        message=(
+                            f"Field '{key}' is {raw_val!r}; canon v7.1 public launch year "
+                            "must be '2027' only."
+                        ),
+                        location=_loc(key),
+                        line=_find_json_line(lines, raw_val, key=key),
+                        match=raw_val,
+                    )
+                )
+
+    for key in EXPLICIT_CHAPTER_COUNT_KEYS:
+        if key in payload and payload[key] is not None:
+            val = _parse_finite_number(payload[key])
+            if val is None or int(val) != 15 or val != int(val):
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="canon",
+                        rule_id="CANON-CHAPTER-COUNT",
+                        severity="error",
+                        message=(
+                            f"Field '{key}' is {payload[key]!r}; Fractured Code v7.1 canon "
+                            "is 15 chapters + epilogue."
+                        ),
+                        location=_loc(key),
+                        line=_find_json_line(lines, key),
+                        match=str(payload[key]),
+                    )
+                )
+
+    if "chapters" in payload and payload["chapters"] is not None and not isinstance(payload["chapters"], (list, dict)):
+        ch_val = _parse_finite_number(payload["chapters"])
+        if ch_val is None or int(ch_val) != 15 or ch_val != int(ch_val):
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="canon",
+                    rule_id="CANON-CHAPTER-COUNT",
+                    severity="error",
+                    message=(
+                        f"Field 'chapters' is {payload['chapters']!r}; Fractured Code v7.1 canon "
+                        "is 15 chapters + epilogue."
+                    ),
+                    location=_loc("chapters"),
+                    line=_find_json_line(lines, "chapters"),
+                    match=str(payload["chapters"]),
+                )
+            )
+
+    for key in ("title", "book", "chapter", "description", "tagline", "logline", "pricing", "price_copy"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            findings.extend(
+                _check_canon_text(
+                    file_label,
+                    val,
+                    location=_loc(key),
+                    base_line=_find_json_line(lines, val, key=key),
+                    check_dates=True,
+                    check_film_locks=False,
+                    check_stores=True,
+                    check_chapter_counts=True,
+                )
+            )
+
+    if isinstance(payload.get("notes"), str) and payload["notes"].strip():
+        findings.extend(
+            _check_canon_text(
+                file_label,
+                payload["notes"],
+                location=_loc("notes"),
+                base_line=_find_json_line(lines, payload["notes"], key="notes"),
+                check_dates=False,
+                check_film_locks=False,
+                check_stores=False,
+                check_chapter_counts=True,
+            )
+        )
 
     return findings
 
@@ -948,8 +1468,22 @@ def validate_local_asset_path(
     if lower.startswith(("http://", "https://")):
         return findings
 
-    # 1. NUL bytes or control chars
-    if "\x00" in s or any(ord(ch) < 32 for ch in s):
+    # Iteratively URL-decode (up to 5 rounds) to catch double/multi-encoded bypasses
+    decoded = s
+    for _ in range(5):
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    decoded_lower = decoded.lower()
+
+    # 1. NUL bytes or control chars (in raw OR percent-decoded form)
+    if (
+        "\x00" in s
+        or "\x00" in decoded
+        or any(ord(ch) < 32 for ch in s)
+        or any(ord(ch) < 32 for ch in decoded)
+    ):
         findings.append(
             QcFinding(
                 file=file_label,
@@ -965,17 +1499,44 @@ def validate_local_asset_path(
         )
         return findings
 
-    decoded = unquote(s)
+    # 2. Non-HTTP(S) URI schemes (javascript:, data:, ftp://, smb://, etc.; file:// handled below)
+    has_non_http_scheme = (
+        not lower.startswith("file://")
+        and not decoded_lower.startswith("file://")
+        and (
+            bool(NON_HTTP_URI_SCHEME_RE.match(s))
+            or bool(NON_HTTP_URI_SCHEME_RE.match(decoded))
+        )
+    )
+    if has_non_http_scheme:
+        findings.append(
+            QcFinding(
+                file=file_label,
+                category="hygiene",
+                rule_id="HYGIENE-UNSAFE-PATH",
+                severity="error",
+                message=(
+                    f"Unsafe URI scheme in local asset path '{s}'; "
+                    "use project-relative local paths only."
+                ),
+                shot_id=shot_id,
+                location=location,
+                line=line,
+                match=s,
+            )
+        )
+        return findings
 
-    # 2. Absolute path escapes: file://, leading /, ~, Windows drive, UNC
+    # 3. Absolute path escapes: file://, leading / or \, ~, Windows drive, UNC
     is_abs = (
         lower.startswith("file://")
+        or decoded_lower.startswith("file://")
         or s.startswith("/")
         or decoded.startswith("/")
+        or s.startswith("\\")
+        or decoded.startswith("\\")
         or s.startswith("~")
         or decoded.startswith("~")
-        or s.startswith("\\\\")
-        or decoded.startswith("\\\\")
         or bool(re.match(r"^[A-Za-z]:", s))
         or bool(re.match(r"^[A-Za-z]:", decoded))
     )
@@ -997,7 +1558,7 @@ def validate_local_asset_path(
             )
         )
 
-    # 3. Path traversal (`..` in raw or percent-decoded segments, POSIX or Windows slashes)
+    # 4. Path traversal (`..` in raw or iteratively decoded segments, POSIX or Windows slashes)
     raw_segments = re.split(r"[/\\]+", s)
     dec_segments = re.split(r"[/\\]+", decoded)
     if ".." in raw_segments or ".." in dec_segments:
@@ -1015,13 +1576,29 @@ def validate_local_asset_path(
             )
         )
 
-    # 4. Containment & optional existence check against base_dir
+    # 5. Containment & optional existence check against base_dir
+    #    Always resolve candidate (strict=False) so intermediate symlinked directories
+    #    pointing outside base_dir are caught even when the leaf file does not exist yet.
     if base_dir is not None and not is_abs and ".." not in raw_segments and ".." not in dec_segments:
         root_res = base_dir.resolve()
         candidate = base_dir / s
-        if candidate.is_symlink() or candidate.exists():
+        if candidate.is_symlink() and not candidate.exists():
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="hygiene",
+                    rule_id="HYGIENE-PATH-TRAVERSAL",
+                    severity="error",
+                    message=f"Broken symlink referenced by asset path: '{s}'.",
+                    shot_id=shot_id,
+                    location=location,
+                    line=line,
+                    match=s,
+                )
+            )
+        else:
             try:
-                resolved = candidate.resolve(strict=True)
+                resolved = candidate.resolve(strict=False)
             except OSError:
                 findings.append(
                     QcFinding(
@@ -1029,7 +1606,7 @@ def validate_local_asset_path(
                         category="hygiene",
                         rule_id="HYGIENE-PATH-TRAVERSAL",
                         severity="error",
-                        message=f"Broken symlink referenced by asset path: '{s}'.",
+                        message=f"Unresolvable symlink/path referenced by asset path: '{s}'.",
                         shot_id=shot_id,
                         location=location,
                         line=line,
@@ -1054,20 +1631,20 @@ def validate_local_asset_path(
                             match=s,
                         )
                     )
-        elif check_exists:
-            findings.append(
-                QcFinding(
-                    file=file_label,
-                    category="hygiene",
-                    rule_id="HYGIENE-ASSET-MISSING",
-                    severity="error",
-                    message=f"Referenced local asset does not exist under {base_dir}: '{s}'.",
-                    shot_id=shot_id,
-                    location=location,
-                    line=line,
-                    match=s,
-                )
-            )
+                elif check_exists and not candidate.exists():
+                    findings.append(
+                        QcFinding(
+                            file=file_label,
+                            category="hygiene",
+                            rule_id="HYGIENE-ASSET-MISSING",
+                            severity="error",
+                            message=f"Referenced local asset does not exist under {base_dir}: '{s}'.",
+                            shot_id=shot_id,
+                            location=location,
+                            line=line,
+                            match=s,
+                        )
+                    )
 
     return findings
 
@@ -1274,7 +1851,7 @@ def _audit_cue_track(
     findings: list[QcFinding] = []
     audited = 0
     prev_start: float | None = None
-    prev_end: float | None = None
+    max_end: float | None = None
 
     for idx, raw_cue in enumerate(cues):
         cue_loc = f"{track_location}[{idx}]"
@@ -1296,33 +1873,15 @@ def _audit_cue_track(
         cue_shot_id = str(raw_cue.get("shot_id") or shot_id)
 
         # Check AI voice prohibition (captions-first / Nico's voice only)
-        if raw_cue.get("synthetic_voice") is True or raw_cue.get("ai_voice") is True:
-            findings.append(
-                QcFinding(
-                    file=file_label,
-                    category="canon",
-                    rule_id="CANON-NO-AI-VOICE",
-                    severity="error",
-                    message="Synthetic/AI voiceover is forbidden by Fractured Code policy (use Nico's voice or captions).",
-                    shot_id=cue_shot_id,
-                    location=cue_loc,
-                )
+        findings.extend(
+            _check_ai_voice_fields(
+                raw_cue,
+                file_label=file_label,
+                location=cue_loc,
+                shot_id=cue_shot_id,
+                lines=lines,
             )
-        for vk in ("voice_type", "voice_source", "tts_engine", "voice_mode"):
-            vval = raw_cue.get(vk)
-            if isinstance(vval, str) and vval.strip().lower() in SYNTHETIC_VOICE_VALUES:
-                findings.append(
-                    QcFinding(
-                        file=file_label,
-                        category="canon",
-                        rule_id="CANON-NO-AI-VOICE",
-                        severity="error",
-                        message=f"Synthetic/AI voiceover ({vk}={vval!r}) is forbidden (use Nico's voice or captions).",
-                        shot_id=cue_shot_id,
-                        location=f"{cue_loc}.{vk}",
-                        match=vval,
-                    )
-                )
+        )
 
         start_s, end_s, err_detail = _extract_cue_timing(raw_cue)
         if start_s is None or end_s is None:
@@ -1354,7 +1913,7 @@ def _audit_cue_track(
                     )
                 )
             else:
-                # Monotonicity & overlap checks
+                # Monotonicity & overlap checks (track max_end so shorter nested cues cannot mask overlaps)
                 if prev_start is not None and start_s < prev_start - 1e-6:
                     findings.append(
                         QcFinding(
@@ -1370,7 +1929,7 @@ def _audit_cue_track(
                             location=cue_loc,
                         )
                     )
-                elif prev_end is not None and start_s < prev_end - 1e-6:
+                elif max_end is not None and start_s < max_end - 1e-6:
                     findings.append(
                         QcFinding(
                             file=file_label,
@@ -1379,7 +1938,7 @@ def _audit_cue_track(
                             severity="error",
                             message=(
                                 f"Cue [{start_s:.3f}s, {end_s:.3f}s] overlaps previous cue ending at "
-                                f"{prev_end:.3f}s."
+                                f"{max_end:.3f}s."
                             ),
                             shot_id=cue_shot_id,
                             location=cue_loc,
@@ -1436,7 +1995,7 @@ def _audit_cue_track(
                     )
 
                 prev_start = start_s
-                prev_end = end_s
+                max_end = end_s if max_end is None else max(max_end, end_s)
 
         # Cue text presence, WPM readability, and canon checks
         raw_text = _extract_cue_text(raw_cue)
@@ -1620,7 +2179,10 @@ def _is_location_transition_shot(shot: Mapping[str, Any], prev_shot: Mapping[str
         return True
     if shot.get("insert_slot") or prev_shot.get("insert_slot"):
         return True
-    if shot.get("transition"):
+    trans = shot.get("transition")
+    if trans is True:
+        return True
+    if isinstance(trans, str) and trans.strip().lower() not in NO_LOCATION_TRANSITION_VALUES:
         return True
     cut_type = str(shot.get("cut_type") or "").strip().lower()
     if cut_type in ("hard_cut", "scene_cut", "time_cut", "time_skip", "flashback", "insert", "parallel", "cross_cut"):
@@ -1637,7 +2199,15 @@ def _location_tokens(loc_text: str) -> set[str]:
     folded, _ = canon_lint._fold_accents_with_map(loc_text.lower())
     # Split on em-dash / en-dash to focus on primary location phrase too
     tokens = re.findall(r"[a-z0-9]{2,}", folded)
-    return {t for t in tokens if t not in LOCATION_STOP_WORDS}
+    out: set[str] = set()
+    for t in tokens:
+        if t in LOCATION_STOP_WORDS:
+            continue
+        if len(t) >= 4 and t.endswith("s") and not t.endswith("ss"):
+            t = t[:-1]
+        if t not in LOCATION_STOP_WORDS:
+            out.add(t)
+    return out
 
 
 def _check_wardrobe_compatible(prev_w: str, cur_w: str) -> bool:
@@ -1697,71 +2267,15 @@ def _audit_storyboard_object(
     def _loc(suffix: str) -> str:
         return f"{path_prefix}.{suffix}" if path_prefix else suffix
 
-    # 1. Scene-level canon metadata checks
-    for key in EXPLICIT_LAUNCH_DATE_KEYS:
-        if key in payload and payload[key] is not None:
-            raw_val = str(payload[key]).strip()
-            if raw_val != "2027":
-                findings.append(
-                    QcFinding(
-                        file=file_label,
-                        category="canon",
-                        rule_id="CANON-LAUNCH-DATE",
-                        severity="error",
-                        message=f"Scene field '{key}' is {raw_val!r}; canon v7.1 public launch year must be '2027' only.",
-                        location=_loc(key),
-                        line=_find_json_line(lines, raw_val),
-                        match=raw_val,
-                    )
-                )
-
-    for key in EXPLICIT_CHAPTER_COUNT_KEYS:
-        if key in payload and payload[key] is not None:
-            val = _parse_finite_number(payload[key])
-            if val is None or int(val) != 15 or val != int(val):
-                findings.append(
-                    QcFinding(
-                        file=file_label,
-                        category="canon",
-                        rule_id="CANON-CHAPTER-COUNT",
-                        severity="error",
-                        message=f"Scene field '{key}' is {payload[key]!r}; Fractured Code v7.1 canon is 15 chapters + epilogue.",
-                        location=_loc(key),
-                        line=_find_json_line(lines, key),
-                        match=str(payload[key]),
-                    )
-                )
-
-    # Check scene title, book, chapter, description, tagline, pricing
-    for key in ("title", "book", "chapter", "description", "tagline", "logline", "pricing", "price_copy"):
-        val = payload.get(key)
-        if isinstance(val, str) and val.strip():
-            findings.extend(
-                _check_canon_text(
-                    file_label,
-                    val,
-                    location=_loc(key),
-                    base_line=_find_json_line(lines, val),
-                    check_dates=True,
-                    check_film_locks=False,
-                    check_stores=True,
-                    check_chapter_counts=True,
-                )
-            )
-    # Check scene notes for Kora/brand/legacy/pricing (do not fail internal dated notes like 'Storyboard-only 2026-09-11')
-    if isinstance(payload.get("notes"), str) and payload["notes"].strip():
-        findings.extend(
-            _check_canon_text(
-                file_label,
-                payload["notes"],
-                location=_loc("notes"),
-                base_line=_find_json_line(lines, payload["notes"]),
-                check_dates=False,
-                check_film_locks=False,
-                check_stores=False,
-                check_chapter_counts=True,
-            )
+    # 1. Scene-level canon metadata checks (dates, chapters, narrative copy, AI voice)
+    findings.extend(
+        _check_manifest_canon_metadata(
+            payload,
+            file_label=file_label,
+            lines=lines,
+            path_prefix=path_prefix,
         )
+    )
 
     # 2. Scene-level visual_grammar aspect ratio & lighting
     scene_aspect_ratios: list[str] = []
@@ -1893,7 +2407,22 @@ def _audit_storyboard_object(
     # Optional max_shots cap
     if "max_shots" in payload and payload["max_shots"] is not None:
         ms_val = _parse_finite_number(payload["max_shots"])
-        if ms_val is not None and len(shots) > int(ms_val):
+        if ms_val is None or ms_val < 1 or ms_val != int(ms_val):
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="continuity",
+                    rule_id="CONTINUITY-MAX-SHOTS-INVALID",
+                    severity="error",
+                    message=(
+                        f"Invalid max_shots={payload['max_shots']!r}; "
+                        "expected a positive integer."
+                    ),
+                    location=_loc("max_shots"),
+                    line=_find_json_line(lines, "max_shots"),
+                )
+            )
+        elif len(shots) > int(ms_val):
             findings.append(
                 QcFinding(
                     file=file_label,
@@ -1906,11 +2435,64 @@ def _audit_storyboard_object(
                 )
             )
 
-    min_shot_dur = _parse_finite_number(payload.get("min_shot_duration_s"))
-    if min_shot_dur is None:
+    min_shot_dur = config.min_shot_duration_s
+    if "min_shot_duration_s" in payload and payload["min_shot_duration_s"] is not None:
+        parsed_min = _parse_finite_number(payload["min_shot_duration_s"])
+        if parsed_min is None or parsed_min <= 0:
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="continuity",
+                    rule_id="CONTINUITY-DURATION-INVALID",
+                    severity="error",
+                    message=(
+                        f"Invalid min_shot_duration_s={payload['min_shot_duration_s']!r}; "
+                        "must be a finite positive number."
+                    ),
+                    location=_loc("min_shot_duration_s"),
+                    line=_find_json_line(lines, "min_shot_duration_s"),
+                )
+            )
+        else:
+            min_shot_dur = parsed_min
+
+    max_shot_dur = config.max_shot_duration_s
+    if "max_shot_duration_s" in payload and payload["max_shot_duration_s"] is not None:
+        parsed_max = _parse_finite_number(payload["max_shot_duration_s"])
+        if parsed_max is None or parsed_max <= 0:
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="continuity",
+                    rule_id="CONTINUITY-DURATION-INVALID",
+                    severity="error",
+                    message=(
+                        f"Invalid max_shot_duration_s={payload['max_shot_duration_s']!r}; "
+                        "must be a finite positive number."
+                    ),
+                    location=_loc("max_shot_duration_s"),
+                    line=_find_json_line(lines, "max_shot_duration_s"),
+                )
+            )
+        else:
+            max_shot_dur = parsed_max
+
+    if min_shot_dur > max_shot_dur:
+        findings.append(
+            QcFinding(
+                file=file_label,
+                category="continuity",
+                rule_id="CONTINUITY-DURATION-INVALID",
+                severity="error",
+                message=(
+                    f"Inverted shot duration bounds: min_shot_duration_s ({min_shot_dur:.2f}s) "
+                    f"> max_shot_duration_s ({max_shot_dur:.2f}s)."
+                ),
+                location=_loc("min_shot_duration_s"),
+                line=_find_json_line(lines, "min_shot_duration_s"),
+            )
+        )
         min_shot_dur = config.min_shot_duration_s
-    max_shot_dur = _parse_finite_number(payload.get("max_shot_duration_s"))
-    if max_shot_dur is None:
         max_shot_dur = config.max_shot_duration_s
 
     valid_chars = set((world_tokens.get("characters") or {}).keys())
@@ -2373,7 +2955,17 @@ def _audit_storyboard_object(
                     )
                 )
 
-        # --- 3g. Canon & visual lock checks on shot narrative/prompt fields ---
+        # --- 3g. Canon, AI-voice & visual lock checks on shot narrative/prompt fields ---
+        findings.extend(
+            _check_ai_voice_fields(
+                shot,
+                file_label=file_label,
+                location=shot_loc,
+                shot_id=shot_id,
+                lines=lines,
+            )
+        )
+
         for pfield in ("image_prompt", "visual_prompt", "prompt", "video_prompt", "motion"):
             pval = shot.get(pfield)
             if isinstance(pval, str) and pval.strip():
@@ -2404,6 +2996,40 @@ def _audit_storyboard_object(
                         location=f"{shot_loc}.{efield}",
                         shot_id=shot_id,
                         base_line=_find_json_line(lines, eval_s),
+                        check_dates=True,
+                        check_film_locks=False,
+                        check_stores=True,
+                        check_chapter_counts=True,
+                    )
+                )
+
+        # Check structured shot wardrobe dicts/strings for canon drifts
+        for wkey in ("wardrobe", "character_wardrobe"):
+            wval = shot.get(wkey)
+            if isinstance(wval, Mapping):
+                for wk, wdesc in wval.items():
+                    if isinstance(wdesc, str) and wdesc.strip():
+                        findings.extend(
+                            _check_canon_text(
+                                file_label,
+                                wdesc,
+                                location=f"{shot_loc}.{wkey}.{wk}",
+                                shot_id=shot_id,
+                                base_line=_find_json_line(lines, wdesc),
+                                check_dates=True,
+                                check_film_locks=False,
+                                check_stores=True,
+                                check_chapter_counts=True,
+                            )
+                        )
+            elif isinstance(wval, str) and wval.strip():
+                findings.extend(
+                    _check_canon_text(
+                        file_label,
+                        wval,
+                        location=f"{shot_loc}.{wkey}",
+                        shot_id=shot_id,
+                        base_line=_find_json_line(lines, wval),
                         check_dates=True,
                         check_film_locks=False,
                         check_stores=True,
@@ -2622,7 +3248,26 @@ def _audit_storyboard_object(
                 )
             )
         else:
-            start_expected = int(payload.get("start_shot_index") or 1)
+            start_expected = 1
+            if "start_shot_index" in payload and payload["start_shot_index"] is not None:
+                raw_start = _parse_finite_number(payload["start_shot_index"])
+                if raw_start is None or raw_start < 1 or raw_start != int(raw_start):
+                    findings.append(
+                        QcFinding(
+                            file=file_label,
+                            category="continuity",
+                            rule_id="CONTINUITY-SHOT-ORDER",
+                            severity="error",
+                            message=(
+                                f"Invalid start_shot_index={payload['start_shot_index']!r}; "
+                                "expected a positive integer."
+                            ),
+                            location=_loc("start_shot_index"),
+                            line=_find_json_line(lines, "start_shot_index"),
+                        )
+                    )
+                else:
+                    start_expected = int(raw_start)
             first_num, first_sid, _ = seq_nums[0]
             if first_num != start_expected:
                 findings.append(
@@ -2680,22 +3325,41 @@ def _audit_storyboard_object(
                         )
                     )
 
-    # 5. Cross-shot aspect ratio consistency & missing aspect warning
-    if len(shot_aspect_set) > 1 and not payload.get("allow_mixed_aspect"):
-        findings.append(
-            QcFinding(
-                file=file_label,
-                category="continuity",
-                rule_id="CONTINUITY-ASPECT-MISMATCH",
-                severity="error",
-                message=(
-                    f"Inconsistent aspect ratios across shots in same storyboard: "
-                    f"{sorted(shot_aspect_set)}."
-                ),
-                location=_loc("shots"),
-                line=_find_json_line(lines, "shots"),
+    # 5. Cross-shot and scene-vs-shot aspect ratio consistency & missing aspect warning
+    if not payload.get("allow_mixed_aspect"):
+        if len(shot_aspect_set) > 1:
+            findings.append(
+                QcFinding(
+                    file=file_label,
+                    category="continuity",
+                    rule_id="CONTINUITY-ASPECT-MISMATCH",
+                    severity="error",
+                    message=(
+                        f"Inconsistent aspect ratios across shots in same storyboard: "
+                        f"{sorted(shot_aspect_set)}."
+                    ),
+                    location=_loc("shots"),
+                    line=_find_json_line(lines, "shots"),
+                )
             )
-        )
+        elif scene_aspect_ratios and shot_aspect_set:
+            scene_aspect_set = set(scene_aspect_ratios)
+            mismatched = sorted(shot_aspect_set - scene_aspect_set)
+            if mismatched:
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="continuity",
+                        rule_id="CONTINUITY-ASPECT-MISMATCH",
+                        severity="error",
+                        message=(
+                            f"Shot aspect ratio(s) {mismatched} do not match scene declared "
+                            f"aspect ratio(s) {sorted(scene_aspect_set)}."
+                        ),
+                        location=_loc("shots"),
+                        line=_find_json_line(lines, "shots"),
+                    )
+                )
     if not scene_aspect_ratios and not shot_aspect_set:
         findings.append(
             QcFinding(
@@ -2756,24 +3420,52 @@ def _audit_storyboard_object(
             )
         )
 
-    budget_min = _parse_finite_number(
-        payload.get("min_duration_s") or payload.get("min_duration_budget_s")
-    )
-    if budget_min is not None and total_duration_s < budget_min - TIME_EPSILON_S:
-        findings.append(
-            QcFinding(
-                file=file_label,
-                category="continuity",
-                rule_id="CONTINUITY-SCENE-BUDGET",
-                severity="error",
-                message=(
-                    f"Total scene duration {total_duration_s:.2f}s is below minimum scene "
-                    f"budget {budget_min:.2f}s."
-                ),
-                location=_loc("shots"),
-                line=_find_json_line(lines, "shots"),
-            )
-        )
+    for min_bkey in ("min_duration_s", "min_duration_budget_s"):
+        if min_bkey in payload and payload[min_bkey] is not None:
+            budget_min = _parse_finite_number(payload[min_bkey])
+            if budget_min is None or budget_min <= 0:
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="continuity",
+                        rule_id="CONTINUITY-SCENE-BUDGET",
+                        severity="error",
+                        message=f"Invalid minimum scene budget {min_bkey}={payload[min_bkey]!r}.",
+                        location=_loc(min_bkey),
+                        line=_find_json_line(lines, min_bkey),
+                    )
+                )
+            elif budget_min > budget_max + TIME_EPSILON_S:
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="continuity",
+                        rule_id="CONTINUITY-SCENE-BUDGET",
+                        severity="error",
+                        message=(
+                            f"Minimum scene budget {min_bkey} ({budget_min:.2f}s) exceeds "
+                            f"maximum scene budget ({budget_max:.2f}s)."
+                        ),
+                        location=_loc(min_bkey),
+                        line=_find_json_line(lines, min_bkey),
+                    )
+                )
+            elif total_duration_s < budget_min - TIME_EPSILON_S:
+                findings.append(
+                    QcFinding(
+                        file=file_label,
+                        category="continuity",
+                        rule_id="CONTINUITY-SCENE-BUDGET",
+                        severity="error",
+                        message=(
+                            f"Total scene duration {total_duration_s:.2f}s is below minimum scene "
+                            f"budget {budget_min:.2f}s."
+                        ),
+                        location=_loc("shots"),
+                        line=_find_json_line(lines, "shots"),
+                    )
+                )
+            break
 
     # 7. Scene-level audio/caption tracks
     scene_bound = total_duration_s if total_duration_s > 0 else None
@@ -2797,6 +3489,14 @@ def _audit_storyboard_object(
     for audio_box_key in ("audio_manifest", "audio", "timing_manifest"):
         box = payload.get(audio_box_key)
         if isinstance(box, Mapping):
+            findings.extend(
+                _check_ai_voice_fields(
+                    box,
+                    file_label=file_label,
+                    location=_loc(audio_box_key),
+                    lines=lines,
+                )
+            )
             box_bound = _parse_finite_number(box.get("duration_s") or box.get("total_duration_s"))
             eff_bound = box_bound if box_bound is not None else scene_bound
             for sub_key in ("voiceover", "vo", "captions", "subtitles", "cues", "beats"):
@@ -2917,6 +3617,13 @@ def _audit_json_payload(
     # Multi-scene master manifest (`{"scenes": [...]}` or `{"storyboards": [...]}`)
     for multi_key in ("scenes", "storyboards"):
         if isinstance(payload.get(multi_key), list):
+            findings.extend(
+                _check_manifest_canon_metadata(
+                    payload,
+                    file_label=file_label,
+                    lines=lines,
+                )
+            )
             for s_idx, sc in enumerate(payload[multi_key]):
                 if isinstance(sc, Mapping) and "shots" in sc:
                     sf, sc_shots, sc_cues = _audit_storyboard_object(
@@ -2963,6 +3670,13 @@ def _audit_json_payload(
     # Standalone audio / caption timing manifest
     audio_track_keys = ("voiceover", "vo", "captions", "subtitles", "beats", "cues", "tracks")
     if any(k in payload for k in audio_track_keys):
+        findings.extend(
+            _check_manifest_canon_metadata(
+                payload,
+                file_label=file_label,
+                lines=lines,
+            )
+        )
         bound_max = _parse_finite_number(
             payload.get("duration_s")
             or payload.get("total_duration_s")
@@ -2986,6 +3700,14 @@ def _audit_json_payload(
         if isinstance(payload.get("tracks"), list):
             for ti, tr in enumerate(payload["tracks"]):
                 if isinstance(tr, Mapping):
+                    findings.extend(
+                        _check_ai_voice_fields(
+                            tr,
+                            file_label=file_label,
+                            location=f"tracks[{ti}]",
+                            lines=lines,
+                        )
+                    )
                     tr_bound = _parse_finite_number(tr.get("duration_s")) or bound_max
                     for ck in ("cues", "captions", "voiceover", "beats"):
                         if isinstance(tr.get(ck), list):
@@ -3102,6 +3824,7 @@ def _audit_srt_payload(
         config=config,
         bound_min_s=0.0,
         bound_max_s=None,
+        lines=text.splitlines(),
     )
     findings.extend(t_findings)
     return findings, t_count
@@ -3132,8 +3855,8 @@ def _audit_text_payload(
 
     # Check local asset links in markdown (`![alt](path)` / `[label](path)`)
     for m in MD_LINK_RE.finditer(text):
-        raw_target = m.group(1).strip()
-        if raw_target.startswith("#") or raw_target.lower().startswith(("http://", "https://", "mailto:")):
+        raw_target = (m.group(1) or m.group(2) or "").strip()
+        if not raw_target or raw_target.startswith("#") or raw_target.lower().startswith(("http://", "https://", "mailto:")):
             continue
         line_no = _line_for_offset(text, m.start())
         findings.extend(
@@ -3165,6 +3888,8 @@ def audit_content(
     cfg = config or QcConfig()
     tokens = cfg.world_tokens if cfg.world_tokens is not None else canon_lint.load_world_tokens()
     ext = (suffix or Path(file_label).suffix or ".json").lower()
+    if text.startswith("\ufeff"):
+        text = text.lstrip("\ufeff")
 
     findings: list[QcFinding] = []
     shots_audited = 0
@@ -3203,7 +3928,7 @@ def audit_file(
 ) -> AuditReport:
     """Read and audit a single file on disk."""
     cfg = config or QcConfig()
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
     eff_base = cfg.base_dir or base_dir or path.resolve().parent
     effective_cfg = dataclasses.replace(cfg, base_dir=eff_base)
     if base_dir is not None:
@@ -3454,7 +4179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if any(f.resolve() == out_res for f in files):
             print(f"Error: --output cannot overwrite an input file: {args.output}", file=sys.stderr)
             return 2
-        if args.output.exists() and not args.overwrite:
+        if (args.output.exists() or args.output.is_symlink()) and not args.overwrite:
             print(
                 f"Error: output file already exists (pass --overwrite to replace): {args.output}",
                 file=sys.stderr,
@@ -3503,7 +4228,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Error: cannot write report to {args.output}: {exc}", file=sys.stderr)
             return 2
     else:
-        print(rendered)
+        try:
+            print(rendered)
+        except BrokenPipeError:
+            pass
 
     return 0 if report.passed else 1
 

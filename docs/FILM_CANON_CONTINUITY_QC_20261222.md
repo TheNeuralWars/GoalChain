@@ -3,7 +3,7 @@
 - **Date:** 2026-12-22
 - **Branch:** `feat/agy-film-canon-continuity-qc-20261222`
 - **Module:** `tools/neural_wars_pipeline/canon_continuity_qc.py` (`neural-wars-canon-continuity-qc v1.0.0`, schema `1.0.0`, Python 3 stdlib only, zero third-party dependencies)
-- **Test Suite:** `tools/neural_wars_pipeline/tests/test_canon_continuity_qc.py` (30 tests) + existing pipeline suite (36 tests) = **66 tests total**
+- **Test Suite:** `tools/neural_wars_pipeline/tests/test_canon_continuity_qc.py` (36 tests) + existing pipeline suite (36 tests) = **72 tests total**
 - **Canon Baseline:** *The Neural Wars: Fractured Code* **v7.1** (15 chapters + epilogue; Kora Vega = Mileo Chen's partner, never sister/sibling, never Kora Chen; `$0.99` launch week / `$3.99` regular eBook; public launch year `2027` only; Neo-Citania; zero GoalChain/Solana/crypto/token/web3 leaks on narrative surfaces; captions-first / Nico's voice — zero synthetic AI voiceover; `"Made with AI"` disclosure for AI video)
 - **Final Verdict:** `REVIEW: approved`
 
@@ -162,9 +162,9 @@ python3 -m unittest discover -s tools/neural_wars_pipeline -v
 ```
 
 - **Suite breakdown:**
-  - `tests/test_canon_continuity_qc.py` — **30 tests** (all 4 pillars, CLI exit codes `0`/`1`/`2`, umbrella dispatch, real repo film fixtures)
+  - `tests/test_canon_continuity_qc.py` — **36 tests** (30 baseline covering all 4 pillars, CLI exit codes `0`/`1`/`2`, umbrella dispatch, real repo film fixtures + 6 peer-review hardening regression tests)
   - `tests/test_canon_lint.py`, `tests/test_qc_reviewer.py`, `tests/test_shortform_assembler.py` — **36 tests** (zero regressions across existing pipeline tools)
-- **Result:** **`66/66 OK`** (0 failures, 0 errors, 0 skips).
+- **Result:** **`72/72 OK`** (0 failures, 0 errors, 0 skips).
 
 ---
 
@@ -172,4 +172,48 @@ python3 -m unittest discover -s tools/neural_wars_pipeline -v
 
 **`REVIEW: approved`**
 
-All four pre-spend validation pillars, adversarial edge cases, CLI safety guards, and real *Fractured Code* (v7.1) film fixture integrations are verified with **66/66** passing unit and integration tests. Ready for branch review and integration (no commit/merge to `main`, no deploy, zero spend).
+All four pre-spend validation pillars, adversarial edge cases, CLI safety guards, and real *Fractured Code* (v7.1) film fixture integrations are verified with **72/72** passing unit and integration tests. Ready for branch review and integration (no commit/merge to `main`, no deploy, zero spend).
+
+---
+
+## 7. Adversarial Peer Review & Hardening
+
+An adversarial peer review of `tools/neural_wars_pipeline/canon_continuity_qc.py` identified six concrete security, Canon v7.1, continuity, audio-sync, and CLI/IO hardening gaps (`PASS-WITH-FIXES` prior to remediation), all of which have been resolved and locked down with dedicated regression tests in `TestPeerReviewHardeningRegressions`:
+
+### Findings & Fixes
+
+1. **[P0 — Security / Path Hygiene] Multi-encoded traversal, decoded NUL/control bytes, leading backslash, non-HTTP URI schemes, and intermediate symlink-directory escapes (`validate_local_asset_path`)**
+   - **Finding:** Single-pass `unquote()` missed double-encoded escapes (`%252e%252e/...`, `%252fetc/passwd`); NUL/control checks ran before percent-decoding (`renders/shot%00.png` slipped through); single leading backslashes (`\Windows\...`) and non-HTTP(S) URI schemes (`javascript:`, `data:`, `ftp://`, `smb://`) were unblocked; and symlink containment was skipped when a leaf file did not exist yet inside an intermediate symlinked directory pointing outside `--base-dir`.
+   - **Fix:** Iteratively URL-decode up to 5 rounds until stable; inspect both raw and decoded strings for control/NUL bytes, non-HTTP(S) URI schemes (`HYGIENE-UNSAFE-PATH`), leading backslashes (`HYGIENE-ABSOLUTE-PATH`), and traversal segments (`HYGIENE-PATH-TRAVERSAL`); always check `candidate.resolve(strict=False).is_relative_to(root_res)` under `--base-dir` (while still flagging broken leaf symlinks).
+
+2. **[P0 — Canon v7.1] `CANON-NO-AI-VOICE` enforcement gaps across manifest scopes and engine strings (`_check_ai_voice_fields`)**
+   - **Finding:** Synthetic voiceover checks ran only inside per-cue dicts and matched exact lowercase tokens only, missing scene-level, `audio_manifest`-level, track-level, and shot-level flags as well as compound/versioned TTS names (`"ElevenLabs v2"`, `"OpenAI TTS"`, `"neural-tts"`, `"play.ht"`).
+   - **Fix:** Added `_check_ai_voice_fields()` matching booleans (`ai_voice`, `synthetic_voice`) and regex-matched synthetic/TTS engine values across manifest/scene, audio-manifest/track, shot, and cue scopes, while keeping human/Nico/captions metadata clean.
+
+3. **[P0 — Canon v7.1] Missing top-level canon metadata checks on multi-scene & audio manifests, structured `wardrobe` dict leaks, and lock-negation / parenthetical attribution bugs (`_check_manifest_canon_metadata`, `_check_canon_text`)**
+   - **Finding:** Multi-scene (`scenes`/`storyboards`) and standalone audio manifests bypassed top-level `title`/`launch_year`/`chapter_count`/`pricing` checks; structured `shot["wardrobe"]` dicts skipped canon text checks; an earlier unrelated negation inside a character-lock match masked a subsequent real violation (e.g. `"Kora Vega has a scar behind her right ear, not her left, and wears a cybernetic ear implant"`); and parenthetical possessive relations (`"Kora Vega (Mileo's partner), ... brown eyes"`) could falsely attribute Kora's traits to Mileo.
+   - **Fix:** Applied `_check_manifest_canon_metadata()` across storyboard, multi-scene, and standalone audio manifests; audited structured `wardrobe`/`character_wardrobe` values for Canon v7.1 drifts; scoped inline lock negations to the immediate trailing clause while guarding parenthetical possessive relation clauses.
+
+4. **[P1 — Continuity & Crash Hardening] Unhandled `start_shot_index` crash, silent invalid `max_shots`/duration overrides, scene-vs-shot aspect mismatch, and `"none"` location transition (`_audit_storyboard_object`, `_is_location_transition_shot`, `_location_tokens`)**
+   - **Finding:** Non-numeric `start_shot_index` raised an unhandled `ValueError`; invalid `max_shots`, negative/inverted `min_shot_duration_s`/`max_shot_duration_s`, and invalid/inverted `min_duration_s` were silently ignored; all-`9:16` shots inside a `16:9` scene escaped `CONTINUITY-ASPECT-MISMATCH`; truthy `transition: "none"` falsely suppressed `CONTINUITY-LOCATION-JUMP`; and singular/plural location words (`"Tunnel"` vs `"tunnels"`) caused false warnings on real scenes (e.g. `FC-S02.json`).
+   - **Fix:** Validated `start_shot_index` (`CONTINUITY-SHOT-ORDER`), `max_shots` (`CONTINUITY-MAX-SHOTS-INVALID`), shot duration bounds (`CONTINUITY-DURATION-INVALID`), and min/max scene budgets (`CONTINUITY-SCENE-BUDGET`); enforced scene-vs-shot aspect compatibility (`CONTINUITY-ASPECT-MISMATCH`); excluded no-op strings (`none`, `false`, `continuous`, etc.) from location transitions; and normalized simple trailing plural `s` in `_location_tokens()`.
+
+5. **[P1 — Audio Sync] Hidden cue overlaps after nested cues & inaccurate SRT line numbers (`_audit_cue_track`, `_audit_srt_payload`)**
+   - **Finding:** Overwriting `prev_end` with a shorter nested cue's end time (`[0, 5]`, `[1, 2]`, `[3, 4]`) hid the third cue's overlap with the first cue; SRT cue findings always reported `line=1` because source lines were omitted.
+   - **Fix:** Tracked running `max_end = max(max_end, end_s)` in `_audit_cue_track()` and passed `lines=text.splitlines()` from `_audit_srt_payload()`.
+
+6. **[P1 — I/O & CLI Safety] UTF-8 BOM parsing failure, dangling-symlink `--output` overwrite bypass, and stdout `BrokenPipeError` (`audit_content`, `audit_file`, `main`)**
+   - **Finding:** UTF-8 BOM-prefixed JSON failed with `SCHEMA-JSON-INVALID`; `--output` pointing to a dangling symlink bypassed the overwrite guard because `.exists()` was `False`; piping CLI output to `head` emitted a Python traceback on `BrokenPipeError`.
+   - **Fix:** Decoded files with `utf-8-sig` and stripped leading `\ufeff` in `audit_content()`; checked `(args.output.exists() or args.output.is_symlink())` before writing without `--overwrite`; handled `BrokenPipeError` cleanly on stdout.
+
+### Post-Hardening Verification
+
+Command executed from `/workspace/agy-sprint-20261221/front8-film-qc`:
+
+```bash
+python3 -m unittest discover -s tools/neural_wars_pipeline -v
+```
+
+- **Exact test count:** **72 tests** (`36` in `tools/neural_wars_pipeline/tests/test_canon_continuity_qc.py` — 30 baseline + 6 new peer-review regression tests — plus `36` across `test_canon_lint.py`, `test_qc_reviewer.py`, and `test_shortform_assembler.py`).
+- **Result:** **`72/72 OK`** (0 failures, 0 errors, 0 skips; also verified `72/72 OK` under `python3 -W error`).
+- **Post-Hardening Verdict:** **`REVIEW: approved`**
