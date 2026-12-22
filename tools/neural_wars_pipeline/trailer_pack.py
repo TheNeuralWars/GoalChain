@@ -896,7 +896,7 @@ def _inspect_relative_file_in_root(
 
     cur_fd = os.open(
         os.fspath(asset_root_resolved),
-        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_NONBLOCK,
     )
     walked_parts: list[str] = []
     file_fd: int | None = None
@@ -906,7 +906,7 @@ def _inspect_relative_file_in_root(
             try:
                 next_fd = os.open(
                     part,
-                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_NONBLOCK,
                     dir_fd=cur_fd,
                 )
             except FileNotFoundError as exc:

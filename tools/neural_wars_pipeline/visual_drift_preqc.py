@@ -194,8 +194,9 @@ _ZERO_WIDTH_RE = re.compile(
 )
 _BIDI_CONTROL_RE = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _MADE_WITH_AI_NEGATION_RE = re.compile(
-    r"(?:^|[\s(\[;,:./\-])(?:not|never|no|without|zero|non-?)\s+"
-    r"(?:actually\s+|really\s+|entirely\s+|wholly\s+)?$",
+    r"(?:^|[\s(\[;,:./\-])(?:not|never|no|without|zero|non-?|nunca|sin|ni|ningun[oa]?|"
+    r"no\s+fue|no\s+esta|no\s+es)\s+"
+    r"(?:(?:actually|really|entirely|wholly|totalmente|created\s+or|generated\s+or)\s+)?$",
     re.IGNORECASE,
 )
 _UNICODE_DASHES_RE = re.compile(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
@@ -206,24 +207,29 @@ _HOMOGLYPH_TRANS = str.maketrans({
     # Cyrillic Latin-confusables
     "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
     "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
-    "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J", "\u04ae": "Y",
-    "\u04ba": "H", "\u04c0": "I", "\u0474": "V", "\u04e8": "O", "\u0500": "D",
-    "\u051c": "W",
-    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
-    "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0456": "i",
-    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04bb": "h", "\u04cf": "l",
-    "\u0475": "v", "\u04e9": "o", "\u0501": "d", "\u051b": "q", "\u051d": "w",
+    "\u0423": "Y", "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J",
+    "\u04ae": "Y", "\u04ba": "H", "\u04c0": "I", "\u0474": "V", "\u04e8": "O",
+    "\u0500": "D", "\u050c": "G", "\u051a": "Q", "\u051c": "W",
+    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043c": "m", "\u043e": "o",
+    "\u0440": "p", "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x",
+    "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04bb": "h",
+    "\u04cf": "l", "\u0475": "v", "\u04e9": "o", "\u0501": "d", "\u050d": "g",
+    "\u051b": "q", "\u051d": "w",
     # Greek Latin-confusables
     "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
     "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
     "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u037f": "J",
     "\u03f9": "C",
-    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
-    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+    "\u03b1": "a", "\u03b2": "b", "\u03b5": "e", "\u03b7": "n", "\u03b9": "i",
+    "\u03ba": "k", "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c2": "c",
+    "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
     "\u03f0": "k", "\u03f1": "p", "\u03f2": "c", "\u03f3": "j", "\u03f5": "e",
-    # Latin non-NFD confusables
+    # Armenian Latin-confusables
+    "\u0570": "h", "\u0578": "n", "\u057d": "u", "\u0585": "o",
+    # Latin / IPA non-NFD confusables
     "\u0131": "i", "\u0237": "j", "\u0142": "l", "\u0141": "L",
     "\u00f8": "o", "\u00d8": "O", "\u0111": "d", "\u0110": "D", "\u00df": "ss",
+    "\u0251": "a", "\u0261": "g", "\u0269": "i", "\u028b": "v",
 })
 _SISTER_TERM_CANON_RE = re.compile(
     r"\b(?:sisters?|siblings?|stepsister|step-sister|half-sister|"
@@ -290,7 +296,7 @@ def fold_canon_confusables(text: str) -> str:
     s = unicodedata.normalize("NFD", s)
     s = "".join(
         ch for ch in s
-        if unicodedata.category(ch) not in ("Mn", "Cf")
+        if unicodedata.category(ch) not in ("Mn", "Me", "Cf")
         and not (unicodedata.category(ch) == "Cc" and ch not in ("\n", "\r", "\t"))
     )
     s = s.translate(_HOMOGLYPH_TRANS)
@@ -559,7 +565,7 @@ def _open_dir_chain_nofollow(
             try:
                 next_fd = os.open(
                     part,
-                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_NONBLOCK,
                     dir_fd=cur_fd,
                 )
             except FileNotFoundError:
@@ -573,7 +579,7 @@ def _open_dir_chain_nofollow(
                 try:
                     next_fd = os.open(
                         part,
-                        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_NONBLOCK,
                         dir_fd=cur_fd,
                     )
                 except OSError as exc2:

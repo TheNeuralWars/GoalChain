@@ -718,5 +718,51 @@ class TestCaptionSync(unittest.TestCase):
             self.assertIn("non-regular", proc_fifo.stderr.lower())
 
 
+    def test_peer_review_homoglyph_and_enclosing_mark_store_evasion_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            en_srt = td_path / "en.srt"
+            es_srt = td_path / "es.srt"
+            en_srt.write_bytes(
+                b"\xef\xbb\xbf"
+                + (
+                    "1\r\n00:00:00,000 --> 00:00:02,000\r\n"
+                    "Available on A\u20dd\u043c\u0251z\u0585\u0578\r\n\r\n"
+                    "2\r\n00:00:02,000 --> 00:00:04,000\r\n"
+                    "Made with AI — Fractured Code (2027)\r\n"
+                ).encode("utf-8")
+            )
+            es_srt.write_bytes(
+                b"\xef\xbb\xbf"
+                + (
+                    "1\r\n00:00:00,000 --> 00:00:02,000\r\n"
+                    "C\u00f3digo Fracturado en Neo-Citania\r\n\r\n"
+                    "2\r\n00:00:02,000 --> 00:00:04,000\r\n"
+                    "Hecho con IA — C\u00f3digo Fracturado (2027)\r\n"
+                ).encode("utf-8")
+            )
+            report = cs.run_caption_sync(en_path=en_srt, es_path=es_srt)
+            self.assertEqual(report["verdict"], "FAIL")
+            self.assertFalse(report["gates"]["canon_v7_1"]["passed"])
+
+    def test_peer_review_spanish_negated_ai_disclosure_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            en_srt = td_path / "en.srt"
+            es_srt = td_path / "es.srt"
+            en_srt.write_text(
+                "1\n00:00:00,000 --> 00:00:02,000\nNeo-Citania, 2027.\n\n"
+                "2\n00:00:02,000 --> 00:00:04,000\nNo fue Made with AI — Fractured Code\n",
+                encoding="utf-8",
+            )
+            es_srt.write_text(
+                "1\n00:00:00,000 --> 00:00:02,000\nNeo-Citania, 2027.\n\n"
+                "2\n00:00:02,000 --> 00:00:04,000\nNo fue Hecho con IA — C\u00f3digo Fracturado\n",
+                encoding="utf-8",
+            )
+            report = cs.run_caption_sync(en_path=en_srt, es_path=es_srt)
+            self.assertEqual(report["verdict"], "FAIL")
+            self.assertFalse(report["gates"]["mandatory_ai_disclosure"]["passed"])
+
 if __name__ == "__main__":
     unittest.main()

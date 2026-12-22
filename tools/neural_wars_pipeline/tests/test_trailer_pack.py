@@ -311,5 +311,26 @@ class TestTrailerPack(unittest.TestCase):
             self.assertTrue((out_dir / tp.DEFAULT_MD_FILENAME).is_file())
 
 
+    def test_peer_review_armenian_cyrillic_homoglyph_and_enclosing_mark_folding(self) -> None:
+        from tools.neural_wars_pipeline.visual_drift_preqc import fold_canon_confusables
+        folded = fold_canon_confusables("A\u20dd\u043c\u0251z\u0585\u0578 K\u0269\u0578dle")
+        self.assertIn("amazon", folded.lower())
+        self.assertIn("kindle", folded.lower())
+
+    def test_peer_review_spanish_negation_blocks_fake_ai_disclosure(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            m = _valid_manifest()
+            m["disclosure"]["label"] = "Nunca Made with AI"
+            m["credits"][1]["name"] = "Sin Made with AI"
+            m["caption_tracks"][0]["content"] = (
+                "1\n00:00:00,000 --> 00:00:04,000\n2148 Neo-Citania.\n\n"
+                "2\n00:00:22,000 --> 00:00:26,000\nNunca Made with AI (2027).\n"
+            )
+            mpath = Path(td) / "manifest.json"
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaises(tp.TrailerPackError) as ctx:
+                tp.build_trailer_pack(mpath)
+            self.assertEqual(ctx.exception.exit_code, 1)
+
 if __name__ == "__main__":
     unittest.main()
