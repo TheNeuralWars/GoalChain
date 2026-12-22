@@ -33,7 +33,7 @@ const DIST = join(HERE, "dist");
 const ORIGIN = "https://goalworld.fun";
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
-const NAV_KEYS = ["BOOK", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
+const NAV_KEYS = ["BOOK", "UNIVERSE", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
 
 function parsePage(file) {
   const raw = readFileSync(file, "utf8");
@@ -83,6 +83,31 @@ function prerenderLive(body, feed, R) {
   const declared = (body.match(/data-live-feed/g) || []).length;
   if (boards !== declared) throw new Error(`live board prerender: matched ${boards} of ${declared} [data-live-feed] boards (placeholder markup changed?)`);
   return out;
+}
+
+function loadUniverseRenderer() {
+  const src = readFileSync(join(SRC, "assets/js/universe-atlas.js"), "utf8");
+  const mod = { exports: {} };
+  new Function("module", "exports", "self", src)(mod, mod.exports, undefined);
+  if (typeof mod.exports.renderInitialMarkup !== "function") {
+    throw new Error("universe-atlas.js: renderInitialMarkup missing");
+  }
+  return mod.exports;
+}
+
+function prerenderUniverse(body, canon, U) {
+  const initial = U.renderInitialMarkup(canon);
+  const bootstrapJson = JSON.stringify(canon).replace(/</g, "\\u003c");
+  return fill(body, {
+    UNIVERSE_MAP_SVG: initial.mapSvg,
+    UNIVERSE_MAP_BUTTONS: initial.mapButtons,
+    UNIVERSE_DOSSIER: initial.dossier,
+    UNIVERSE_ERA_SCRUBBER: initial.eraScrubber,
+    UNIVERSE_TIMELINE: initial.timeline,
+    UNIVERSE_PALETTES: initial.palettes,
+    UNIVERSE_TOTAL_COUNT: String(initial.totalCount),
+    UNIVERSE_BOOTSTRAP: `<script type="application/json" id="universe-canon-bootstrap">${bootstrapJson}</script>`,
+  });
 }
 
 // ---- JSON-LD structured data (schema.org) ----
@@ -167,6 +192,19 @@ function buildJsonLd(slug, canonical, meta, body) {
       })),
     });
   }
+  if (slug === "universe") {
+    graph.push({
+      "@type": "BookSeries",
+      "@id": `${canonical}#series`,
+      url: canonical,
+      name: "The Neural Wars",
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+      publisher: { "@id": ORG_ID },
+      inLanguage: "en",
+      genre: ["Science Fiction", "Biopunk", "Techno-Thriller"],
+      description: meta.description,
+    });
+  }
   // Escape "<" so the payload can never terminate the <script> block early.
   return JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c");
 }
@@ -183,30 +221,43 @@ function build() {
   const feed = existsSync(feedPath) ? JSON.parse(readFileSync(feedPath, "utf8")) : null;
   const liveR = feed ? loadLiveRenderer() : null;
 
+  const universePath = join(SRC, "data/universe-canon.json");
+  const universeCanon = existsSync(universePath) ? JSON.parse(readFileSync(universePath, "utf8")) : null;
+  const universeR = universeCanon ? loadUniverseRenderer() : null;
+
   const sitemap = [];
   for (const { meta, body } of pages) {
     const slug = meta.slug;
     const isHome = slug === "index";
+    const isReaderSurface = slug === "book" || slug === "universe";
     const canonical = isHome ? `${ORIGIN}/` : `${ORIGIN}/${slug}.html`;
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
-    const bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
+    let bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
+    if (slug === "universe" && universeCanon && universeR) {
+      bodyOut = prerenderUniverse(bodyOut, universeCanon, universeR);
+    }
     const stickyCta =
       slug === "book"
         ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>'
+        : slug === "universe"
+        ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>'
         : '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
     const ogImageAlt =
       slug === "book"
         ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
+        : slug === "universe"
+        ? "The Neural Wars Universe Atlas &amp; Timeline — GoalWorld Story &amp; Cinema Studio."
         : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
-    const footerExploreExtra =
-      slug === "book"
-        ? ""
-        : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
-    const footerCommunityExtra =
-      slug === "book"
-        ? ""
-        : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
+    const footerExploreExtra = isReaderSurface
+      ? ""
+      : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
+    const footerCommunityExtra = isReaderSurface
+      ? ""
+      : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
+    const extraScripts = Array.isArray(meta.scripts)
+      ? meta.scripts.map((src) => `<script src="${src}" defer></script>`).join("\n    ")
+      : "";
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
@@ -214,6 +265,7 @@ function build() {
       OG_IMAGE_ALT: ogImageAlt,
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
+      EXTRA_SCRIPTS: extraScripts,
       BODY: bodyOut,
       STICKY_CTA: stickyCta,
       FOOTER_EXPLORE_EXTRA: footerExploreExtra,

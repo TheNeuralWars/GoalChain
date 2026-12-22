@@ -13,7 +13,8 @@ class T(unittest.TestCase):
 
     def page(self, name, body):
         p = os.path.join(self.tmp, name)
-        open(p, "w").write(f"<html><head><meta name='description' content='x'></head><body>{body}</body></html>")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(f"<html><head><meta name='description' content='x'></head><body>{body}</body></html>")
         return p
 
     def test_visible_text_skips_scripts_keeps_alt(self):
@@ -50,7 +51,8 @@ class T(unittest.TestCase):
 
     def test_bad_rules_file_exit_2(self):
         bad = os.path.join(self.tmp, "r.json")
-        json.dump({"rules": [{"id": "x", "pattern": "(", "reason": "r", "severity": "block"}]}, open(bad, "w"))
+        with open(bad, "w", encoding="utf-8") as fh:
+            json.dump({"rules": [{"id": "x", "pattern": "(", "reason": "r", "severity": "block"}]}, fh)
         p = self.page("a.html", "<p>x</p>")
         self.assertEqual(2, cbs.main([p, "--rules", bad]))
 

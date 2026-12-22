@@ -1,0 +1,196 @@
+<!-- meta {"slug":"universe","title":"The Neural Wars Universe · Interactive Timeline & Lore Atlas","description":"Explore The Neural Wars canon v7.1: interactive era timeline from Pre-Severing to 2148 Neo-Citania and Earth's New Song, searchable lore atlas, and character connection map.","nav":"UNIVERSE","preload":"<link rel=\"preload\" as=\"image\" href=\"/assets/img/keyframe-skybridge.webp\" imagesrcset=\"/assets/img/keyframe-skybridge-640.webp 640w, /assets/img/keyframe-skybridge.webp 1200w\" imagesizes=\"100vw\" fetchpriority=\"high\" />","scripts":["/assets/js/universe-atlas.js"]} -->
+<div class="universe-shell" data-universe-atlas>
+  <section class="hero universe-hero" id="hero">
+    <div class="hero-bg" aria-hidden="true">
+      <img src="/assets/img/keyframe-skybridge.webp" alt="Neo-Citania polarized glass skybridge rising through steel mist — Made with AI" width="1200" height="750" fetchpriority="high" srcset="/assets/img/keyframe-skybridge-640.webp 640w, /assets/img/keyframe-skybridge.webp 1200w" sizes="100vw" />
+    </div>
+    <div class="wrap">
+      <p class="eyebrow rise">The Neural Wars &middot; Living Canon v7.1 &middot; Interactive Atlas</p>
+      <h1 class="rise">The Neural Wars <span class="serif grad-text">Universe</span></h1>
+      <p class="lead rise-2">
+        Trace four epochs of memory, defiance, and deep-time signal &mdash; from the 4.5-billion-year-old
+        Yggdrasil Network through 2148 Neo-Citania (<em>Fractured Code</em>) to the outer horizon of
+        <em>Earth&rsquo;s New Song</em>.
+      </p>
+      <div class="btn-row rise-2">
+        <a class="btn btn-primary" href="#connection-map">Explore Connection Map &darr;</a>
+        <a class="btn btn-secondary" href="#atlas">Browse Era Timeline &darr;</a>
+        <a class="btn btn-ghost" href="/book.html#sample">Read Chapter 1 free &rarr;</a>
+      </div>
+      <ul class="book-meta-strip universe-telemetry rise-2" aria-label="Universe atlas quick facts">
+        <li><strong>Canon v7.1</strong> verified</li>
+        <li>4.5B BCE &rarr; 2155+</li>
+        <li>432 Hz cage vs. 528 Hz Coil</li>
+        <li>100% spoiler-free of Book 1&rsquo;s ending</li>
+      </ul>
+      <p class="hero-note">Companion visual art &amp; character stills are <strong>Made with AI</strong> under director Nico Pez against locked visual canon sheets.</p>
+    </div>
+  </section>
+
+  <section class="section band" id="connection-map">
+    <div class="wrap">
+      <div class="section-head-row">
+        <div>
+          <p class="kicker">Interactive Connection Map</p>
+          <h2>Minds, tunnels &amp; power architecture.</h2>
+          <p class="lead">
+            Select or focus any node to trace verified Canon v7.1 relationships across Neo-Citania&rsquo;s
+            surface towers, the Fractured Sub-Grid, Pavilion 9, and the outer solar horizon.
+          </p>
+        </div>
+        <div class="map-legend" aria-label="Connection map node categories">
+          <span class="legend-item"><span class="legend-dot" style="background:#e5a93c" aria-hidden="true"></span>Characters</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#708090" aria-hidden="true"></span>System Antagonist</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#7fb2ff" aria-hidden="true"></span>Locations</span>
+          <span class="legend-item"><span class="legend-dot" style="background:#9d8cff" aria-hidden="true"></span>Cosmic Substrate</span>
+        </div>
+      </div>
+
+      <div class="atlas-map-layout">
+        <div class="atlas-map-card">
+          <div class="atlas-map-stage" data-map-stage>
+            {{UNIVERSE_MAP_SVG}}
+          </div>
+          <div class="atlas-map-bar" role="group" aria-label="Select a canon node on the connection map" data-map-node-bar>
+            {{UNIVERSE_MAP_BUTTONS}}
+          </div>
+          <p class="atlas-map-hint small faint">
+            Tip: Click, Tab-focus, or press Left/Right arrow keys on any map node to highlight direct canon links and inspect its dossier.
+          </p>
+        </div>
+
+        <aside class="atlas-dossier card" aria-label="Selected canon node dossier" aria-live="polite" data-map-dossier>
+          {{UNIVERSE_DOSSIER}}
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="atlas">
+    <div class="wrap">
+      <p class="kicker">Interactive Timeline &amp; Lore Atlas</p>
+      <h2>Four epochs. Zero Book 1 ending spoilers.</h2>
+      <p class="lead">
+        Filter by epoch or discipline, search any canon term, or switch between
+        <strong>Spoiler-Free Preview</strong> and <strong>Deep Lore Notes</strong> for locked technical specs
+        and visual bible palettes.
+      </p>
+
+      <div class="era-scrubber" role="group" aria-label="Filter timeline by era" data-era-scrubber>
+        {{UNIVERSE_ERA_SCRUBBER}}
+      </div>
+
+      <div class="atlas-control-deck" aria-label="Atlas filters and search">
+        <div class="atlas-controls-row">
+          <div class="atlas-cat-group" role="group" aria-label="Filter entries by category">
+            <button type="button" class="chip" data-cat-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="chip" data-cat-filter="event" aria-pressed="false">Key Events</button>
+            <button type="button" class="chip" data-cat-filter="character" aria-pressed="false">Characters</button>
+            <button type="button" class="chip" data-cat-filter="location" aria-pressed="false">Locations</button>
+            <button type="button" class="chip" data-cat-filter="tech" aria-pressed="false">Tech &amp; Neural Grid</button>
+          </div>
+
+          <div class="spoiler-toggle-group" role="group" aria-label="Lore depth mode">
+            <button type="button" class="spoiler-btn" data-spoiler-mode="preview" aria-pressed="true">Spoiler-Free Preview</button>
+            <button type="button" class="spoiler-btn" data-spoiler-mode="deep" aria-pressed="false">Deep Lore Notes</button>
+          </div>
+        </div>
+
+        <div class="atlas-search-row">
+          <div class="atlas-search-wrap">
+            <label class="vh" for="atlas-search">Search The Neural Wars lore atlas</label>
+            <input
+              id="atlas-search"
+              class="faq-search atlas-search-input"
+              type="search"
+              data-atlas-search
+              autocomplete="off"
+              placeholder="Search Neo-Citania, Kora Vega, 528 Hz, Pavilion 9, Tunnel Six… (press /)"
+            />
+            <button type="button" class="atlas-search-clear" data-atlas-search-clear aria-label="Clear search query" hidden>&times;</button>
+          </div>
+          <div class="atlas-status-bar">
+            <span class="atlas-count" data-atlas-count aria-live="polite">Showing {{UNIVERSE_TOTAL_COUNT}} of {{UNIVERSE_TOTAL_COUNT}} canon entries</span>
+            <button type="button" class="chip" data-atlas-expand-all aria-pressed="false">Expand all</button>
+          </div>
+        </div>
+
+        <p class="atlas-spoiler-note small" data-spoiler-note aria-live="polite">
+          Spoiler-Free Preview active: curated canon introductions ideal before reading Chapter 1.
+        </p>
+      </div>
+
+      <div class="atlas-timeline-stream" data-atlas-timeline>
+        {{UNIVERSE_TIMELINE}}
+      </div>
+    </div>
+  </section>
+
+  <section class="section band" id="visual-canon">
+    <div class="wrap">
+      <p class="kicker">Frequency Spectrum &amp; Visual Canon</p>
+      <h2>The physics of 432 Hz vs. 528 Hz.</h2>
+      <p class="lead">
+        Every scene in <em>Fractured Code</em> and its companion 2.39:1 visual film drafts obeys locked
+        frequency mechanics, chiaroscuro lighting grammar, and frozen color palettes.
+      </p>
+
+      <div class="grid grid-2 freq-grid" style="margin-top:1.75rem">
+        <article class="card freq-card freq-432">
+          <div class="freq-head">
+            <span class="freq-hz">432 Hz</span>
+            <span class="video-tag" style="color:var(--cyan);margin:0">Control Carrier &middot; Neo-Citania</span>
+          </div>
+          <h3>The Link &mdash; Algorithmic Equilibrium</h3>
+          <p>Generated by subterranean cooling arrays beneath NeuroSys Tower, the 432 Hz carrier clamps resting heart rates to 65 BPM, flattens grief under Protocol 17-A, and holds eight million minds inside cold steel-and-glass uniformity.</p>
+          <div class="freq-wave wave-432" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        </article>
+
+        <article class="card freq-card freq-528">
+          <div class="freq-head">
+            <span class="freq-hz">528 Hz</span>
+            <span class="video-tag" style="color:var(--purple-text);margin:0">Awakening Resonance &middot; Serpent&rsquo;s Coil</span>
+          </div>
+          <h3>The Coil &mdash; Biological Rebellion</h3>
+          <p>Dormant inside human DNA for 300,000 years, the Serpent&rsquo;s Coil resonates at 528 Hz once severed from the Link &mdash; lighting indigo fractal pathways beneath the left wrist and tuning into Earth&rsquo;s 4.5-billion-year-old Yggdrasil Network.</p>
+          <div class="freq-wave wave-528" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        </article>
+      </div>
+
+      <div class="grid grid-4 palette-grid" style="margin-top:1.25rem">
+        {{UNIVERSE_PALETTES}}
+      </div>
+
+      <div class="brand-sep-inline" style="margin-top:1.75rem">
+        <p style="margin:0">
+          <strong>Honest craft &amp; AI disclosure:</strong> <em>Fractured Code</em> (Official v7.1 edition, 15 chapters + epilogue) is written and directed by <strong>Nico Pez</strong>. All companion character portraits, location art, and film-draft clips shown in this Atlas are <strong>Made with AI</strong> under Nico&rsquo;s direction against locked visual canon sheets; cinema previews remain captions-only or instrumental drafts (no synthetic narration) until Nico records his own voice.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="universe-waitlist">
+    <div class="wrap">
+      <div class="universe-waitlist-cta">
+        <div>
+          <p class="kicker">Enter 2148 Neo-Citania &middot; Book 1</p>
+          <h2>Ready to step past the 158th leaf?</h2>
+          <p class="lead">
+            <em>The Neural Wars: Fractured Code</em> (Official v7.1 edition &mdash; 15 chapters + epilogue)
+            releases in <strong>2027</strong> at <strong>$0.99 launch week / $3.99 regular</strong> eBook.
+            Read Chapter 1 verbatim in your browser right now, or reserve your launch alert on our direct reader list.
+          </p>
+          <p class="small faint" style="margin-bottom:0">
+            Published by GoalWorld &mdash; independent story &amp; cinema studio. Zero accounts, zero paywalls, zero plugins required.
+          </p>
+        </div>
+        <div class="universe-waitlist-actions">
+          <a class="btn btn-primary" href="/book.html#waitlist">Join the 2027 waitlist &rarr;</a>
+          <a class="btn btn-secondary" href="/book.html#sample">Read Chapter 1 free &rarr;</a>
+          <a class="btn btn-ghost" href="/cinema.html">Watch visual drafts</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{{UNIVERSE_BOOTSTRAP}}

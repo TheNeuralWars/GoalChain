@@ -8,6 +8,7 @@
 
 - [Home](https://goalworld.fun/): the GoalWorld overview, canon, cinema and Play CTA.
 - [Book — Fractured Code](https://goalworld.fun/book.html): Book 1 of The Neural Wars (G2 signed off, in release preparation) with free Chapter 1 preview at `/book.html#sample`.
+- [Universe Atlas & Timeline](https://goalworld.fun/universe.html): interactive Canon v7.1 timeline, searchable lore atlas, and character/location connection map for The Neural Wars.
 - [AI Cinema](https://goalworld.fun/cinema.html): official cinematic trailer, AI film-draft clips, 6-step pipeline and festival holdback notice.
 - [Studio](https://goalworld.fun/studio.html): how a manuscript becomes a living world, Living Canon engine, slate and author cohort.
 - [Live board](https://goalworld.fun/live.html): runtime feed of studio projects, hackathons, books and film.

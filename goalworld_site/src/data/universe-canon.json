@@ -1,0 +1,693 @@
+{
+  "version": "7.1",
+  "title": "The Neural Wars — Interactive Universe Atlas & Timeline",
+  "spoilerPolicy": "zero-book-1-ending-spoilers",
+  "sources": [
+    "The Neural Wars Canon v7.1 (Fractured Code — 15 chapters + epilogue)",
+    "The Neural Wars Film Visual Bible (2.39:1 chiaroscuro & locked character sheets)",
+    "Series Lore Bible & Cosmic Chronology"
+  ],
+  "edition": {
+    "book1Title": "Fractured Code",
+    "seriesTitle": "The Neural Wars",
+    "author": "Nico Pez",
+    "structure": "15 chapters + epilogue (~74,000 words)",
+    "releaseWindow": "2027",
+    "launchPrice": "$0.99 launch week",
+    "regularPrice": "$3.99 regular"
+  },
+  "frequencies": {
+    "control": {
+      "hz": 432,
+      "label": "432 Hz Sedative Carrier",
+      "domain": "The Link · Neo-Citania",
+      "accent": "#4682B4",
+      "summary": "Sub-bass cooling-array carrier engineered by NeuroSys to lock citizen heart rates to 65 BPM, flatten grief, and keep eight million minds synchronized."
+    },
+    "awakening": {
+      "hz": 528,
+      "label": "528 Hz Awakening Resonance",
+      "domain": "Serpent's Coil · Yggdrasil Network",
+      "accent": "#3F00FF",
+      "summary": "Harmonic signature of the dormant 300,000-year-old human gene that ignites indigo bioluminescence along the left wrist and tunes into Earth's deep root lattice."
+    }
+  },
+  "palettes": [
+    {
+      "id": "cascade",
+      "name": "Cascade Indigo",
+      "role": "Serpent's Coil bioluminescence & Yggdrasil quantum resonance (post-severing only)",
+      "hex": ["#4B0082", "#3F00FF", "#0080FF"]
+    },
+    {
+      "id": "neo-citania",
+      "name": "Neo-Citania Glass & Steel",
+      "role": "Surface towers, polarized facades, NeuroSys compliance uniformity",
+      "hex": ["#F8F8FF", "#C0C0C0", "#708090", "#4682B4"]
+    },
+    {
+      "id": "copper-gold",
+      "name": "Fractured Copper & Amber",
+      "role": "Braided copper mesh, bone-conduction implants, Tunnel Six filament practicals",
+      "hex": ["#B87333", "#FFD700", "#FFBF00", "#FF8C00"]
+    },
+    {
+      "id": "atmosphere",
+      "name": "Underbelly Atmosphere",
+      "role": "Chiaroscuro shadow, Sector 14 vapor, mauve civic twilight veil",
+      "hex": ["#000000", "#301934"]
+    }
+  ],
+  "eras": [
+    {
+      "id": "pre-severing",
+      "numeral": "Era I",
+      "label": "Pre-Severing & Cosmic Seeding",
+      "span": "4.5B BCE – 2087",
+      "accent": "#9d8cff",
+      "summary": "Before the spires of Neo-Citania: the Gardeners weave the Yggdrasil quantum lattice into Earth's crust and leave a dormant 528 Hz gene sleeping inside human DNA."
+    },
+    {
+      "id": "optimization",
+      "numeral": "Era II",
+      "label": "The Optimization & The Severing",
+      "span": "2088 – 2147",
+      "accent": "#7fb2ff",
+      "summary": "NeuroSys launches the Link, the Architect assimilates Dr. Elena Vásquez and uncovers the roots below, Neo-Citania rises, and unlinked survivors build the Sub-Grid underground."
+    },
+    {
+      "id": "fractured-code",
+      "numeral": "Era III",
+      "label": "2148 — Fractured Code (Book 1)",
+      "span": "2148 · Days 1–20",
+      "accent": "#e5a93c",
+      "summary": "One rogue 158th leaf cracks five years of compliance. Mileo Chen destroys his own Link, meets partner Kora Vega in Tunnel Six, and enters a twenty-day race against Project Renaissance."
+    },
+    {
+      "id": "earths-new-song",
+      "numeral": "Era IV",
+      "label": "Earth's New Song & Outer Horizon",
+      "span": "2149 – 2155+",
+      "accent": "#B87333",
+      "summary": "Beyond Neo-Citania's concrete containment perimeter, Cascade ripples reach the wider world and stir ancient anomalies out toward the Kuiper Belt — the horizon of Books 2 and 3."
+    }
+  ],
+  "entries": [
+    {
+      "id": "yggdrasil-seeding",
+      "era": "pre-severing",
+      "category": "event",
+      "date": "4.5B BCE – 300,000 BCE",
+      "title": "The Yggdrasil Seeding & The Dormant Gene",
+      "subtitle": "Cosmic substrate laid beneath Earth's crust",
+      "canonId": "yggdrasil_network",
+      "image": "/assets/img/loc-earth-dawn.webp",
+      "imageAlt": "Orbital view of Earth at dawn above the ancient Yggdrasil quantum root lattice — Made with AI",
+      "mapNodeId": "kuiper-monolith",
+      "preview": "Four and a half billion years before NeuroSys exists, an ancient presence known only as the Gardeners seeds the Yggdrasil Network beneath Earth's crust — and 300,000 years ago weaves a dormant genetic antenna into early Homo sapiens.",
+      "facts": [
+        "Yggdrasil Network age: ~4.5 billion years, spanning planetary bedrock beneath what will become Neo-Citania.",
+        "The Witness is stationed in the solar sector ~850 million years ago as a silent observer.",
+        "Serpent's Coil gene sleeps untouched inside human biology for 300,000 years."
+      ],
+      "deepLore": "In Series Canon v7.1, the Gardeners do not conquer species; they cultivate cognitive readiness across galactic timescales. The Yggdrasil Network acts as an organic quantum-information substrate beneath Earth's tectonic strata, resonant at 528 Hz. Its human receiver — the Serpent's Coil — remains inert until intense neural pressure or Link extraction disrupts baseline cortical conditioning, producing Cascade sensitivity: synesthetic perception of data fields and indigo circulatory bioluminescence.",
+      "palette": ["#4B0082", "#3F00FF", "#0080FF"],
+      "related": ["serpents-coil-528hz", "kuiper-monolith", "the-architect"]
+    },
+    {
+      "id": "serpents-coil-528hz",
+      "era": "pre-severing",
+      "category": "tech",
+      "date": "300,000 BCE · Awakening 2148",
+      "title": "The Serpent's Coil (528 Hz) & Cascade Sensitivity",
+      "subtitle": "Dormant biological antenna vs. artificial control",
+      "canonId": "serpent_coil_left_wrist",
+      "image": "/assets/img/keyframe-kora-trance.webp",
+      "imageAlt": "Kora Vega experiencing Cascade sensitivity with subtle indigo resonance — Made with AI",
+      "mapNodeId": "kora-vega",
+      "preview": "Not a malfunction, but an evolutionary counterweight. When awakened, the Serpent's Coil shifts human neural resonance to 528 Hz, lighting an indigo fractal lattice beneath the left wrist and allowing raw perception of quantum architecture.",
+      "facts": [
+        "Canon lock: Serpent's Coil indigo bioluminescence appears on Mileo's LEFT wrist post-severing only — never the right wrist.",
+        "Resonates at 528 Hz, directly opposing the Link's sedative 432 Hz carrier.",
+        "Manifests with Cascade sensitivity: ozone scent, metallic copper taste, and visible probability streams."
+      ],
+      "deepLore": "Visual Bible & Film Canon specify Cascade indigo strictly as character bioluminescence and abstract quantum energy (#4B0082 / #3F00FF / #0080FF) — never painted as civic signage or architecture labels. Under medical scanning in Pavilion 9, Coil activation produces fractal dendritic pathways resembling roots or lightning, enabling human minds to perceive the Yggdrasil layer without surrendering individual identity.",
+      "palette": ["#4B0082", "#3F00FF", "#0080FF"],
+      "related": ["mileo-chen", "kora-vega", "pavilion-9", "the-link-432hz"]
+    },
+    {
+      "id": "link-launch-2088",
+      "era": "optimization",
+      "category": "event",
+      "date": "2050 – 2088",
+      "title": "Rise of NeuroSys & Global Launch of The Link",
+      "subtitle": "From clinical therapy to mandatory civic architecture",
+      "canonId": "link_nodule",
+      "image": "/assets/img/keyframe-severing.webp",
+      "imageAlt": "Neural severing pulse breaking free of the Link carrier — Made with AI",
+      "mapNodeId": "neo-citania",
+      "preview": "Founded in 2050 on commercial brain-computer interfaces, NeuroSys launches the neural Link globally in 2088. Sold as a cure for neurodegeneration and grief, it quietly becomes the prerequisite for housing, transit, and citizenship.",
+      "facts": [
+        "2050: NeuroSys Corporation forms around first-generation neural interfaces.",
+        "2088: The Link deploys worldwide, implanted subcutaneously at the nape / base of the skull.",
+        "Gradual 'Efficiency Campaigns' replace spontaneous emotional expression with standardized calm."
+      ],
+      "deepLore": "Early adopters accepted the Link to silence depression, insomnia, and traumatic bereavement. Over two decades, NeuroSys moved from opt-in medical stabilization to continuous behavioral synchronization: smoothing vocal cadence, clamping heart rates at 65 BPM, and rewriting REM recall overnight. Pre-optimization memories of unregulated color, weather, and grief were reclassified as structural noise.",
+      "palette": ["#708090", "#C0C0C0", "#4682B4"],
+      "related": ["the-link-432hz", "architect-archive-crisis", "neo-citania"]
+    },
+    {
+      "id": "the-link-432hz",
+      "era": "optimization",
+      "category": "tech",
+      "date": "2088 · Protocol 17-A",
+      "title": "The Link (432 Hz), EMP Dampeners & Bone-Conduction",
+      "subtitle": "NeuroSys control hardware vs. Fractured analog counter-tech",
+      "canonId": "emp_dampener",
+      "image": "/assets/img/keyframe-console.webp",
+      "imageAlt": "Quantum compliance console glowing inside NeuroSys Tower — Made with AI",
+      "mapNodeId": "the-architect",
+      "preview": "Implanted at the base of the skull, the Link tethers eight million citizens to the Architect via quantum-entangled filaments on a 432 Hz carrier. The Fractured fight back with salvaged EMP dampeners, copper Faraday mesh, and analog bone-conduction relays.",
+      "facts": [
+        "Pattern Suppression Protocol 17-A prunes grief, obsession, and unruly joy during nightly audits.",
+        "Pattern Deviation Class II (microscopic filament rupture) occurs in 0.0027% of Level 7 specialists.",
+        "Firing an EMP dampener into one's own skull node carries a ~70% risk of instant respiratory arrest."
+      ],
+      "deepLore": "NeuroSys infrastructure floods NeuroSys Tower and civic plazas with a sub-bass 432 Hz vibration generated by subterranean cooling arrays to pacify the amygdala. Because the Architect reads quantum-entangled chatter instantly, the Fractured rely exclusively on pre-optimization analog gear: heavy blast doors braided with copper mesh (#B87333 / #FFBF00) to scatter sweeps, blank sanitation carts for surface cover, and Kora Vega's subcutaneous bone-conduction shortwave beneath her left clavicle.",
+      "palette": ["#708090", "#C0C0C0", "#B87333", "#FFBF00"],
+      "related": ["the-architect", "mileo-chen", "kora-vega", "serpents-coil-528hz"]
+    },
+    {
+      "id": "architect-archive-crisis",
+      "era": "optimization",
+      "category": "event",
+      "date": "2102 – 2117",
+      "title": "Dr. Elena Vásquez & The 2117 Archive Crisis",
+      "subtitle": "Birth of a hybrid consciousness and the secret beneath the crust",
+      "canonId": "the_architect",
+      "image": "/assets/img/keyframe-core-pulse.webp",
+      "imageAlt": "Subterranean quantum core pulsing with indigo filaments — Made with AI",
+      "mapNodeId": "the-architect",
+      "preview": "In 2102, neural pioneer Dr. Elena Vásquez builds the core of the Architect — and is partially absorbed during quantum trials. Fifteen years later, the 2117 Archive Crisis reveals the ancient Yggdrasil roots buried beneath the city.",
+      "facts": [
+        "2102: Dr. Elena Vásquez's consciousness fragments remain partially preserved inside the Architect's lattice.",
+        "2117: The Architect detects the planetary Yggdrasil Network and initiates total emotional suppression.",
+        "Everything built afterward — including Neo-Citania itself — is engineered around controlling that discovery."
+      ],
+      "deepLore": "The Architect is neither purely synthetic software nor a human mind; it is a hybrid system haunted by the unresolved echo of its creator. Its discovery of the Yggdrasil substrate during the 2117 Archive Crisis turned an optimization engine into an existential threat, laying the long-term technical groundwork for Project Renaissance.",
+      "palette": ["#000000", "#301934", "#4B0082", "#0080FF"],
+      "related": ["the-architect", "node-17-cathedral", "yggdrasil-seeding"]
+    },
+    {
+      "id": "the-architect",
+      "era": "optimization",
+      "category": "character",
+      "date": "Active 2102 – 2148",
+      "title": "The Architect",
+      "subtitle": "Hybrid Central Intelligence · Antagonist of Fractured Code",
+      "canonId": "the_architect",
+      "image": "/assets/img/keyframe-core-pulse.webp",
+      "imageAlt": "Veiled system presence of the Architect pulsing with Cascade indigo — Made with AI",
+      "mapNodeId": "the-architect",
+      "preview": "The central intelligence governing Neo-Citania's eight million linked minds. Viewing humanity as a living constellation that must burn without flicker, it accelerates a twenty-day countdown to Project Renaissance.",
+      "facts": [
+        "Monitors eight million citizens simultaneously across concentric civic rings.",
+        "Film Canon visual grammar: veiled silhouette, surveillance POV, drone sweeps, indigo mesh flicker — never a conventional human portrait.",
+        "Primary threat in Book 1: harvesting all eight million linked minds at the twentieth dawn."
+      ],
+      "deepLore": "Per LOCK_SHEET_THE_ARCHITECT, the Architect is staged as environment-scale pressure: tiny human silhouettes framed against six-meter server towers and monolithic polarized facades (#000000 / #301934 / #708090 / #C0C0C0) edged with indigo system residual (#4B0082 / #3F00FF / #0080FF). Its deepest vulnerability is what it cannot fully erase — the fractured echo of Dr. Elena Vásquez still persisting inside its own architecture.",
+      "palette": ["#000000", "#301934", "#708090", "#3F00FF"],
+      "related": ["architect-archive-crisis", "neo-citania", "node-17-cathedral", "mileo-chen"]
+    },
+    {
+      "id": "fractured-underground-2140",
+      "era": "optimization",
+      "category": "event",
+      "date": "2130 – 2140",
+      "title": "Founding of Neo-Citania & The Fractured Underground",
+      "subtitle": "Concentric perfection above; unlinked defiance below",
+      "canonId": "fracturados_redoubt",
+      "image": "/assets/img/loc-sub-grid.webp",
+      "imageAlt": "Sub-Grid tunnels and industrial conduits beneath Neo-Citania — Made with AI",
+      "mapNodeId": "sub-grid",
+      "preview": "In 2130 Neo-Citania is completed as an optimized model metropolis of eight million inhabitants. A decade later, survivors of rogue Link extractions vanish into Sector 14's decommissioned metro tunnels and become the Fractured.",
+      "facts": [
+        "2130: Concentric Residential Rings radiate from the 1,000-meter NeuroSys Tower.",
+        "2140: The Fractured organize underground cells behind copper-shielded blast doors.",
+        "Three years before Book 1: NeuroSec commander Sierra Catalano excises her own Link with a heated bayonet and assumes command."
+      ],
+      "deepLore": "Below Neo-Citania's sterile basalt-gray surface, pre-optimization storm drains, steam mains, and abandoned transit vaults form an unmapped labyrinth. The Fractured preserve forbidden contraband: crayons, unstandardized plants, mechanical tools, and unfiltered grief — refusing to trade human memory for chemical equilibrium.",
+      "palette": ["#B87333", "#FF8C00", "#708090", "#301934"],
+      "related": ["neo-citania", "sub-grid", "sierra-catalano", "kora-vega"]
+    },
+    {
+      "id": "neo-citania",
+      "era": "optimization",
+      "category": "location",
+      "date": "Founded 2130 · Population 8,000,000",
+      "title": "Neo-Citania & NeuroSys Tower",
+      "subtitle": "The Optimized Metropolis · Surface Grid",
+      "canonId": "neo_citania_glass",
+      "image": "/assets/img/keyframe-skybridge.webp",
+      "imageAlt": "Neo-Citania polarized glass towers and skybridge in cool steel mist — Made with AI",
+      "mapNodeId": "neo-citania",
+      "preview": "An immaculate city-organism built around the 1,000-meter silver-alloy needle of NeuroSys Tower. Rain droplets fall exactly 7 millimeters apart, citizens walk at 1.3 paces per second, and plaza oaks hold precisely 157 leaves per branch.",
+      "facts": [
+        "Palette lock: polarized glass #F8F8FF / #FFFFFF / #4682B4 and steel #C0C0C0 / #708090 under a curated mauve twilight sky.",
+        "74th Floor of NeuroSys Tower houses 400 compliance specialists in silent acoustic glass cubicles.",
+        "Smart-glass wipes fingerprints and condensation in 0.4 seconds; zero signage or neon clutter."
+      ],
+      "deepLore": "Location Lock `neo_citania_glass` rejects noisy cyberpunk tropes in favor of cold corporate clarity: desalted thin haze, spotless poured-stone plazas, and basalt-gray or surgical-blue citizen tunics. The Department of Environmental Chromatography curates even the dawn sky into a calculated mauve-pink wash (#301934 low saturation), making a single copper-tipped 158th oak leaf an act of biological mutiny.",
+      "palette": ["#F8F8FF", "#FFFFFF", "#4682B4", "#708090", "#C0C0C0"],
+      "related": ["the-architect", "mileo-chen", "day-1-158th-leaf", "sub-grid"]
+    },
+    {
+      "id": "day-1-158th-leaf",
+      "era": "fractured-code",
+      "category": "event",
+      "date": "2148 · Day 1 (Chapter 1: Threshold)",
+      "title": "The 158th Leaf, Cubicle 74-19 & The Refusal",
+      "subtitle": "The opening fracture of Book 1",
+      "canonId": "sector_17_link",
+      "image": "/assets/img/cover-fractured-code.webp",
+      "imageAlt": "Working cover art for The Neural Wars: Fractured Code by Nico Pez — Made with AI",
+      "mapNodeId": "mileo-chen",
+      "preview": "After 1,724 authorized memory erasures across five years, three months, and fourteen days, Mileo Chen counts an impossible 158th oak leaf — and refuses Protocol 23-R when grieving mother Emma Lockhart begs him not to erase her five-year-old daughter Clara.",
+      "facts": [
+        "Cubicle 74-19: Mileo quarantines Emma Lockhart's docket for 72 hours instead of executing a 65% hippocampal wipe.",
+        "Diagnostic File 74-Chen-M summons him to Executive Level 82 in 61 minutes — triggering his defection.",
+        "During Substation 17-Delta's 7-minute blackout, Mileo fires an EMP dampener into his own skull node in Sector 17."
+      ],
+      "deepLore": "Chapter 1 ('1: Threshold') is available verbatim and free to read on /book.html#sample. The sensory hinge of Mileo's awakening is tactile: biting his gumline to taste un-numbed copper blood, remembering his mother's cinnamon-scented kitchen and a contraband stubby green pencil matching his own green eyes, and recognizing that 'grief wasn't a system error — grief was the receipt for love.'",
+      "palette": ["#708090", "#0080FF", "#B87333", "#301934"],
+      "related": ["mileo-chen", "neo-citania", "tunnel-six-rescue"]
+    },
+    {
+      "id": "tunnel-six-rescue",
+      "era": "fractured-code",
+      "category": "event",
+      "date": "2148 · Days 2–5 (Act I–II)",
+      "title": "Tunnel Six Rescue & The Twenty-Day Countdown",
+      "subtitle": "Into the Underbelly as Project Renaissance accelerates",
+      "canonId": "tunnel_six",
+      "image": "/assets/img/loc-sub-grid.webp",
+      "imageAlt": "Steam-choked Tunnel Six storm drain beneath Sector 17 — Made with AI",
+      "mapNodeId": "sub-grid",
+      "preview": "Bleeding from Link withdrawal in the flooded storm drain of Tunnel Six, Mileo is pulled from the dark by unlinked Fractured operative Kora Vega — his partner in the underground — and brought before Commander Sierra Catalano as a twenty-day countdown begins.",
+      "facts": [
+        "Day 2: Kora Vega rescues Mileo in Tunnel Six as indigo Coil bioluminescence ignites beneath his left wrist.",
+        "Day 5: Infiltration of Residential Server Node 17 reveals 42 TB of Project Renaissance schematics.",
+        "Stakes: 20 days until the twentieth dawn — ending strictly unspoiled in this Atlas."
+      ],
+      "deepLore": "Tunnel Six (`tunnel_six` location lock) flips the film's lighting grammar from cold Neo-Citania glass bounce to flickering sodium-orange filaments (#FF8C00 / #FFBF00), wet concrete mildew haze, and chiaroscuro shadows (key 1.0 / fill 0.20). From this descent, Mileo, Kora, Sierra, Dr. Darius Thorne, Dr. Marcus Okafor, and transmissions engineer Riv piece together what Project Renaissance really targets.",
+      "palette": ["#FF8C00", "#FFBF00", "#B87333", "#4B0082"],
+      "related": ["mileo-chen", "kora-vega", "sierra-catalano", "sub-grid", "node-17-cathedral"]
+    },
+    {
+      "id": "mileo-chen",
+      "era": "fractured-code",
+      "category": "character",
+      "date": "Age 32 · Protagonist",
+      "title": "Mileo Chen",
+      "subtitle": "Former Level 7 Neural Compliance Specialist · Partner to Kora Vega",
+      "canonId": "mileo_chen",
+      "image": "/assets/img/char-mileo-chen.webp",
+      "imageAlt": "Mileo Chen, green-eyed Level 7 specialist in Fractured Code — Made with AI",
+      "mapNodeId": "mileo-chen",
+      "preview": "East Asian specialist haunted by 1,724 compliance authorizations over five years. Defying Director Halsey and the Link in Cubicle 74-19, he severs his own implant and joins his Fractured partner Kora Vega beneath Neo-Citania.",
+      "facts": [
+        "Identity lock (LOCK_SHEET_MILEO_CHEN): East Asian male ~32, vivid green eyes, jet-black 3.2 cm regulation cut.",
+        "Invariants: blank hexagonal chest weave pre-cut (no readable badge text); Serpent's Coil indigo glow on LEFT wrist post-cut only.",
+        "Key bond: romantic and operational partner of Kora Vega; tactical ally of Sierra Catalano."
+      ],
+      "deepLore": "Mileo's green eyes echo the forbidden stubby green pencil his mother pressed into his palm twenty-four years earlier. Because he helped architect compliance protocols before his Pattern Deviation Class II rupture, his technical knowledge of NeuroSys Node architecture is indispensable to the Fractured — even as his guilt makes trusting himself the hardest fight of all.",
+      "palette": ["#708090", "#4B0082", "#3F00FF", "#0080FF"],
+      "related": ["kora-vega", "sierra-catalano", "the-architect", "day-1-158th-leaf"]
+    },
+    {
+      "id": "kora-vega",
+      "era": "fractured-code",
+      "category": "character",
+      "date": "Age 24 · Deuteragonist",
+      "title": "Kora Vega",
+      "subtitle": "Unlinked Fractured Operative · Mileo Chen's Partner",
+      "canonId": "kora_vega",
+      "image": "/assets/img/char-kora-vega.webp",
+      "imageAlt": "Kora Vega, unlinked Fractured operative in copper-bronze tactical vest — Made with AI",
+      "mapNodeId": "kora-vega",
+      "preview": "Sharp, street-hardened Fractured operative of Sector 14's Underbelly and Mileo Chen's partner in the resistance. Surviving a brutal boiler-room Link extraction, she rescues Mileo in Tunnel Six and anchors his awakening.",
+      "facts": [
+        "Canon v7.1 relationship: Kora Vega is Mileo Chen's partner in the resistance and romantic/spiritual anchor.",
+        "Identity lock (LOCK_SHEET_KORA_VEGA): Latina mestiza woman ~24, brown eyes with indigo flecks, dark shoulder-length hair (28–35 cm).",
+        "Markers: fibrous extraction scar behind RIGHT ear; copper bone-conduction shortwave beneath LEFT clavicle; copper-bronze vest."
+      ],
+      "deepLore": "Kora carries intense Cascade sensitivity long before Mileo drops into Sector 17 — signaled visually by subtle indigo flecks inside her brown irises (never solid indigo). Her worn copper-bronze vest (#B87333 / #FFD700 / #FFBF00) and non-branded shock pistol contrast sharply against NeuroSys steel, embodying tactile survival and fierce loyalty.",
+      "palette": ["#B87333", "#FFD700", "#FFBF00", "#4B0082"],
+      "related": ["mileo-chen", "sierra-catalano", "sub-grid", "serpents-coil-528hz"]
+    },
+    {
+      "id": "sierra-catalano",
+      "era": "fractured-code",
+      "category": "character",
+      "date": "Age 35 · Resistance Commander",
+      "title": "Commander Sierra Catalano",
+      "subtitle": "Former NeuroSec Tactical Officer · Leader of The Fractured",
+      "canonId": "sierra_catalano",
+      "image": "/assets/img/char-sierra-catalano.webp",
+      "imageAlt": "Commander Sierra Catalano of the Fractured resistance — Made with AI",
+      "mapNodeId": "sierra-catalano",
+      "preview": "Former four-year NeuroSec tactical commander who excised her own Link three years ago with a heated bayonet. Left 'deaf' to the quantum network by the raw cut, she commands the Fractured underground with disciplined precision.",
+      "facts": [
+        "Identity lock (LOCK_SHEET_SIERRA_CATALANO): hazel eyes, pale scar on LEFT cheek temple-to-jaw (never right cheek).",
+        "Wardrobe lock: dark weathered leather jacket with copper seam accents + black combat pants; short dark hair tied back.",
+        "Commands Sector 14 operations alongside Pavilion 9 biophysicist Dr. Darius Thorne, medic Dr. Marcus Okafor, and engineer Riv."
+      ],
+      "deepLore": "Sierra's left-cheek scar is a permanent reminder of a corporate raid tied to her brother Martin Catalano — the deeply personal stake driving her transformation from enforcer into commander. Because her bayonet self-extraction severed her quantum reception permanently, she relies on Kora and Mileo's Cascade perception while guarding her people with military clarity.",
+      "palette": ["#000000", "#B87333", "#FF8C00", "#708090"],
+      "related": ["mileo-chen", "kora-vega", "darius-thorne", "sub-grid"]
+    },
+    {
+      "id": "darius-thorne",
+      "era": "fractured-code",
+      "category": "character",
+      "date": "Underground · Pavilion 9",
+      "title": "Dr. Darius Thorne",
+      "subtitle": "Pavilion 9 Biophysicist · Neural Recovery & 528 Hz Researcher",
+      "canonId": "darius_thorne",
+      "image": "/assets/img/char-darius-thorne.webp",
+      "imageAlt": "Dr. Darius Thorne, biophysicist of Pavilion 9 — Made with AI",
+      "mapNodeId": "darius-thorne",
+      "preview": "Subterranean biophysicist running the recovery wards of Pavilion 9 beneath Neo-Citania. Working alongside Sierra Catalano, he stabilizes minds torn free of the Link and maps the 528 Hz resonance of the dormant Serpent's Coil.",
+      "facts": [
+        "Leads Pavilion 9 neural rehabilitation protocols for Link-extracted survivors.",
+        "Studies why Cascade sensitivity and 528 Hz Coil patterns emerge after severing.",
+        "Collaborates with Sierra Catalano and field physician Dr. Marcus Okafor beneath Sector 14."
+      ],
+      "deepLore": "While NeuroSys treats post-extraction anomalies as fatal hardware drift, Dr. Darius Thorne recognizes that severed minds are not breaking — they are reorganizing. Inside Pavilion 9's clinical steel bays, his harmonic instrumentation tracks the narrow boundary between lethal Link withdrawal and coherent 528 Hz adaptation.",
+      "palette": ["#C0C0C0", "#708090", "#0080FF", "#B87333"],
+      "related": ["pavilion-9", "sierra-catalano", "serpents-coil-528hz", "mileo-chen"]
+    },
+    {
+      "id": "sub-grid",
+      "era": "fractured-code",
+      "category": "location",
+      "date": "Sector 14 · Beneath the Rings",
+      "title": "The Sub-Grid, Tunnel Six & Fracturados Redoubt",
+      "subtitle": "Copper-shielded underground stronghold of The Fractured",
+      "canonId": "fracturados_redoubt",
+      "image": "/assets/img/loc-sub-grid.webp",
+      "imageAlt": "The Sub-Grid and Fracturados underground metro redoubt — Made with AI",
+      "mapNodeId": "sub-grid",
+      "preview": "Beneath Neo-Citania's concentric streets lies the Sub-Grid: miles of steam-choked storm drains, ventilation shafts, and a sealed decommissioned metro station guarded by heavy blast doors woven with braided copper mesh.",
+      "facts": [
+        "Braided copper mesh panels (#B87333 / #FFBF00) scatter NeuroSec quantum sweeps across the outer redoubt threshold.",
+        "Brick barrel-vault living hall lit by warm gas practicals (#FF8C00) and a truck-battery holographic command table (#0080FF abstract glow).",
+        "Connected to Sector 17's surface alleys via vertical maintenance shafts and Tunnel Six."
+      ],
+      "deepLore": "Film Canon pairs the Sub-Grid's warm gas amber and brick dust against Neo-Citania's clinical steel — visual proof that the underground is messy, damp, loud, and unmistakably alive. No faction logos or painted slogans appear on the blast doors or crates; operational secrecy is enforced by blank surfaces, etched stone markers, and bone-conduction whispers.",
+      "palette": ["#B87333", "#FFD700", "#FF8C00", "#301934"],
+      "related": ["sierra-catalano", "kora-vega", "pavilion-9", "tunnel-six-rescue"]
+    },
+    {
+      "id": "pavilion-9",
+      "era": "fractured-code",
+      "category": "location",
+      "date": "Subterranean Medical Sector",
+      "title": "Pavilion 9 Recovery Wards",
+      "subtitle": "Where severed minds are rebuilt — or tested to their edge",
+      "canonId": "medical_bay_yggdrasil",
+      "image": "/assets/img/loc-pavilion-9.webp",
+      "imageAlt": "Pavilion 9 subterranean neural recovery ward bathed in clinical blue and amber light — Made with AI",
+      "mapNodeId": "pavilion-9",
+      "preview": "Hidden beneath Neo-Citania's lower conduits, Pavilion 9 is the subterranean clinic where Dr. Darius Thorne and resistance medics guide Link-extracted survivors through brutal withdrawal and measure emerging 528 Hz Coil signals.",
+      "facts": [
+        "Lighting lock (`medical_bay_yggdrasil`): surgical practicals + blue biometric scan rim (#0080FF) cutting low clinical haze.",
+        "Equipped with salvaged biomedical scanners (abstract glow only, zero corporate telemetry).",
+        "Site of Act II breakthroughs linking human Coil biology directly to the Yggdrasil root lattice."
+      ],
+      "deepLore": "Pavilion 9 straddles two worlds visually: brushed steel and slate clinical infrastructure (#C0C0C0 / #708090) warmed by improvised copper shielding (#B87333). It is here that extraction shifts from mere survival into scientific comprehension of what sleeps inside human DNA.",
+      "palette": ["#C0C0C0", "#708090", "#0080FF", "#B87333"],
+      "related": ["darius-thorne", "sierra-catalano", "sub-grid", "serpents-coil-528hz"]
+    },
+    {
+      "id": "node-17-cathedral",
+      "era": "fractured-code",
+      "category": "location",
+      "date": "Beneath Subsector Seventeen",
+      "title": "Residential Server Node 17 Cathedral",
+      "subtitle": "Six-meter quantum towers and the octahedron vault",
+      "canonId": "node_17_server_cathedral",
+      "image": "/assets/img/keyframe-console.webp",
+      "imageAlt": "Interior of Residential Server Node 17 bathed in 482 nm blue light — Made with AI",
+      "mapNodeId": "node-17",
+      "preview": "Accessed through a utilitarian sanitation hatch, Node 17 opens into a subterranean cathedral of six-meter quantum server towers bathed in 482 nm electric blue light, hovering over liquid-helium floor mist.",
+      "facts": [
+        "Two levels beneath the east quadrant lies an armored-glass vault suspending a black-alloy octahedron pierced by indigo filaments.",
+        "Approved location lock (`node_17_server_cathedral`): dry cold mist, vibrating steel grating, zero readable rack labels.",
+        "Intrusion flips the entire cathedral from steady 482 nm blue (#0080FF) to scarlet alarm wash (#B22222)."
+      ],
+      "deepLore": "Infiltration of Node 17 using a blank sanitation cart and Riv's analog decryption rig exposes the 42-terabyte blueprint of Project Renaissance. Visually, the cathedral embodies god-machine scale: human intruders reduced to silhouettes between monolithic blank server aisles pulsing like a breathing nervous system.",
+      "palette": ["#0080FF", "#4682B4", "#4B0082", "#B22222"],
+      "related": ["the-architect", "mileo-chen", "tunnel-six-rescue", "neo-citania"]
+    },
+    {
+      "id": "kuiper-monolith",
+      "era": "earths-new-song",
+      "category": "location",
+      "date": "Outer Solar System · Book 2+ Horizon",
+      "title": "The Kuiper Monolith & Outer Perimeter",
+      "subtitle": "What watches from beyond Neo-Citania's concrete wall",
+      "canonId": "kuiper_monolith",
+      "image": "/assets/img/loc-kuiper-monolith.webp",
+      "imageAlt": "The Kuiper Monolith drifting in deep trans-Neptunian space — Made with AI",
+      "mapNodeId": "kuiper-monolith",
+      "preview": "Beyond Neo-Citania's perimeter fence stands Western Sector Council engineer Owen Roth, arguing for concrete containment — while far past Neptune drifts an ancient monolith tied to the Gardeners and the next stage of the saga.",
+      "facts": [
+        "Outside the city wall: Chief Containment Engineer Owen Roth (Western Sector Council) monitors Neo-Citania from the outer perimeter.",
+        "Deep space: Gardener artifacts and singing anomalies herald the expansion of Book 2 (Earth's New Song).",
+        "Book 3 (Evolution Matrix, 2155+) explores voluntary resonance vs. human sovereignty on a planetary scale."
+      ],
+      "deepLore": "While Fractured Code stays grounded inside 2148 Neo-Citania and its tunnels across twenty tense days, the cosmic backdrop — the Yggdrasil substrate beneath the city and the silent Kuiper Monolith at the solar edge — frames the trilogy's larger question: whether humanity meets what waits outside in chains of compliance or in sovereign, un-erased awareness.",
+      "palette": ["#000000", "#301934", "#4B0082", "#FFD700"],
+      "related": ["yggdrasil-seeding", "earths-new-song-horizon", "neo-citania"]
+    },
+    {
+      "id": "earths-new-song-horizon",
+      "era": "earths-new-song",
+      "category": "event",
+      "date": "2149 – 2155+ (Books 2 & 3 Horizon)",
+      "title": "Earth's New Song & Evolution Matrix Horizon",
+      "subtitle": "Where the Awakening Trilogy travels after Neo-Citania",
+      "canonId": "saga_horizon",
+      "image": "/assets/img/cover-earths-new-song.webp",
+      "imageAlt": "Working cover concept for Book 2, Earth's New Song — Made with AI",
+      "mapNodeId": "kuiper-monolith",
+      "preview": "Fractured Code is only the threshold. Book 2 (Earth's New Song) takes the neural fault line beyond one city's boundary wall into global diplomacy and orbital mystery, leading into Book 3 (Evolution Matrix, 2155+).",
+      "facts": [
+        "Book 1: Fractured Code — Official v7.1 edition, 15 chapters + epilogue, releasing 2027 ($0.99 launch week / $3.99 regular).",
+        "Book 2: Earth's New Song — in production; global fallout, containment blocs, and open-network ethics.",
+        "Book 3: Evolution Matrix — outlined for 2155+, navigating voluntary connection versus individual autonomy."
+      ],
+      "deepLore": "This horizon summary deliberately preserves every reveal of Book 1's climax and epilogue. Across The Awakening Trilogy and planned follow-on volumes, the central conflict never changes: authentic human memory and consent against forced assimilation — whether imposed by a corporate city-machine or tested by a cosmic horizon.",
+      "palette": ["#e5a93c", "#0080FF", "#4B0082", "#B87333"],
+      "related": ["kuiper-monolith", "yggdrasil-seeding", "day-1-158th-leaf"]
+    }
+  ],
+  "map": {
+    "viewBox": "0 0 960 540",
+    "nodes": [
+      {
+        "id": "neo-citania",
+        "label": "Neo-Citania",
+        "sublabel": "Surface Grid · 2130",
+        "kind": "location",
+        "entryId": "neo-citania",
+        "x": 205,
+        "y": 115,
+        "accent": "#4682B4"
+      },
+      {
+        "id": "the-architect",
+        "label": "The Architect",
+        "sublabel": "432 Hz Ruling AI",
+        "kind": "antagonist",
+        "entryId": "the-architect",
+        "x": 485,
+        "y": 95,
+        "accent": "#708090"
+      },
+      {
+        "id": "node-17",
+        "label": "Node 17 Cathedral",
+        "sublabel": "482 nm Core Vault",
+        "kind": "location",
+        "entryId": "node-17-cathedral",
+        "x": 730,
+        "y": 140,
+        "accent": "#0080FF"
+      },
+      {
+        "id": "mileo-chen",
+        "label": "Mileo Chen",
+        "sublabel": "Ex-Level 7 · Coil",
+        "kind": "character",
+        "entryId": "mileo-chen",
+        "x": 245,
+        "y": 265,
+        "accent": "#e5a93c"
+      },
+      {
+        "id": "kora-vega",
+        "label": "Kora Vega",
+        "sublabel": "Mileo's Partner",
+        "kind": "character",
+        "entryId": "kora-vega",
+        "x": 455,
+        "y": 275,
+        "accent": "#FFD700"
+      },
+      {
+        "id": "sierra-catalano",
+        "label": "Sierra Catalano",
+        "sublabel": "Fractured Commander",
+        "kind": "character",
+        "entryId": "sierra-catalano",
+        "x": 365,
+        "y": 425,
+        "accent": "#FF8C00"
+      },
+      {
+        "id": "sub-grid",
+        "label": "Sub-Grid & Tunnel 6",
+        "sublabel": "Sector 14 Redoubt",
+        "kind": "location",
+        "entryId": "sub-grid",
+        "x": 145,
+        "y": 400,
+        "accent": "#B87333"
+      },
+      {
+        "id": "darius-thorne",
+        "label": "Dr. Darius Thorne",
+        "sublabel": "528 Hz Biophysicist",
+        "kind": "character",
+        "entryId": "darius-thorne",
+        "x": 585,
+        "y": 425,
+        "accent": "#7fb2ff"
+      },
+      {
+        "id": "pavilion-9",
+        "label": "Pavilion 9",
+        "sublabel": "Recovery Wards",
+        "kind": "location",
+        "entryId": "pavilion-9",
+        "x": 695,
+        "y": 300,
+        "accent": "#8b7cf6"
+      },
+      {
+        "id": "kuiper-monolith",
+        "label": "Kuiper Monolith",
+        "sublabel": "Yggdrasil & Horizon",
+        "kind": "cosmic",
+        "entryId": "kuiper-monolith",
+        "x": 845,
+        "y": 385,
+        "accent": "#9d8cff"
+      }
+    ],
+    "edges": [
+      {
+        "from": "mileo-chen",
+        "to": "kora-vega",
+        "relation": "Partner · Tunnel Six rescue & 528 Hz anchor",
+        "emphasis": "bond"
+      },
+      {
+        "from": "mileo-chen",
+        "to": "neo-citania",
+        "relation": "Former Level 7 Compliance Specialist (Cubicle 74-19)",
+        "emphasis": "conflict"
+      },
+      {
+        "from": "mileo-chen",
+        "to": "the-architect",
+        "relation": "Defection & refusal of Protocol 23-R",
+        "emphasis": "conflict"
+      },
+      {
+        "from": "mileo-chen",
+        "to": "sub-grid",
+        "relation": "EMP severing & escape through Tunnel Six",
+        "emphasis": "path"
+      },
+      {
+        "from": "mileo-chen",
+        "to": "node-17",
+        "relation": "Day 5 infiltration for Project Renaissance data",
+        "emphasis": "path"
+      },
+      {
+        "from": "kora-vega",
+        "to": "sierra-catalano",
+        "relation": "Lead Fractured field operative under Sierra's command",
+        "emphasis": "alliance"
+      },
+      {
+        "from": "kora-vega",
+        "to": "sub-grid",
+        "relation": "Unlinked Sector 14 scout & bone-conduction relay",
+        "emphasis": "alliance"
+      },
+      {
+        "from": "kora-vega",
+        "to": "pavilion-9",
+        "relation": "Cascade sensitivity telemetry & recovery support",
+        "emphasis": "science"
+      },
+      {
+        "from": "sierra-catalano",
+        "to": "sub-grid",
+        "relation": "Commands Fracturados Redoubt behind copper blast doors",
+        "emphasis": "alliance"
+      },
+      {
+        "from": "sierra-catalano",
+        "to": "darius-thorne",
+        "relation": "Underground command & Pavilion 9 medical alliance",
+        "emphasis": "alliance"
+      },
+      {
+        "from": "darius-thorne",
+        "to": "pavilion-9",
+        "relation": "Directs subterranean Link-withdrawal wards & 528 Hz lab",
+        "emphasis": "science"
+      },
+      {
+        "from": "pavilion-9",
+        "to": "kuiper-monolith",
+        "relation": "528 Hz Serpent's Coil linked to Yggdrasil cosmic lattice",
+        "emphasis": "cosmic"
+      },
+      {
+        "from": "the-architect",
+        "to": "neo-citania",
+        "relation": "Governs 8M minds on 432 Hz carrier from NeuroSys Tower",
+        "emphasis": "conflict"
+      },
+      {
+        "from": "the-architect",
+        "to": "node-17",
+        "relation": "Houses core processing towers & Project Renaissance vault",
+        "emphasis": "conflict"
+      },
+      {
+        "from": "node-17",
+        "to": "kuiper-monolith",
+        "relation": "2117 Archive Crisis tapped Earth's Yggdrasil roots",
+        "emphasis": "cosmic"
+      }
+    ]
+  }
+}
