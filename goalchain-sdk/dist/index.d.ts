@@ -8,6 +8,7 @@ export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
 export * from './replayProof.js';
 export * from './sessionKey.js';
+export * from './leaderboardVerifier.js';
 export declare const SEEDS: {
     CONFIG: string;
     STAKE: string;
