@@ -53,10 +53,15 @@ class TestVerifyAllBundles(unittest.TestCase):
         self.assertEqual([b["merge_order"] for b in bundles], [1, 2, 3, 4])
 
         by_branch = {b["branch"]: b for b in bundles}
-        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "8486c215")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "f8ee3eec")
-        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "4d08f325")
+        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "2f1071fa")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "a63e5eac")
+        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "97386f6e")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
+        gc_extended = next(
+            c for c in by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["checks"]
+            if c["id"] == "tests-goalchain-extended"
+        )
+        self.assertIn("tests/test_goalchain_leaderboard_verifier.mjs", gc_extended["argv"])
 
         for bundle in bundles:
             self.assertEqual(bundle["status"], "DRY_RUN_VALID")

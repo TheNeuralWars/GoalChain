@@ -89,16 +89,26 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 525)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 547)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
-        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "8486c215")
-        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "f8ee3eec")
-        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "4d08f325")
+        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "2f1071fa")
+        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "a63e5eac")
+        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "97386f6e")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
-        for sha in ("8486c215", "f8ee3eec", "4d08f325"):
+        self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 238)
+        self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 139)
+        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 111)
+        self.assertEqual(pr_by_id["peer-qa-relay"]["test_counts"]["total"], 59)
+        for sha in ("2f1071fa", "a63e5eac", "97386f6e"):
             self.assertIn(sha, markdown)
+        for seg17_suite in (
+            "goalworld_site/tools/tests/test_universe_canon_explorer.py",
+            "tools/neural_wars_pipeline/tests/test_festival_bundle.py",
+            "tests/test_goalchain_leaderboard_verifier.mjs",
+        ):
+            self.assertIn(seg17_suite, markdown)
         self.assertIn("verify_all_bundles.py", markdown)
         for bid, gate_cfg in peer_qa_relay.CONSOLIDATED_BUNDLE_GATES.items():
             self.assertIn(bid, pr_by_id)
