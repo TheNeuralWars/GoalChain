@@ -55,13 +55,13 @@ DEFAULT_BANNED_PATH = os.path.join(TOOLS_DIR, "banned_strings.json")
 REF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 PAGE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 REEL_ID_RE = re.compile(r"^FC-R(?:0[1-9]|[1-9]\d)$")
-SURFACE_PATH_RE = re.compile(r"^/(book|reader|dossier|press)(?:\.html|/)?$")
+SURFACE_PATH_RE = re.compile(r"^/(book|reader|dossier|press|universe|es/book|es/universe)(?:\.html|/)?$")
 DEFAULT_PAGE_SOURCE_RE = re.compile(r"^([a-z0-9][a-z0-9_-]{0,26})-page$")
 EMAIL_LIKE_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}")
 URL_RE = re.compile(r"https?://[^\s<>\"'\]\)]+")
 TRAILING_URL_PUNCT_RE = re.compile(r"[.,;:!?)\]]+$")
 
-ALLOWED_SURFACES = frozenset({"book", "reader", "dossier", "press"})
+ALLOWED_SURFACES = frozenset({"book", "reader", "dossier", "press", "universe", "es-book", "es-universe"})
 ALLOWED_CHANNELS = frozenset({"x", "reel", "threads", "meta", "press", "newsletter", "organic"})
 X_MAX_WEIGHTED_CHARS = 280
 TCO_URL_LENGTH = 23
@@ -181,12 +181,12 @@ def build_x_intent_url(text: str) -> str:
 
 
 def validate_target_url(raw_url: str, ref: str) -> tuple[str | None, str | None, str | None]:
-    """Validate target_url is https://goalworld.fun/(book|reader|dossier|press).
+    """Validate target_url is https://goalworld.fun/(book|reader|dossier|press|universe|es/book|es/universe).
 
     Returns ``(surface, canonical_tracked_url, error_message)``.
     """
     if not isinstance(raw_url, str) or not raw_url.strip():
-        return None, None, "target_url must be a non-empty https://goalworld.fun/(book|reader|dossier|press) URL"
+        return None, None, "target_url must be a non-empty https://goalworld.fun/(book|reader|dossier|press|universe|es/book|es/universe) URL"
     url = raw_url.strip()
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme.lower() != "https":
@@ -201,9 +201,10 @@ def validate_target_url(raw_url: str, ref: str) -> tuple[str | None, str | None,
         return (
             None,
             None,
-            f"target_url path {parsed.path!r} must target /book, /reader, /dossier, or /press",
+            f"target_url path {parsed.path!r} must target /book, /reader, /dossier, /press, /universe, /es/book, or /es/universe",
         )
-    surface = m.group(1)
+    raw_path = m.group(1)
+    surface = raw_path.replace("/", "-")
 
     if parsed.query:
         q_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
@@ -218,7 +219,7 @@ def validate_target_url(raw_url: str, ref: str) -> tuple[str | None, str | None,
     if parsed.fragment and not re.match(r"^[a-z0-9_-]{1,32}$", parsed.fragment):
         return None, None, f"target_url fragment #{parsed.fragment!r} contains invalid characters"
 
-    tracked = f"https://goalworld.fun/{surface}?ref={ref}"
+    tracked = f"https://goalworld.fun/{raw_path}?ref={ref}"
     if parsed.fragment:
         tracked = f"{tracked}#{parsed.fragment}"
     return surface, tracked, None
@@ -249,16 +250,21 @@ def load_literary_guard_rules(
 
     block_rules: list[lcc.CompiledRule] = [
         rs.chapter_drift_rule,
+        lcc.ES_CHAPTER_DRIFT_RULE,
         rs.pricing_drift_rule,
         *rs.kora_rules,
+        lcc.ES_KORA_DRIFT_RULE,
+        lcc.ES_KORA_NEGATION_RULE,
         rs.city_drift_rule,
         rs.ai_voice_rule,
+        lcc.ES_AI_VOICE_RULE,
         rs.expansion_boast_rule,
         *rs.exact_date_rules,
         *rs.store_rules,
         *rs.claim_rules,
         *rs.lore_drift_rules,
         *rs.literary_brand_rules,
+        *lcc.ES_BRAND_EXTRA_RULES,
         *rs.universe_spoiler_rules,
     ]
     warn_rules: list[lcc.CompiledRule] = []
@@ -723,7 +729,7 @@ def render_approval_deck_html(
         for ch in channels
     )
     surface_btns = "".join(
-        f'<button type="button" class="chip" data-filter-surface="{_esc(sf)}" aria-pressed="false">/{_esc(sf)}</button>'
+        f'<button type="button" class="chip" data-filter-surface="{_esc(sf)}" aria-pressed="false">/{_esc(sf.replace("es-", "es/"))}</button>'
         for sf in surfaces
     )
 
@@ -758,7 +764,7 @@ def render_approval_deck_html(
             <span class="badge badge-id">{_esc(c.id)}</span>
             {reel_badge}
             <span class="badge badge-channel">{_esc(c.channel.upper())}</span>
-            <span class="badge badge-surface">/{_esc(c.surface)}</span>
+            <span class="badge badge-surface">/{_esc(c.surface.replace("es-", "es/"))}</span>
             {ai_badge}
           </div>
           <label class="approve-toggle">

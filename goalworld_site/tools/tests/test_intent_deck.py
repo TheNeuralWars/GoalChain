@@ -42,6 +42,14 @@ import intent_deck as ideck  # noqa: E402
 SITE_JS_PATH = os.path.join(SITE_DIR, "src", "assets", "js", "site.js")
 BOOK_PAGE_PATH = os.path.join(SITE_DIR, "src", "pages", "book.html")
 DEFAULT_QUEUE_PATH = os.path.join(SITE_DIR, "src", "data", "intent-queue-2027.json")
+ES_QUEUE_PATH = os.path.join(SITE_DIR, "src", "data", "intent-queue-es-2027.json")
+EDITORIAL_DIR = os.path.join(REPO_ROOT, "scripts", "editorial_suite")
+ES_GLOSSARY_PATH = os.path.join(REPO_ROOT, "canon", "v7.1", "es_glossary_v7_1.json")
+
+if EDITORIAL_DIR not in sys.path:
+    sys.path.insert(0, EDITORIAL_DIR)
+
+import bilingual_parity as bp  # noqa: E402
 
 
 def _minimal_valid_card(**overrides):
@@ -788,6 +796,125 @@ class TestKitCsvAttributionRollupZeroPii(unittest.TestCase):
             self.assertIn("| `'+1+1` |", md_direct)
             self.assertIn("| `'-2+3` |", md_direct)
             self.assertIn("| `'@IMPORT(x)` | `'-2+3` | `'=SUM(1,2)` | `'+evil\\|cell` |", md_direct)
+
+
+class TestSpanishIntentQueueAndAttribution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with open(ES_QUEUE_PATH, "r", encoding="utf-8") as fh:
+            cls.es_queue = json.load(fh)
+        cls.glossary = bp.load_glossary(ES_GLOSSARY_PATH)
+
+    def test_es_queue_12_cards_strict_deck_build_and_reel_pairing(self):
+        cards, issues, summary = ideck.validate_queue(self.es_queue)
+        self.assertEqual(12, summary["total_cards"])
+        self.assertEqual(12, summary["valid_cards"])
+        self.assertEqual(0, summary["errors"], f"Unexpected ES queue errors: {issues}")
+        self.assertEqual(0, summary["warnings"], f"Unexpected ES queue warnings: {issues}")
+        self.assertEqual([f"FC-R{i:02d}" for i in range(1, 13)], summary["reels_paired"])
+        for c in cards:
+            self.assertLessEqual(c.x_weighted_len, ideck.X_MAX_WEIGHTED_CHARS)
+            self.assertIn("made with ai", c.craft_note.lower())
+            self.assertTrue(c.x_intent_url.startswith("https://x.com/intent/tweet?text="))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_html = os.path.join(tmp, "intent_deck_es.html")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ideck.main(["build", "--queue", ES_QUEUE_PATH, "--strict", "--out-html", out_html])
+            self.assertEqual(0, rc, f"Strict ES deck build failed:\n{buf.getvalue()}")
+            self.assertIn("[PASS]", buf.getvalue())
+            self.assertTrue(os.path.isfile(out_html))
+            with open(out_html, "r", encoding="utf-8") as fh:
+                doc = fh.read()
+            self.assertEqual(12, doc.count("https://x.com/intent/tweet?text="))
+            self.assertIn("Código Fracturado", doc)
+            self.assertIn("Made with AI", doc)
+
+    def test_es_queue_zero_canon_brand_store_exact_date_drift(self):
+        chunks = [
+            str(self.es_queue.get(k, ""))
+            for k in ("book_title", "author", "release_window", "structure")
+        ]
+        for raw_card in self.es_queue["cards"]:
+            for field in ("reel_title", "craft_note", "pillar", "x_post", "meta_threads_copy", "cta_label"):
+                chunks.append(str(raw_card.get(field, "")))
+        es_blob = "\n\n".join(chunks)
+
+        # Zero forbidden ES rules, zero forbidden glossary translations, zero register warnings
+        self.assertEqual([], [f.to_dict() for f in bp._check_forbidden_es_rules("intent-queue-es-2027.json", es_blob, self.glossary)])
+        _, _, gloss_hits = bp._check_glossary_compliance("intent-queue-es-2027.json", "", es_blob, self.glossary)
+        self.assertEqual([], [f.to_dict() for f in gloss_hits])
+        self.assertEqual([], [f.to_dict() for f in bp._check_register_consistency("intent-queue-es-2027.json", es_blob, self.glossary, target_register="neutral")])
+
+        # Positive Canon v7.1 Spanish invariants present across the deck
+        for term in ("15 capítulos + epílogo", "$0.99", "$3.99", "2027", "Neo-Citania", "158.ª hoja", "Protocolo 23-R", "Espiral de la Serpiente", "432 Hz", "528 Hz", "Made with AI"):
+            self.assertIn(term, es_blob)
+        self.assertRegex(es_blob, r"Kora\s+Vega[^.!?\n]{0,160}\bpareja\b|\bpareja\b[^.!?\n]{0,160}Kora\s+Vega")
+
+        # Negative canary: Spanish Canon/brand/store/exact-date drifts must fail closed in validate_queue
+        for label, bad_copy in (
+            ("es-kora-hermana", "Kora Vega es la hermana de Mileo Chen en Neo-Citania (2027). Made with AI."),
+            ("es-chapter-drift", "Código Fracturado tiene doce capítulos en 2027. Made with AI."),
+            ("es-brand-cripto", "Compra Código Fracturado con criptoactivos en Solana (2027). Made with AI."),
+            ("es-store-exact-date", "Disponible en Amazon el 15 de marzo de 2027. Made with AI."),
+        ):
+            with self.subTest(case=label):
+                card = _minimal_valid_card(
+                    target_url="https://goalworld.fun/es/book",
+                    ref="es-h01",
+                    x_post=f"{bad_copy}\nhttps://goalworld.fun/es/book?ref=es-h01",
+                )
+                _, _, summary = ideck.validate_queue(_minimal_queue(card))
+                self.assertGreater(summary["errors"], 0, f"Expected error for {label}")
+
+    def test_es_queue_ref_es_url_attribution_and_surface_contract(self):
+        cards, issues, summary = ideck.validate_queue(self.es_queue)
+        self.assertEqual(0, summary["errors"], f"Unexpected errors: {issues}")
+        self.assertEqual({"es-book", "es-universe"}, set(summary["surfaces"]))
+
+        seen_refs = []
+        for c in cards:
+            self.assertRegex(c.ref, r"^es-h(?:0[1-9]|1[0-2])$")
+            seen_refs.append(c.ref)
+            self.assertRegex(c.tracked_url, r"^https://goalworld\.fun/es/(?:book|universe)\?ref=es-h(?:0[1-9]|1[0-2])$")
+            self.assertIn(c.tracked_url, c.x_post_composed)
+            self.assertIn(c.tracked_url, c.meta_threads_copy)
+            self.assertEqual(f"{c.surface}:{c.ref}", c.source_tag)
+            kind, page, channel, hook_id, src_tag = ideck.parse_source_tag(c.source_tag)
+            self.assertEqual("attributed", kind)
+            self.assertEqual(c.surface, page)
+            self.assertEqual("es", channel)
+            self.assertEqual(c.ref.split("-", 1)[1], hook_id)
+            self.assertEqual(c.source_tag, src_tag)
+        self.assertEqual([f"es-h{i:02d}" for i in range(1, 13)], seen_refs)
+
+        # Verify site.js zero-cookie attribution resolves /es/book?ref=es-h01 and /es/universe?ref=es-h02 identically
+        js_path_json = json.dumps(SITE_JS_PATH)
+        res = _run_node_json(f"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const code = fs.readFileSync({js_path_json}, "utf8");
+const sandbox = {{
+  window: {{ matchMedia: () => ({{ matches: true }}), location: {{ search: "", pathname: "/es/book.html", hash: "" }}, addEventListener: () => {{}} }},
+  document: {{ querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, addEventListener: () => {{}}, documentElement: {{ clientHeight: 800, lang: "es" }} }},
+  location: {{ hash: "" }},
+  matchMedia: () => ({{ matches: true }}),
+  URLSearchParams,
+  fetch: () => Promise.resolve({{ ok: true, json: () => Promise.resolve({{}}) }}),
+}};
+sandbox.window.window = sandbox.window;
+sandbox.self = sandbox.window;
+sandbox.globalThis = sandbox;
+vm.runInNewContext(code, sandbox);
+const A = sandbox.window.GWAttribution;
+console.log(JSON.stringify({{
+  esBook: A.resolveSource("?ref=es-h01", "/es/book", "es-book-page"),
+  esUniverse: A.resolveSource("?ref=es-h02", "/es/universe", "es-universe-page"),
+}}));
+""")
+        self.assertEqual("es-book:es-h01", res["esBook"])
+        self.assertEqual("es-universe:es-h02", res["esUniverse"])
 
 
 if __name__ == "__main__":

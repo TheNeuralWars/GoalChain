@@ -715,6 +715,133 @@ setImmediate(() => {{
         for prev, curr in zip(p.heading_levels, p.heading_levels[1:]):
             self.assertLessEqual(curr - prev, 1, f"Skipped heading level h{prev} -> h{curr}")
 
+    def test_spanish_quote_card_studio_presets_and_canvas_export_node_vm(self) -> None:
+        # dist/es/book.html wires 3 Spanish quote-card studio cards with copy + 1080x1350 PNG export buttons
+        self.assertEqual(3, self.es_html.count('data-quote-card data-quote-preset="es"'))
+        self.assertEqual(3, self.es_html.count("data-quote-card-export"))
+        self.assertEqual(3, self.es_html.count("data-copy-quote="))
+
+        rjs_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        rjs_path_json = json.dumps(rjs_path)
+        node_script = f"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const code = fs.readFileSync({rjs_path_json}, "utf8");
+const drawnTexts = [];
+const downloads = [];
+const canvasDims = [];
+
+class FakeEl {{
+  constructor(tag, attrs = {{}}, text = "") {{
+    this.tagName = tag.toUpperCase();
+    this.attrs = {{ ...attrs }};
+    this.children = [];
+    this.parentNode = null;
+    this.textContent = text;
+    this.style = {{}};
+    this.classList = {{ add() {{}}, remove() {{}} }};
+    this.listeners = {{}};
+  }}
+  appendChild(c) {{ c.parentNode = this; this.children.push(c); return c; }}
+  removeChild(c) {{ this.children = this.children.filter((x) => x !== c); return c; }}
+  getAttribute(k) {{ return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }}
+  setAttribute(k, v) {{ this.attrs[k] = String(v); }}
+  removeAttribute(k) {{ delete this.attrs[k]; }}
+  hasAttribute(k) {{ return Object.prototype.hasOwnProperty.call(this.attrs, k); }}
+  addEventListener(ev, fn) {{ (this.listeners[ev] = this.listeners[ev] || []).push(fn); }}
+  click() {{
+    if (this.tagName === "A") downloads.push({{ download: this.getAttribute("download"), href: this.getAttribute("href") }});
+    (this.listeners.click || []).forEach((fn) => fn({{ preventDefault() {{}} }}));
+  }}
+  getContext() {{
+    canvasDims.push([this.width, this.height]);
+    return {{
+      createRadialGradient: () => ({{ addColorStop() {{}} }}),
+      createLinearGradient: () => ({{ addColorStop() {{}} }}),
+      fillRect() {{}},
+      strokeRect() {{}},
+      measureText: (t) => ({{ width: String(t).length * 20 }}),
+      fillText: (t) => drawnTexts.push(String(t)),
+    }};
+  }}
+  toBlob(cb) {{ cb({{ size: 2048, type: "image/png" }}); }}
+  querySelector(sel) {{ return this.querySelectorAll(sel)[0] || null; }}
+  querySelectorAll(sel) {{
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (n) => {{
+      if (parts.some((p) => {{
+        if (p.startsWith("[") && p.endsWith("]")) return n.hasAttribute(p.slice(1, -1));
+        return n.tagName.toLowerCase() === p;
+      }})) out.push(n);
+      n.children.forEach(walk);
+    }};
+    this.children.forEach(walk);
+    return out;
+  }}
+}}
+
+const root = new FakeEl("body");
+const cardEs = new FakeEl("div", {{ "data-quote-card": "", "data-quote-preset": "es" }});
+cardEs.appendChild(new FakeEl("blockquote", {{}}, "«El duelo no era un error del sistema. El duelo era el recibo del amor.»"));
+const foot = new FakeEl("div", {{ class: "quote-card-foot" }});
+foot.appendChild(new FakeEl("cite", {{}}, "Mileo Chen · Capítulo 1"));
+const btnEs = new FakeEl("button", {{ type: "button", "data-quote-card-export": "" }});
+btnEs.appendChild(new FakeEl("span", {{ "data-export-label": "" }}, "Guardar tarjeta PNG"));
+foot.appendChild(btnEs);
+cardEs.appendChild(foot);
+root.appendChild(cardEs);
+
+const sandbox = {{
+  window: {{
+    matchMedia: () => ({{ matches: false }}),
+    requestAnimationFrame: (cb) => {{ cb(); return 1; }},
+    cancelAnimationFrame() {{}},
+    setTimeout: () => 1,
+    clearTimeout() {{}},
+    addEventListener() {{}},
+  }},
+  document: {{
+    body: root,
+    documentElement: {{ clientHeight: 800, lang: "es" }},
+    createElement: (tag) => new FakeEl(tag),
+    querySelector: (sel) => root.querySelector(sel),
+    querySelectorAll: (sel) => root.querySelectorAll(sel),
+    getElementById: () => null,
+    addEventListener() {{}},
+  }},
+  navigator: {{}},
+  URL: {{ createObjectURL: () => "blob:mock-es-png", revokeObjectURL() {{}} }},
+}};
+sandbox.window.window = sandbox.window;
+sandbox.self = sandbox.window;
+sandbox.globalThis = sandbox;
+vm.runInNewContext(code, sandbox);
+
+btnEs.click();
+console.log(JSON.stringify({{
+  presets: Object.keys(sandbox.window.GWQuoteCardPresets || {{}}),
+  esPreset: sandbox.window.GWQuoteCardPresets.es,
+  esUniversePreset: sandbox.window.GWQuoteCardPresets["es-universe"],
+  canvasDims,
+  downloads,
+  drawnTexts,
+  btnLabelAfter: btnEs.querySelector("[data-export-label]").textContent,
+}}));
+"""
+        res = _run_node_json(node_script)
+        self.assertIn("es", res["presets"])
+        self.assertIn("es-universe", res["presets"])
+        self.assertEqual("goalworld.fun/es/book", res["esPreset"]["watermark"])
+        self.assertEqual("goalworld.fun/es/universe", res["esUniversePreset"]["watermark"])
+        self.assertEqual([[1080, 1350]], res["canvasDims"])
+        self.assertEqual("codigo-fracturado-mileo-chen-capitulo-1.png", res["downloads"][0]["download"])
+        self.assertEqual("Tarjeta guardada", res["btnLabelAfter"])
+        self.assertTrue(any("LAS GUERRAS NEURONALES" in t for t in res["drawnTexts"]))
+        self.assertTrue(any("Código Fracturado · Nico Pez · 2027" in t for t in res["drawnTexts"]))
+        self.assertTrue(any("15 capítulos + epílogo  ·  Neo-Citania, 2148" in t for t in res["drawnTexts"]))
+        self.assertTrue(any("goalworld.fun/es/book" in t for t in res["drawnTexts"]))
+
 
 if __name__ == "__main__":
     unittest.main()

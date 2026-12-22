@@ -317,19 +317,32 @@
   }
 
   // ---- 2. Copy-to-Clipboard (Pull Quotes + Press Boilerplate & Factsheet) ----
+  function isSpanishElement(el) {
+    var cur = el;
+    while (cur && cur.getAttribute) {
+      var explicit = cur.getAttribute("data-quote-lang") || cur.getAttribute("data-quote-preset") || cur.getAttribute("lang");
+      if (explicit) return /^es(?:$|[-_])/i.test(explicit.trim());
+      cur = cur.parentNode;
+    }
+    var docLang = document.documentElement && document.documentElement.lang;
+    return typeof docLang === "string" && /^es(?:$|[-_])/i.test(docLang.trim());
+  }
+
   function bindCopyButton(btn, getPayload, toastMsg) {
     var origHtml = btn.innerHTML;
     var resetTimer = 0;
     btn.addEventListener("click", function () {
       var payload = getPayload();
       if (!payload) return;
+      var es = isSpanishElement(btn);
       copyText(payload)
         .then(function () {
           btn.setAttribute("data-copied", "true");
           var lbl = btn.querySelector("[data-copy-label]");
-          if (lbl) lbl.textContent = "Copied";
-          else btn.textContent = "Copied";
-          showToast(toastMsg || "Copied to clipboard.");
+          var doneLabel = btn.getAttribute("data-copied-label") || (es ? "Copiada" : "Copied");
+          if (lbl) lbl.textContent = doneLabel;
+          else btn.textContent = doneLabel;
+          showToast(toastMsg || (es ? "Copiado al portapapeles." : "Copied to clipboard."));
           if (resetTimer) window.clearTimeout(resetTimer);
           resetTimer = window.setTimeout(function () {
             btn.removeAttribute("data-copied");
@@ -337,12 +350,17 @@
           }, 2000);
         })
         .catch(function () {
-          showToast("Could not access clipboard — select and copy manually.");
+          showToast(
+            es
+              ? "No se pudo acceder al portapapeles: selecciona y copia manualmente."
+              : "Could not access clipboard — select and copy manually."
+          );
         });
     });
   }
 
   document.querySelectorAll("[data-copy-quote]").forEach(function (btn) {
+    var es = isSpanishElement(btn);
     bindCopyButton(
       btn,
       function () {
@@ -353,7 +371,7 @@
         var q = card.querySelector("blockquote");
         return q ? q.textContent.replace(/\s+/g, " ").trim() : "";
       },
-      "Quote copied to clipboard."
+      btn.getAttribute("data-copy-toast") || (es ? "Cita copiada al portapapeles." : "Quote copied to clipboard.")
     );
   });
 
@@ -856,6 +874,82 @@
   }
 
   // ---- 6. Zero-Server HTML5 Canvas Quote-Card Studio (1080x1350 Dark-Obsidian PNG) ----
+  var QUOTE_CARD_PRESETS = {
+    en: {
+      id: "en",
+      lang: "en",
+      kicker: "THE NEURAL WARS  \u00b7  CHAPTER 1: THRESHOLD",
+      freq: "432 Hz \u2192 528 Hz",
+      openQuote: "\u201C",
+      titleLine: "Fractured Code \u00b7 Nico Pez \u00b7 2027",
+      metaLine: "15 Chapters + Epilogue  \u00b7  Neo-Citania, 2148",
+      watermark: "goalworld.fun/reader",
+      filePrefix: "fractured-code-",
+      btnIdle: "Save image card",
+      btnSaved: "Card saved",
+      btnAria: "Save image card (1080x1350 PNG)",
+      toastSaved: "Saved 1080\u00d71350 quote card PNG.",
+      toastNoCanvas: "Could not initialize quote card canvas in this browser.",
+      toastFail: "Could not export PNG quote card."
+    },
+    es: {
+      id: "es",
+      lang: "es",
+      kicker: "LAS GUERRAS NEURONALES  \u00b7  CAP\u00cdTULO 1: UMBRAL",
+      freq: "432 Hz \u2192 528 Hz",
+      openQuote: "\u00AB",
+      titleLine: "C\u00f3digo Fracturado \u00b7 Nico Pez \u00b7 2027",
+      metaLine: "15 cap\u00edtulos + ep\u00edlogo  \u00b7  Neo-Citania, 2148",
+      watermark: "goalworld.fun/es/book",
+      filePrefix: "codigo-fracturado-",
+      btnIdle: "Guardar tarjeta PNG",
+      btnSaved: "Tarjeta guardada",
+      btnAria: "Guardar tarjeta de cita (1080x1350 PNG)",
+      toastSaved: "Tarjeta de cita 1080\u00d71350 PNG guardada.",
+      toastNoCanvas: "No se pudo inicializar el lienzo de la tarjeta en este navegador.",
+      toastFail: "No se pudo exportar la tarjeta de cita PNG."
+    },
+    "es-universe": {
+      id: "es-universe",
+      lang: "es",
+      kicker: "LAS GUERRAS NEURONALES  \u00b7  ATLAS CAN\u00d3NICO v7.1",
+      freq: "432 Hz \u2192 528 Hz",
+      openQuote: "\u00AB",
+      titleLine: "C\u00f3digo Fracturado \u00b7 Nico Pez \u00b7 2027",
+      metaLine: "15 cap\u00edtulos + ep\u00edlogo  \u00b7  Neo-Citania, 2148",
+      watermark: "goalworld.fun/es/universe",
+      filePrefix: "codigo-fracturado-universo-",
+      btnIdle: "Guardar tarjeta PNG",
+      btnSaved: "Tarjeta guardada",
+      btnAria: "Guardar tarjeta de cita (1080x1350 PNG)",
+      toastSaved: "Tarjeta de cita 1080\u00d71350 PNG guardada.",
+      toastNoCanvas: "No se pudo inicializar el lienzo de la tarjeta en este navegador.",
+      toastFail: "No se pudo exportar la tarjeta de cita PNG."
+    }
+  };
+
+  if (typeof window !== "undefined") {
+    window.GWQuoteCardPresets = QUOTE_CARD_PRESETS;
+  }
+
+  function resolveQuoteCardPreset(card) {
+    if (card && card.getAttribute) {
+      var presetKey = (card.getAttribute("data-quote-preset") || "").trim().toLowerCase();
+      if (presetKey && Object.prototype.hasOwnProperty.call(QUOTE_CARD_PRESETS, presetKey)) {
+        return QUOTE_CARD_PRESETS[presetKey];
+      }
+      var explicitLang = (card.getAttribute("data-quote-lang") || card.getAttribute("lang") || "").trim();
+      if (explicitLang) {
+        return /^es(?:$|[-_])/i.test(explicitLang) ? QUOTE_CARD_PRESETS.es : QUOTE_CARD_PRESETS.en;
+      }
+    }
+    var docLang = document.documentElement && document.documentElement.lang;
+    if (typeof docLang === "string" && /^es(?:$|[-_])/i.test(docLang.trim())) {
+      return QUOTE_CARD_PRESETS.es;
+    }
+    return QUOTE_CARD_PRESETS.en;
+  }
+
   function wrapCanvasLines(ctx, text, maxWidth) {
     var words = text.split(/\s+/).filter(Boolean);
     var lines = [];
@@ -874,7 +968,8 @@
     return lines;
   }
 
-  function renderQuoteCardCanvas(quoteText, citeText) {
+  function renderQuoteCardCanvas(quoteText, citeText, preset) {
+    var p = preset || QUOTE_CARD_PRESETS.en;
     var WIDTH = 1080;
     var HEIGHT = 1350;
     var canvas = document.createElement("canvas");
@@ -921,12 +1016,12 @@
     ctx.fillStyle = "#e5a93c";
     ctx.font = "700 22px " + MONO_STACK;
     ctx.textBaseline = "top";
-    ctx.fillText("THE NEURAL WARS  ·  CHAPTER 1: THRESHOLD", 96, 132);
+    ctx.fillText(p.kicker, 96, 132);
 
     ctx.fillStyle = "rgba(240, 240, 245, 0.62)";
     ctx.font = "600 20px " + MONO_STACK;
     ctx.textAlign = "right";
-    ctx.fillText("432 Hz \u2192 528 Hz", WIDTH - 96, 134);
+    ctx.fillText(p.freq, WIDTH - 96, 134);
     ctx.textAlign = "left";
 
     // 4. Dynamic typography layout for verbatim v7.1 quote
@@ -947,7 +1042,7 @@
     // Decorative oversized opening quote mark
     ctx.fillStyle = "rgba(184, 115, 51, 0.24)";
     ctx.font = "700 160px " + SERIF_STACK;
-    ctx.fillText("\u201C", 88, Math.max(192, startY - 118));
+    ctx.fillText(p.openQuote, 88, Math.max(192, startY - 118));
 
     // Vertical copper-gold accent bar aligned to quote block
     var barH = textBlockH + (citeText ? 54 : 0);
@@ -972,34 +1067,39 @@
       ctx.fillText("\u2014 " + citeText, quoteX, startY + textBlockH + 26);
     }
 
-    // 5. Bottom editorial divider, book attribution & goalworld.fun/reader watermark
+    // 5. Bottom editorial divider, book attribution & surface watermark
     ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.fillRect(96, 1120, WIDTH - 192, 1);
 
     ctx.fillStyle = "#f4f4f6";
     ctx.font = "700 30px " + SANS_STACK;
-    ctx.fillText("Fractured Code \u00b7 Nico Pez \u00b7 2027", 96, 1158);
+    ctx.fillText(p.titleLine, 96, 1158);
 
     ctx.fillStyle = "rgba(240, 240, 245, 0.68)";
     ctx.font = "500 22px " + SANS_STACK;
-    ctx.fillText("15 Chapters + Epilogue  \u00b7  Neo-Citania, 2148", 96, 1204);
+    ctx.fillText(p.metaLine, 96, 1204);
 
     ctx.fillStyle = "#e5a93c";
     ctx.font = "700 24px " + MONO_STACK;
     ctx.textAlign = "right";
-    ctx.fillText("goalworld.fun/reader", WIDTH - 96, 1178);
+    ctx.fillText(p.watermark, WIDTH - 96, 1178);
     ctx.textAlign = "left";
 
     return canvas;
   }
 
-  function makeQuoteSlug(citeText, idx) {
-    var base = (citeText || "quote-" + (idx + 1))
+  function makeQuoteSlug(citeText, idx, preset) {
+    var p = preset || QUOTE_CARD_PRESETS.en;
+    var raw = citeText || (p.lang === "es" ? "cita-" : "quote-") + (idx + 1);
+    if (typeof raw.normalize === "function") {
+      raw = raw.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+    var base = raw
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
       .slice(0, 32);
-    return "fractured-code-" + (base || "quote-" + (idx + 1)) + ".png";
+    return p.filePrefix + (base || (p.lang === "es" ? "cita-" : "quote-") + (idx + 1)) + ".png";
   }
 
   function triggerBlobDownload(blob, filename) {
@@ -1016,9 +1116,10 @@
     }, 1500);
   }
 
-  function bindQuoteCardExport(card, btn, idx) {
+  function bindQuoteCardExport(card, btn, idx, preset) {
     if (!btn || btn.getAttribute("data-export-bound") === "true") return;
     btn.setAttribute("data-export-bound", "true");
+    var p = preset || resolveQuoteCardPreset(card);
     var resetTimer = 0;
 
     btn.addEventListener("click", function () {
@@ -1028,31 +1129,32 @@
       var citeText = cEl ? cEl.textContent.replace(/\s+/g, " ").trim() : "";
       if (!quoteText) return;
 
-      var canvas = renderQuoteCardCanvas(quoteText, citeText);
+      var activePreset = resolveQuoteCardPreset(card) || p;
+      var canvas = renderQuoteCardCanvas(quoteText, citeText, activePreset);
       if (!canvas) {
-        showToast("Could not initialize quote card canvas in this browser.");
+        showToast(activePreset.toastNoCanvas);
         return;
       }
 
-      var filename = makeQuoteSlug(citeText, idx);
+      var filename = makeQuoteSlug(citeText, idx, activePreset);
       var markDone = function () {
         btn.setAttribute("data-exported", "true");
         var lbl = btn.querySelector("[data-export-label]");
-        if (lbl) lbl.textContent = "Card saved";
-        else btn.textContent = "Card saved";
-        showToast("Saved 1080\u00d71350 quote card PNG.");
+        if (lbl) lbl.textContent = activePreset.btnSaved;
+        else btn.textContent = activePreset.btnSaved;
+        showToast(activePreset.toastSaved);
         if (resetTimer) window.clearTimeout(resetTimer);
         resetTimer = window.setTimeout(function () {
           btn.removeAttribute("data-exported");
-          if (lbl) lbl.textContent = "Save image card";
-          else btn.textContent = "Save image card";
+          if (lbl) lbl.textContent = activePreset.btnIdle;
+          else btn.textContent = activePreset.btnIdle;
         }, 2000);
       };
 
       if (typeof canvas.toBlob === "function") {
         canvas.toBlob(function (blob) {
           if (!blob) {
-            showToast("Could not export PNG quote card.");
+            showToast(activePreset.toastFail);
             return;
           }
           triggerBlobDownload(blob, filename);
@@ -1069,7 +1171,7 @@
           document.body.removeChild(a);
           markDone();
         } catch (_) {
-          showToast("Could not export PNG quote card.");
+          showToast(activePreset.toastFail);
         }
       }
     });
@@ -1077,6 +1179,7 @@
 
   var quoteCards = [].slice.call(document.querySelectorAll("[data-quote-card]"));
   quoteCards.forEach(function (card, idx) {
+    var preset = resolveQuoteCardPreset(card);
     var exportBtn = card.querySelector("[data-quote-card-export]");
     if (!exportBtn) {
       var foot = card.querySelector(".quote-card-foot");
@@ -1097,13 +1200,13 @@
       exportBtn.type = "button";
       exportBtn.className = "copy-btn quote-export-btn";
       exportBtn.setAttribute("data-quote-card-export", "");
-      exportBtn.setAttribute("aria-label", "Save image card (1080x1350 PNG)");
+      exportBtn.setAttribute("aria-label", preset.btnAria);
       var span = document.createElement("span");
       span.setAttribute("data-export-label", "");
-      span.textContent = "Save image card";
+      span.textContent = preset.btnIdle;
       exportBtn.appendChild(span);
       actions.appendChild(exportBtn);
     }
-    bindQuoteCardExport(card, exportBtn, idx);
+    bindQuoteCardExport(card, exportBtn, idx, preset);
   });
 })();
