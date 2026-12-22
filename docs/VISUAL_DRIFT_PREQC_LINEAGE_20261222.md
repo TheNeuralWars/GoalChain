@@ -1,0 +1,153 @@
+# Automated Visual-Drift Pre-QC Harness & Chapter-to-Shot Lineage Graph
+
+**Rank #9 — AGY 3-Account Sprint (2026-12-22)**  
+**Branch:** `feat/agy-visual-drift-preqc-lineage-20261222`  
+**Canon Baseline:** *The Neural Wars — Book 1: Fractured Code* (Canon `v7.1`, 15 chapters + epilogue; Kora Vega = Mileo Chen's partner)
+
+---
+
+## 1. Hard Guardrails & Design Guarantees
+
+1. **Zero Image/Video Generation:** 100% deterministic local analysis over existing `FILM/` renders, `WORLD_TOKENS.json`, `REEL_RECIPES_Q1_2027.json`, `scenes/FC-S*.json`, and `BOOK_01_FRACTURED_CODE/`. No network calls, no API spend.
+2. **Advisory-Only Contract (Non-Destructive Human QC):** Pre-QC emits `advisory_badges` and `advisory_score` (`0..100`) **only**. Human / Director Neural QC fields (`status`, `verdict`, `keeper`, `notes`, `reviewer`, `updated_at`, and `summary` counts) in `qc_reviewer.py` manifests are **never mutated or overwritten**—enforced programmatically by deep-copy + field-equality assertions in `attach_advisory_to_qc_manifest()`.
+3. **Graceful Degradation:** Missing media paths yield `MISSING_MEDIA` (`advisory_status: "MISSING"`, score `0`) and corrupt/unreadable files yield `PROBE_ERROR` (`advisory_status: "ERROR"`, score `0`) without aborting batch scans.
+
+---
+
+## 2. Architecture
+
+| Component | Path | Responsibility |
+|---|---|---|
+| Core CLI & Library | `tools/neural_wars_pipeline/visual_drift_preqc.py` | `scan` visual-drift engine (`ffprobe` + `ffmpeg` raw RGB24 pipe + `numpy`) and `lineage` Canon v7.1 graph builder + JSON/Mermaid exporter |
+| Package Dispatch | `tools/neural_wars_pipeline/__main__.py` | Registers `python3 -m tools.neural_wars_pipeline preqc <scan\|lineage>` alongside `lint`, `continuity`, `qc`, and `shortform` |
+| Offline Unit Suite | `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | 20 deterministic offline tests covering palette buckets, luma/motion, aspect ratios, muted/audio, missing/corrupt fallback, non-destructive human verdict preservation, and lineage integrity |
+
+```mermaid
+flowchart LR
+  subgraph INPUTS["Read-Only Inputs"]
+    RENDERS["FILM/renders/FC-S01..FC-S08"]
+    TOKENS["FILM/WORLD_TOKENS.json"]
+    RECIPES["FILM/plans/REEL_RECIPES_Q1_2027.json"]
+    SCENES["FILM/scenes/FC-S*.json"]
+    QC["qc_reviewer manifest (optional)"]
+  end
+
+  subgraph ENGINE["visual_drift_preqc.py"]
+    SCAN["scan: ffprobe + ffmpeg RGB24 -> numpy"]
+    LINEAGE["lineage: Canon v7.1 graph & invariants"]
+    MERGE["attach_advisory_to_qc_manifest (non-destructive)"]
+  end
+
+  subgraph OUTPUTS["Deterministic Outputs"]
+    SJSON["Pre-QC JSON (advisory_badges + advisory_score)"]
+    LJSON["Lineage Graph JSON (nodes + edges + canon_checks)"]
+    LMD["Lineage Markdown + Mermaid Flowchart"]
+  end
+
+  RENDERS --> SCAN
+  TOKENS --> SCAN
+  RECIPES --> SCAN
+  QC --> MERGE
+  SCAN --> SJSON
+  SCAN --> MERGE
+  RENDERS --> LINEAGE
+  TOKENS --> LINEAGE
+  RECIPES --> LINEAGE
+  SCENES --> LINEAGE
+  LINEAGE --> LJSON
+  LINEAGE --> LMD
+```
+
+### Advisory Badge Taxonomy (`scan`)
+
+| Category | Clean Badges | Warning / Drift Badges | Penalty |
+|---|---|---|---|
+| Geometry (`ffprobe`) | `ASPECT_16_9`, `ASPECT_9_16`, `ASPECT_2_39` | `ASPECT_DRIFT` | `-25` |
+| Audio (`ffprobe`, video muted-reel targets) | `MUTED_OK` | `AUDIO_DETECTED` | `-15` |
+| Luminance (`ffmpeg` RGB24 + `numpy` Rec.709) | `LUMA_OK` | `BLACK_FRAME` (`mean<=10, std<=6, p95<=20`) | `-45` |
+| Motion (`ffmpeg` multi-frame diff, videos) | `MOTION_OK` | `FROZEN_FRAME` (`mean_diff<=1.0, max_diff<=1.5`) | `-30` |
+| Palette (`WORLD_TOKENS.json` Euclidean RGB) | `PALETTE_OK` | `PALETTE_DRIFT` (`mean_min>95` or `p90>155`) | `-25` |
+| Availability / Integrity | — | `MISSING_MEDIA`, `PROBE_ERROR` | `-100` |
+
+**Palette Buckets Compiled from `WORLD_TOKENS.json`:**
+- `neo_citania`: `#F8F8FF`, `#FFFFFF`, `#708090`, `#4682B4`, `#C0C0C0`
+- `copper_gold_accents` / `resistance_metal`: `#B87333`, `#FFD700`, `#FFBF00`, `#FF8C00`
+- `cascade`: `#4B0082`, `#0080FF`, `#3F00FF`
+- `atmosphere`: `#000000`, `#301934`
+
+---
+
+## 3. CLI Commands
+
+```bash
+# 1. Visual-Drift Pre-QC scan (advisory only; exit 0 unless --strict with warnings)
+python3 tools/neural_wars_pipeline/visual_drift_preqc.py scan \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --world-tokens docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json \
+  --limit 6 \
+  --out-json /tmp/preqc_smoke_scan.json
+
+# Optional: strict CI mode + read-only human QC manifest attachment check
+python3 tools/neural_wars_pipeline/visual_drift_preqc.py scan \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --qc-manifest /path/to/exported_qc_manifest.json \
+  --strict
+
+# 2. Chapter-to-Shot Lineage Graph (Canon v7.1 JSON + Mermaid Markdown)
+python3 tools/neural_wars_pipeline/visual_drift_preqc.py lineage \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --world-tokens docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json \
+  --out-json /tmp/preqc_smoke_lineage.json \
+  --out-md /tmp/preqc_smoke_lineage.md \
+  --strict
+
+# 3. Unified package CLI dispatch
+python3 -m tools.neural_wars_pipeline preqc --version
+
+# 4. Full pipeline test suite (stdlib unittest)
+python3 -m unittest discover -s tools/neural_wars_pipeline -v
+```
+
+---
+
+## 4. Verified Real Smoke-Test Metrics (`FILM/`)
+
+### 4.1 `scan --limit 6` on `docs/publishing/the_neural_wars_trilogy/FILM/`
+
+- **Command exit code:** `0`
+- **Summary:** `scanned=6`, `ok=3`, `advisory_warnings=3`, `missing=0`, `errors=0`, `mean_advisory_score=92.5`
+- **Badge totals:** `ASPECT_16_9: 6`, `LUMA_OK: 6`, `PALETTE_OK: 6`, `MOTION_OK: 3`, `AUDIO_DETECTED: 3`
+
+| Asset | Dimensions / AR | Audio | Luma (mean / std) | Frame Diff | Palette Min RGB Dist (p90) | Score | Advisory Badges |
+|---|---|---|---|---|---|---|---|
+| `FC-S01/FC-S01-01.mp4` | `1280x720` (`1.7778`) | Yes | `35.37 / 32.82` | `16.13` | `27.14` (`56.01`) | `85` | `ASPECT_16_9`, `AUDIO_DETECTED`, `LUMA_OK`, `MOTION_OK`, `PALETTE_OK` |
+| `FC-S01/FC-S01-01.png` | `1280x720` (`1.7778`) | No | `27.69 / 23.64` | — | `24.93` (`41.16`) | `100` | `ASPECT_16_9`, `LUMA_OK`, `PALETTE_OK` |
+| `FC-S01/FC-S01-02.mp4` | `1280x720` (`1.7778`) | Yes | `44.06 / 30.71` | `19.93` | `33.18` (`58.86`) | `85` | `ASPECT_16_9`, `AUDIO_DETECTED`, `LUMA_OK`, `MOTION_OK`, `PALETTE_OK` |
+| `FC-S01/FC-S01-02.png` | `1280x720` (`1.7778`) | No | `43.23 / 26.14` | — | `34.80` (`59.52`) | `100` | `ASPECT_16_9`, `LUMA_OK`, `PALETTE_OK` |
+| `FC-S01/FC-S01-03.mp4` | `1280x720` (`1.7778`) | Yes | `37.10 / 31.87` | `24.04` | `29.81` (`50.09`) | `85` | `ASPECT_16_9`, `AUDIO_DETECTED`, `LUMA_OK`, `MOTION_OK`, `PALETTE_OK` |
+| `FC-S01/FC-S01-03.png` | `1280x720` (`1.7778`) | No | `30.13 / 23.86` | — | `29.32` (`44.40`) | `100` | `ASPECT_16_9`, `LUMA_OK`, `PALETTE_OK` |
+
+> Note: Raw Grok `FC-S01-*.mp4` renders carry embedded source audio (`AUDIO_DETECTED`), flagging them for muted-first stripping (`-an`) during `shortform_assembler.py` reel assembly.
+
+### 4.2 `lineage --strict` on `docs/publishing/the_neural_wars_trilogy/FILM/`
+
+- **Status:** `PASS` (exit code `0`, `violations=0`, `warnings=0`)
+- **Canon Chapters Verified:** `15 chapters + epilogue` (`FC-01`..`FC-15` + `FC-16-Epilogue_2026.md` verified on disk under `BOOK_01_FRACTURED_CODE/EDICION_2026`; `4` chapters `CH01`–`CH04` covered by produced scenes)
+- **Scenes & Shots:** `9` scenes (`FC-S01`..`FC-S08` + `FC-S06A`), `67/68` shots rendered on disk (`FC-S08-08` unrendered per `ledger.json`), `68/68` shots resolved to `WORLD_TOKENS.json` location locks
+- **Reel Recipes (`REEL_RECIPES_Q1_2027.json`):** `12` recipes, `0` orphan recipe shots, `0` duplicate recipe shots
+- **Character & Location Locks:** `5` characters (`kora_vega_partner=True`), `11` locations, `254` lineage edges
+
+---
+
+## 5. Exact Test Results
+
+Command: `python3 -m unittest discover -s tools/neural_wars_pipeline -v`
+
+| Test Module | Tests | Result |
+|---|---|---|
+| `tests/test_visual_drift_preqc.py` *(new)* | **20** | **20 / 20 PASS** |
+| `tests/test_canon_continuity_qc.py` | 36 | 36 / 36 PASS |
+| `tests/test_canon_lint.py` | 16 | 16 / 16 PASS |
+| `tests/test_qc_reviewer.py` | 6 | 6 / 6 PASS |
+| `tests/test_shortform_assembler.py` | 20 | 20 / 20 PASS |
+| **Total** | **98** | **98 / 98 PASS (`OK`, 8.180s)** |

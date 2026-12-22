@@ -6,7 +6,14 @@ from __future__ import annotations
 import sys
 from typing import Sequence
 
-from . import __version__, canon_continuity_qc, canon_lint, qc_reviewer, shortform_assembler
+from . import (
+    __version__,
+    canon_continuity_qc,
+    canon_lint,
+    qc_reviewer,
+    shortform_assembler,
+    visual_drift_preqc,
+)
 
 USAGE = f"""The Neural Wars Film, Canon & Visual Pipeline Tooling (v{__version__})
 
@@ -18,6 +25,7 @@ Commands:
   continuity  Pre-spend visual canon, storyboard continuity & audio sync QC
   qc          Local self-contained Visual QC & contact-sheet HTML generator
   shortform   9:16 vertical shortform assembler & SRT subtitle validator/generator
+  preqc       Automated visual-drift Pre-QC scanner & Chapter-to-Shot lineage graph
   --version   Print package version
 """
 
@@ -40,6 +48,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return qc_reviewer.main(rest)
     if cmd == "shortform":
         return shortform_assembler.main(rest)
+    if cmd == "preqc":
+        return visual_drift_preqc.main(rest)
 
     print(f"Error: unknown command {cmd!r}.\n\n{USAGE.strip()}", file=sys.stderr)
     return 2

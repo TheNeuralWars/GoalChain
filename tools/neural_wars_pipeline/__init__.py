@@ -5,6 +5,7 @@ Zero-dependency (Python 3 stdlib) CLI and library suite for:
   - Pre-spend visual canon & storyboard continuity QC (`canon_continuity_qc`)
   - Local visual QC & contact-sheet review generation (`qc_reviewer`)
   - 9:16 muted-first shortform video assembly & SRT tooling (`shortform_assembler`)
+  - Automated visual-drift Pre-QC scanner & Chapter-to-Shot lineage graph (`visual_drift_preqc`)
 """
 
 from __future__ import annotations

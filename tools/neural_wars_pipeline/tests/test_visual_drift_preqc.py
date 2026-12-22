@@ -1,0 +1,647 @@
+#!/usr/bin/env python3
+"""Offline unit tests for tools/neural_wars_pipeline/visual_drift_preqc.py.
+
+Covers:
+  - Synthetic black-frame & frozen-frame detection (and dark-chiaroscuro non-false-positive)
+  - Aspect-ratio classification & drift detection (16:9, 9:16, 2.39, 4:3, 1:1)
+  - Muted (`MUTED_OK`) vs audio-present (`AUDIO_DETECTED`) video badges
+  - Palette distance against WORLD_TOKENS.json hex buckets
+    (Neo-Citania sterile steel vs copper-gold #B87333 vs Cascade indigo #4B0082
+    vs neon-green drift)
+  - Graceful fallback for missing and corrupt media files
+  - Non-destructive preservation of human / Director Neural QC verdicts
+    (PASS / PASS_WITH_NOTES / FAIL / keeper / notes / reviewer / updated_at)
+  - Chapter-to-Shot Lineage Graph integrity (Canon v7.1: Kora Vega = partner,
+    15 chapters + epilogue, zero orphan recipe shots, zero duplicate recipe shots)
+    and catching injected orphan, duplicate, Kora-sister, and chapter-count violations
+  - CLI `scan` and `lineage` subcommands and package entrypoint
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from tools.neural_wars_pipeline import __main__ as pipeline_cli
+from tools.neural_wars_pipeline import visual_drift_preqc as preqc
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+REAL_FILM_DIR = REPO_ROOT / "docs/publishing/the_neural_wars_trilogy/FILM"
+REAL_WORLD_TOKENS = REAL_FILM_DIR / "WORLD_TOKENS.json"
+
+
+def _make_solid_frame(rgb: tuple[int, int, int], h: int = 90, w: int = 160) -> np.ndarray:
+    arr = np.empty((h, w, 3), dtype=np.uint8)
+    arr[:, :, 0] = rgb[0]
+    arr[:, :, 1] = rgb[1]
+    arr[:, :, 2] = rgb[2]
+    return arr
+
+
+def _run_ffmpeg_fixture(args: list[str]) -> None:
+    proc = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-nostdin", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg fixture creation failed: {proc.stderr}")
+
+
+def _write_synthetic_image(dest: Path, *, color: str, size: str = "320x180") -> None:
+    _run_ffmpeg_fixture([
+        "-f", "lavfi",
+        "-i", f"color=c={color}:s={size}:d=0.1",
+        "-frames:v", "1",
+        str(dest),
+    ])
+
+
+def _write_synthetic_video(
+    dest: Path,
+    *,
+    video_source: str,
+    with_audio: bool = False,
+    duration_s: float = 1.5,
+) -> None:
+    cmd = ["-f", "lavfi", "-i", video_source]
+    if with_audio:
+        cmd.extend(["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration_s}"])
+    cmd.extend([
+        "-t", f"{duration_s}",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-preset", "ultrafast",
+    ])
+    if with_audio:
+        cmd.extend(["-c:a", "aac", "-shortest"])
+    else:
+        cmd.append("-an")
+    cmd.append(str(dest))
+    _run_ffmpeg_fixture(cmd)
+
+
+class TestPaletteAndLumaAnalysis(unittest.TestCase):
+    """Pure numpy palette-bucket distance and luminance/motion unit tests."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.world_tokens = preqc.load_world_tokens(REAL_WORLD_TOKENS)
+        cls.palette_model = preqc.build_palette_model(cls.world_tokens)
+
+    def test_palette_neo_citania_sterile_steel(self) -> None:
+        frame = _make_solid_frame((0x70, 0x80, 0x90))  # #708090
+        res = preqc.analyze_frames_palette([frame], self.palette_model)
+        self.assertEqual(res["nearest_bucket"], "neo_citania")
+        self.assertAlmostEqual(res["mean_min_rgb_distance"], 0.0, places=3)
+        self.assertFalse(res["is_palette_drift"])
+
+    def test_palette_copper_gold(self) -> None:
+        frame = _make_solid_frame((0xB8, 0x73, 0x33))  # #B87333
+        res = preqc.analyze_frames_palette([frame], self.palette_model)
+        self.assertEqual(res["nearest_bucket"], "copper_gold_accents")
+        self.assertAlmostEqual(res["mean_min_rgb_distance"], 0.0, places=3)
+        self.assertFalse(res["is_palette_drift"])
+
+    def test_palette_cascade_indigo(self) -> None:
+        frame = _make_solid_frame((0x4B, 0x00, 0x82))  # #4B0082
+        res = preqc.analyze_frames_palette([frame], self.palette_model)
+        self.assertEqual(res["nearest_bucket"], "cascade")
+        self.assertAlmostEqual(res["mean_min_rgb_distance"], 0.0, places=3)
+        self.assertFalse(res["is_palette_drift"])
+
+    def test_palette_neon_green_drift(self) -> None:
+        for rgb in ((0x00, 0xFF, 0x00), (0x39, 0xFF, 0x14)):
+            frame = _make_solid_frame(rgb)
+            res = preqc.analyze_frames_palette([frame], self.palette_model)
+            self.assertTrue(res["is_palette_drift"], f"Expected PALETTE_DRIFT for RGB {rgb}")
+            self.assertGreater(res["mean_min_rgb_distance"], 180.0)
+
+    def test_palette_partial_neon_green_drift_caught_by_p90(self) -> None:
+        # 80% dark atmosphere + 20% neon green banner triggers p90 drift
+        frame = _make_solid_frame((0x00, 0x00, 0x00))
+        frame[:18, :, :] = (0x00, 0xFF, 0x00)
+        res = preqc.analyze_frames_palette([frame], self.palette_model)
+        self.assertTrue(res["is_palette_drift"])
+        self.assertGreater(res["p90_min_rgb_distance"], 180.0)
+
+    def test_black_frame_detection(self) -> None:
+        black = _make_solid_frame((0, 0, 0))
+        res = preqc.analyze_frames_luma_and_motion([black], is_video=False)
+        self.assertTrue(res["is_black_frame"])
+        self.assertEqual(res["black_frame_indices"], [0])
+        self.assertEqual(res["luma_mean"], 0.0)
+
+    def test_dark_chiaroscuro_not_false_positive_black_frame(self) -> None:
+        # Dark atmospheric frame with a copper-gold rim highlight strip
+        frame = _make_solid_frame((14, 10, 18))
+        frame[20:70, 60:110, :] = (184, 115, 51)
+        res = preqc.analyze_frames_luma_and_motion([frame], is_video=False)
+        self.assertFalse(res["is_black_frame"])
+        self.assertGreater(res["luma_std"], 20.0)
+
+    def test_frozen_vs_moving_video_frames(self) -> None:
+        f1 = _make_solid_frame((0x70, 0x80, 0x90))
+        frozen = preqc.analyze_frames_luma_and_motion([f1, f1.copy(), f1.copy()], is_video=True)
+        self.assertTrue(frozen["is_frozen_frame"])
+        self.assertEqual(frozen["frame_diff_mean"], 0.0)
+
+        f2 = f1.copy()
+        f2[10:80, 20:140, :] = (0xB8, 0x73, 0x33)
+        f3 = f1.copy()
+        f3[10:80, 20:140, :] = (0x4B, 0x00, 0x82)
+        moving = preqc.analyze_frames_luma_and_motion([f1, f2, f3], is_video=True)
+        self.assertFalse(moving["is_frozen_frame"])
+        self.assertGreater(moving["frame_diff_mean"], 10.0)
+
+    def test_aspect_ratio_classification(self) -> None:
+        self.assertEqual(preqc.classify_aspect_ratio(1280, 720)[0], "ASPECT_16_9")
+        self.assertEqual(preqc.classify_aspect_ratio(848, 480)[0], "ASPECT_16_9")
+        self.assertEqual(preqc.classify_aspect_ratio(1080, 1920)[0], "ASPECT_9_16")
+        self.assertEqual(preqc.classify_aspect_ratio(1912, 800)[0], "ASPECT_2_39")
+        self.assertEqual(preqc.classify_aspect_ratio(640, 480)[0], "ASPECT_DRIFT")
+        self.assertEqual(preqc.classify_aspect_ratio(512, 512)[0], "ASPECT_DRIFT")
+
+
+class TestEndToEndMediaScanner(unittest.TestCase):
+    """End-to-end ffprobe + ffmpeg + numpy tests using synthetic temp fixtures."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmpdir_obj = tempfile.TemporaryDirectory(prefix="preqc_test_")
+        cls.tmpdir = Path(cls.tmpdir_obj.name)
+        cls.world_tokens = preqc.load_world_tokens(REAL_WORLD_TOKENS)
+        cls.palette_model = preqc.build_palette_model(cls.world_tokens)
+
+        # Synthetic test media (pure lavfi test signals, never AI generation)
+        cls.img_steel = cls.tmpdir / "FC-S01-01.png"
+        _write_synthetic_image(cls.img_steel, color="0x708090", size="320x180")
+
+        cls.img_copper = cls.tmpdir / "FC-S01-02.png"
+        _write_synthetic_image(cls.img_copper, color="0xB87333", size="320x180")
+
+        cls.img_indigo = cls.tmpdir / "FC-S01-03.png"
+        _write_synthetic_image(cls.img_indigo, color="0x4B0082", size="180x320")
+
+        cls.img_neon_drift = cls.tmpdir / "FC-S01-04.png"
+        _write_synthetic_image(cls.img_neon_drift, color="0x00FF00", size="320x180")
+
+        cls.img_black = cls.tmpdir / "FC-S01-05.png"
+        _write_synthetic_image(cls.img_black, color="0x000000", size="320x180")
+
+        cls.img_aspect_4_3 = cls.tmpdir / "FC-S01-06.png"
+        _write_synthetic_image(cls.img_aspect_4_3, color="0x708090", size="320x240")
+
+        cls.img_anamorphic = cls.tmpdir / "FC-S01-07.png"
+        _write_synthetic_image(cls.img_anamorphic, color="0x4682B4", size="478x200")
+
+        cls.vid_muted_moving = cls.tmpdir / "FC-S02-01.mp4"
+        _write_synthetic_video(
+            cls.vid_muted_moving,
+            video_source="testsrc2=size=320x180:rate=12:duration=1.5",
+            with_audio=False,
+        )
+
+        cls.vid_audio_frozen = cls.tmpdir / "FC-S02-02.mp4"
+        _write_synthetic_video(
+            cls.vid_audio_frozen,
+            video_source="color=c=0x708090:s=320x180:r=12:d=1.5",
+            with_audio=True,
+        )
+
+        cls.vid_black_4_3_audio = cls.tmpdir / "FC-S02-03.mp4"
+        _write_synthetic_video(
+            cls.vid_black_4_3_audio,
+            video_source="color=c=0x000000:s=320x240:r=12:d=1.5",
+            with_audio=True,
+        )
+
+        cls.corrupt_mp4 = cls.tmpdir / "FC-S02-99.mp4"
+        cls.corrupt_mp4.write_bytes(b"not a valid mp4 stream")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmpdir_obj.cleanup()
+
+    def test_scan_palette_buckets_and_neon_drift_end_to_end(self) -> None:
+        r_steel = preqc.scan_media_asset(self.img_steel, self.palette_model)
+        self.assertIn("ASPECT_16_9", r_steel["advisory_badges"])
+        self.assertIn("PALETTE_OK", r_steel["advisory_badges"])
+        self.assertEqual(r_steel["metrics"]["palette"]["nearest_bucket"], "neo_citania")
+        self.assertEqual(r_steel["advisory_score"], 100)
+
+        r_copper = preqc.scan_media_asset(self.img_copper, self.palette_model)
+        self.assertIn("PALETTE_OK", r_copper["advisory_badges"])
+        self.assertEqual(r_copper["metrics"]["palette"]["nearest_bucket"], "copper_gold_accents")
+
+        r_indigo = preqc.scan_media_asset(self.img_indigo, self.palette_model)
+        self.assertIn("ASPECT_9_16", r_indigo["advisory_badges"])
+        self.assertIn("PALETTE_OK", r_indigo["advisory_badges"])
+        self.assertEqual(r_indigo["metrics"]["palette"]["nearest_bucket"], "cascade")
+
+        r_neon = preqc.scan_media_asset(self.img_neon_drift, self.palette_model)
+        self.assertIn("PALETTE_DRIFT", r_neon["advisory_badges"])
+        self.assertNotIn("PALETTE_OK", r_neon["advisory_badges"])
+        self.assertEqual(r_neon["advisory_status"], "ADVISORY_WARNING")
+        self.assertEqual(r_neon["advisory_score"], 75)
+
+    def test_scan_black_frame_and_aspect_drift_end_to_end(self) -> None:
+        r_black = preqc.scan_media_asset(self.img_black, self.palette_model)
+        self.assertIn("BLACK_FRAME", r_black["advisory_badges"])
+        self.assertNotIn("LUMA_OK", r_black["advisory_badges"])
+        self.assertEqual(r_black["advisory_score"], 55)
+
+        r_43 = preqc.scan_media_asset(self.img_aspect_4_3, self.palette_model)
+        self.assertIn("ASPECT_DRIFT", r_43["advisory_badges"])
+        self.assertEqual(r_43["advisory_score"], 75)
+
+        r_239 = preqc.scan_media_asset(self.img_anamorphic, self.palette_model)
+        self.assertIn("ASPECT_2_39", r_239["advisory_badges"])
+        self.assertEqual(r_239["advisory_score"], 100)
+
+    def test_scan_muted_vs_audio_and_frozen_vs_moving_video(self) -> None:
+        r_muted = preqc.scan_media_asset(self.vid_muted_moving, self.palette_model)
+        self.assertIn("MUTED_OK", r_muted["advisory_badges"])
+        self.assertNotIn("AUDIO_DETECTED", r_muted["advisory_badges"])
+        self.assertIn("MOTION_OK", r_muted["advisory_badges"])
+        self.assertNotIn("FROZEN_FRAME", r_muted["advisory_badges"])
+        self.assertFalse(r_muted["metrics"]["has_audio_stream"])
+
+        r_audio = preqc.scan_media_asset(self.vid_audio_frozen, self.palette_model)
+        self.assertIn("AUDIO_DETECTED", r_audio["advisory_badges"])
+        self.assertNotIn("MUTED_OK", r_audio["advisory_badges"])
+        self.assertIn("FROZEN_FRAME", r_audio["advisory_badges"])
+        self.assertTrue(r_audio["metrics"]["has_audio_stream"])
+        self.assertEqual(r_audio["advisory_score"], 55)  # 100 - 15 (audio) - 30 (frozen)
+
+        r_multi = preqc.scan_media_asset(self.vid_black_4_3_audio, self.palette_model)
+        for expected in ("ASPECT_DRIFT", "AUDIO_DETECTED", "BLACK_FRAME", "FROZEN_FRAME"):
+            self.assertIn(expected, r_multi["advisory_badges"])
+        self.assertEqual(r_multi["advisory_score"], 0)
+
+    def test_graceful_fallback_missing_and_corrupt_media(self) -> None:
+        missing = self.tmpdir / "DOES_NOT_EXIST.mp4"
+        r_missing = preqc.scan_media_asset(missing, self.palette_model)
+        self.assertFalse(r_missing["exists"])
+        self.assertEqual(r_missing["advisory_status"], "MISSING")
+        self.assertEqual(r_missing["advisory_badges"], ["MISSING_MEDIA"])
+        self.assertEqual(r_missing["advisory_score"], 0)
+        self.assertTrue(r_missing["advisory_only"])
+
+        r_corrupt = preqc.scan_media_asset(self.corrupt_mp4, self.palette_model)
+        self.assertEqual(r_corrupt["advisory_status"], "ERROR")
+        self.assertEqual(r_corrupt["advisory_badges"], ["PROBE_ERROR"])
+        self.assertEqual(r_corrupt["advisory_score"], 0)
+
+    def test_non_destructive_preservation_of_human_verdicts(self) -> None:
+        """Pre-QC MUST NEVER overwrite PASS / PASS_WITH_NOTES / FAIL or keeper."""
+        human_manifest: dict[str, Any] = {
+            "schema_version": "1.0.0",
+            "manifest_id": "qc_test_001",
+            "reviewer": "Director Neural",
+            "summary": {
+                "total": 3,
+                "pass": 1,
+                "pass_with_notes": 1,
+                "fail": 1,
+                "unreviewed": 0,
+                "keepers": 2,
+            },
+            "assets": [
+                {
+                    "id": "FC-S02-03.mp4",
+                    "filename": "FC-S02-03.mp4",
+                    "rel_path": "FC-S02-03.mp4",
+                    "status": "PASS",
+                    "verdict": "PASS",
+                    "keeper": True,
+                    "notes": "Human approved deliberate fade-to-black beat.",
+                    "reviewer": "Director Neural",
+                    "updated_at": "2026-12-21T09:00:00Z",
+                },
+                {
+                    "id": "FC-S01-04.png",
+                    "filename": "FC-S01-04.png",
+                    "rel_path": "FC-S01-04.png",
+                    "status": "PASS_WITH_NOTES",
+                    "verdict": "PASS_WITH_NOTES",
+                    "keeper": True,
+                    "notes": "Re-grade neon spill in post.",
+                    "reviewer": "Nico",
+                    "updated_at": "2026-12-21T09:05:00Z",
+                },
+                {
+                    "id": "FC-S01-01.png",
+                    "filename": "FC-S01-01.png",
+                    "rel_path": "FC-S01-01.png",
+                    "status": "FAIL",
+                    "verdict": "FAIL",
+                    "keeper": False,
+                    "notes": "Scar on wrong cheek (human reject despite clean pixels).",
+                    "reviewer": "Director Neural",
+                    "updated_at": "2026-12-21T09:10:00Z",
+                },
+            ],
+        }
+        snapshot_before = copy.deepcopy(human_manifest)
+
+        scan_report = preqc.scan_film_directory(
+            self.tmpdir,
+            REAL_WORLD_TOKENS,
+            qc_manifest=human_manifest,
+        )
+        merged = preqc.attach_advisory_to_qc_manifest(human_manifest, scan_report)
+
+        # Original dict was NEVER mutated
+        self.assertEqual(human_manifest, snapshot_before)
+        # Human summary counts are preserved untouched
+        self.assertEqual(merged["summary"], snapshot_before["summary"])
+
+        # Asset 0: severe Pre-QC drift (score 0) MUST NOT overwrite human PASS / keeper=True
+        a0 = merged["assets"][0]
+        self.assertEqual(a0["status"], "PASS")
+        self.assertEqual(a0["verdict"], "PASS")
+        self.assertTrue(a0["keeper"])
+        self.assertEqual(a0["notes"], "Human approved deliberate fade-to-black beat.")
+        self.assertEqual(a0["reviewer"], "Director Neural")
+        self.assertEqual(a0["preqc_advisory"]["advisory_score"], 0)
+        self.assertTrue(a0["preqc_advisory"]["advisory_only"])
+        self.assertIn("BLACK_FRAME", a0["preqc_advisory"]["advisory_badges"])
+
+        # Asset 1: PALETTE_DRIFT MUST NOT overwrite PASS_WITH_NOTES
+        a1 = merged["assets"][1]
+        self.assertEqual(a1["status"], "PASS_WITH_NOTES")
+        self.assertEqual(a1["verdict"], "PASS_WITH_NOTES")
+        self.assertIn("PALETTE_DRIFT", a1["preqc_advisory"]["advisory_badges"])
+
+        # Asset 2: Clean Pre-QC (score 100) MUST NOT promote human FAIL to PASS
+        a2 = merged["assets"][2]
+        self.assertEqual(a2["status"], "FAIL")
+        self.assertEqual(a2["verdict"], "FAIL")
+        self.assertFalse(a2["keeper"])
+        self.assertEqual(a2["preqc_advisory"]["advisory_score"], 100)
+
+    def test_cli_scan_limit_strict_and_json_export(self) -> None:
+        out_json = self.tmpdir / "scan_out.json"
+        rc = preqc.main([
+            "scan",
+            "--film-dir", str(self.tmpdir),
+            "--world-tokens", str(REAL_WORLD_TOKENS),
+            "--limit", "2",
+            "--out-json", str(out_json),
+            "--strict",
+        ])
+        # First 2 sorted files are FC-S01-01.png (steel 16:9) and FC-S01-02.png (copper 16:9) -> both clean!
+        self.assertEqual(rc, 0)
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(payload["summary"]["total_scanned"], 2)
+        self.assertEqual(payload["summary"]["ok"], 2)
+
+        # Full directory includes neon drift / black frame / 4:3 / corrupt -> --strict returns 1
+        rc_strict = preqc.main([
+            "scan",
+            "--film-dir", str(self.tmpdir),
+            "--world-tokens", str(REAL_WORLD_TOKENS),
+            "--strict",
+        ])
+        self.assertEqual(rc_strict, 1)
+
+
+class TestChapterToShotLineageGraph(unittest.TestCase):
+    """Tests for Chapter-to-Shot Lineage Graph & Canon v7.1 enforcement."""
+
+    def _build_minimal_film_fixture(
+        self,
+        root: Path,
+        *,
+        recipes_override: dict[str, Any] | None = None,
+        shot_note_override: str | None = None,
+    ) -> Path:
+        film = root / "FILM"
+        (film / "plans").mkdir(parents=True)
+        (film / "scenes").mkdir(parents=True)
+        (film / "renders" / "FC-S01").mkdir(parents=True)
+        (film / "locks").mkdir(parents=True)
+        (film / "locks" / "locations").mkdir(parents=True)
+
+        # Minimal valid WORLD_TOKENS
+        tokens = {
+            "version": 1,
+            "palette": {
+                "neo_citania": ["#708090", "#C0C0C0"],
+                "copper_gold_accents": ["#B87333"],
+                "cascade": ["#4B0082"],
+                "atmosphere": ["#000000"],
+            },
+            "characters": {
+                "mileo_chen": {
+                    "id": "mileo_chen",
+                    "display_name": "Mileo Chen",
+                    "lock_sheet": "locks/LOCK_SHEET_MILEO_CHEN.md",
+                    "lock_sheet_id": "LOCK_SHEET_MILEO_CHEN",
+                    "reference_images": [],
+                },
+                "kora_vega": {
+                    "id": "kora_vega",
+                    "display_name": "Kora Vega",
+                    "lock_sheet": "locks/LOCK_SHEET_KORA_VEGA.md",
+                    "lock_sheet_id": "LOCK_SHEET_KORA_VEGA",
+                    "reference_images": [],
+                },
+            },
+            "locations": {
+                "underbelly_alley": {
+                    "id": "underbelly_alley",
+                    "lock": "locks/locations/UNDERBELLY_ALLEY.md",
+                    "palette_hex": ["#708090", "#000000"],
+                    "aliases": ["Sector 17 alley"],
+                },
+            },
+        }
+        (film / "WORLD_TOKENS.json").write_text(json.dumps(tokens), encoding="utf-8")
+        (film / "locks/LOCK_SHEET_MILEO_CHEN.md").write_text("# Mileo\n", encoding="utf-8")
+        (film / "locks/LOCK_SHEET_KORA_VEGA.md").write_text("# Kora Vega (partner)\n", encoding="utf-8")
+        (film / "locks/locations/UNDERBELLY_ALLEY.md").write_text("# Alley\n", encoding="utf-8")
+
+        scene = {
+            "scene_id": "FC-S01",
+            "title": "Sector 17 Link Cut",
+            "chapter": "Cap.1",
+            "shots": [
+                {
+                    "id": "FC-S01-01",
+                    "characters": ["Mileo Chen", "Kora Vega"],
+                    "location": "Sector 17 alley night",
+                    "action": shot_note_override or "Mileo and his partner Kora Vega cut the Link.",
+                },
+                {
+                    "id": "FC-S01-02",
+                    "characters": ["Mileo Chen"],
+                    "location": "Sector 17 alley",
+                    "action": "Coil wakes on left wrist.",
+                },
+            ],
+        }
+        (film / "scenes/FC-S01.json").write_text(json.dumps(scene), encoding="utf-8")
+        (film / "renders/FC-S01/FC-S01-01.mp4").write_bytes(b"stub-mp4")
+        (film / "renders/FC-S01/FC-S01-02.png").write_bytes(b"stub-png")
+
+        recipes = recipes_override or {
+            "schema_version": "1.0.0",
+            "canon_version": "v7.1",
+            "book_summary": "Fractured Code — 15 chapters + epilogue; 2027.",
+            "recipes": [
+                {
+                    "reel_id": "FC-R01-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "video",
+                    "audio_mode": "muted",
+                    "beats": [{"start": 0.1, "end": 2.0, "text": "Kora Vega is Mileo's partner."}],
+                },
+                {
+                    "reel_id": "FC-R02-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-02",
+                    "media_type": "image",
+                    "audio_mode": "bed",
+                    "beats": [{"start": 0.1, "end": 2.0, "text": "15 chapters + epilogue."}],
+                },
+            ],
+        }
+        (film / "plans/REEL_RECIPES_Q1_2027.json").write_text(
+            json.dumps(recipes), encoding="utf-8"
+        )
+        return film
+
+    def test_real_film_lineage_integrity_and_exports(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_lin_real_") as tmp:
+            out_json = Path(tmp) / "lineage.json"
+            out_md = Path(tmp) / "lineage.md"
+            rc = preqc.main([
+                "lineage",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--out-json", str(out_json),
+                "--out-md", str(out_md),
+                "--strict",
+            ])
+            self.assertEqual(rc, 0)
+            graph = json.loads(out_json.read_text(encoding="utf-8"))
+            md = out_md.read_text(encoding="utf-8")
+
+            self.assertEqual(graph["summary"]["status"], "PASS")
+            self.assertTrue(graph["canon_checks"]["kora_vega_partner"])
+            self.assertTrue(graph["canon_checks"]["chapter_count_15_plus_epilogue"])
+            self.assertTrue(graph["canon_checks"]["zero_orphan_recipe_shots"])
+            self.assertTrue(graph["canon_checks"]["zero_duplicate_recipe_shots"])
+            self.assertEqual(graph["summary"]["canon_chapters_total"], 15)
+            self.assertTrue(graph["summary"]["canon_has_epilogue"])
+            self.assertEqual(graph["summary"]["reels_total"], 12)
+            self.assertEqual(graph["summary"]["orphan_recipe_shots"], 0)
+            self.assertEqual(graph["summary"]["duplicate_recipe_shots"], 0)
+            self.assertIn("```mermaid\nflowchart LR", md)
+            self.assertIn("Kora Vega — partner", md)
+            self.assertNotIn("| `—` |", md)  # All 12 reel locations resolved
+
+    def test_lineage_catches_orphan_recipe_shot(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_lin_orphan_") as tmp:
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.1",
+                "book_summary": "Fractured Code — 15 chapters + epilogue.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R99-orphan",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-99",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [],
+                    },
+                ],
+            }
+            film = self._build_minimal_film_fixture(Path(tmp), recipes_override=recipes)
+            graph = preqc.build_lineage_graph(film)
+            self.assertEqual(graph["summary"]["status"], "FAIL")
+            self.assertFalse(graph["canon_checks"]["zero_orphan_recipe_shots"])
+            self.assertEqual(graph["summary"]["orphan_recipe_shots"], 1)
+            codes = [v["code"] for v in graph["violations"]]
+            self.assertIn("ORPHAN_RECIPE_SHOT", codes)
+            rc = preqc.main(["lineage", "--film-dir", str(film)])
+            self.assertEqual(rc, 1)
+
+    def test_lineage_catches_duplicate_recipe_shot(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_lin_dup_") as tmp:
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.1",
+                "book_summary": "Fractured Code — 15 chapters + epilogue.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R01-first",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [],
+                    },
+                    {
+                        "reel_id": "FC-R02-duplicate",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [],
+                    },
+                ],
+            }
+            film = self._build_minimal_film_fixture(Path(tmp), recipes_override=recipes)
+            graph = preqc.build_lineage_graph(film)
+            self.assertEqual(graph["summary"]["status"], "FAIL")
+            self.assertFalse(graph["canon_checks"]["zero_duplicate_recipe_shots"])
+            self.assertEqual(graph["summary"]["duplicate_recipe_shots"], 1)
+            codes = [v["code"] for v in graph["violations"]]
+            self.assertIn("DUPLICATE_RECIPE_SHOT", codes)
+
+    def test_lineage_catches_kora_sister_and_chapter_count_drift(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_lin_canon_") as tmp:
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.1",
+                "book_summary": "Fractured Code — 16 chapters.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R01-drift",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [{"start": 0.1, "end": 2.0, "text": "Kora Vega is Mileo's sister."}],
+                    },
+                ],
+            }
+            film = self._build_minimal_film_fixture(Path(tmp), recipes_override=recipes)
+            graph = preqc.build_lineage_graph(film)
+            self.assertEqual(graph["summary"]["status"], "FAIL")
+            self.assertFalse(graph["canon_checks"]["kora_vega_partner"])
+            self.assertFalse(graph["canon_checks"]["chapter_count_15_plus_epilogue"])
+            codes = {v["code"] for v in graph["violations"]}
+            self.assertIn("CANON_KORA_RELATION_DRIFT", codes)
+            self.assertIn("CANON_CHAPTER_COUNT_MISMATCH", codes)
+
+    def test_unified_pipeline_entrypoint_preqc(self) -> None:
+        rc = pipeline_cli.main(["preqc", "--version"])
+        self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
