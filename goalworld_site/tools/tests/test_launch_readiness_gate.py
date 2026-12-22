@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -478,6 +479,346 @@ class TestLaunchReadinessGateRegressions(unittest.TestCase):
             self.assertFalse(report_strict["passed"])
             self.assertEqual(0, report_strict["summary"]["errors"])
             self.assertGreater(report_strict["summary"]["warnings"], 0)
+
+    def test_jsonld_hardening_spoofed_context_nested_graph_and_malformed_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = _clone_dist(tmp)
+
+            # 1. Spoofed @context URIs, nested @graph missing @type, empty @graph, bad embedded @type
+            about_p = os.path.join(dist, "about.html")
+            about_html = _read_text(about_p).replace(
+                "</head>",
+                '<script type="application/ld+json">{"@context":"https://evil.example/schema.org","@type":"WebPage"}</script>'
+                '<script type="application/ld+json">{"@context":{"@vocab":"https://schema.org.evil.example/"},"@type":"WebPage"}</script>'
+                '<script type="application/ld+json">{"@context":["https://schema.org","not-a-uri"],"@type":"WebPage"}</script>'
+                '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@graph":[{"name":"missing type"}]}]}</script>'
+                '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","author":{"@type":""},"@graph":[]}</script>'
+                "</head>",
+            )
+            _write_text(about_p, about_html)
+
+            # 2. Malformed JSON-LD <script> tags (src=, dup type, bad param, misspelled MIME, hidden 2nd type)
+            studio_p = os.path.join(dist, "studio.html")
+            studio_html = _read_text(studio_p).replace(
+                "</head>",
+                '<script type="application/ld+json" src="/evil.js">{}</script>'
+                '<script type="application/ld+json" type="text/plain">{"@context":"https://schema.org","@type":"WebPage"}</script>'
+                '<script type="application/ld+json; foo=bar">{"@context":"https://schema.org","@type":"WebPage"}</script>'
+                '<script type="application/json+ld">{"@context":"https://schema.org","@type":"WebPage"}</script>'
+                '<script type="text/javascript" type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage"}</script>'
+                "</head>",
+            )
+            _write_text(studio_p, studio_html)
+
+            # 3. Unclosed JSON-LD <script> tag on terms.html + duplicate canonical on privacy.html
+            terms_p = os.path.join(dist, "terms.html")
+            terms_html = _read_text(terms_p).replace(
+                "</html>",
+                '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage"}</html>',
+            )
+            _write_text(terms_p, terms_html)
+
+            privacy_p = os.path.join(dist, "privacy.html")
+            privacy_html = _read_text(privacy_p).replace(
+                "https://goalworld.fun/privacy.html",
+                "https://goalworld.fun/about.html",
+                1,
+            )
+            _write_text(privacy_p, privacy_html)
+
+            # 4. 404.html with malformed JSON-LD script tag
+            p404 = os.path.join(dist, "404.html")
+            _write_text(
+                p404,
+                _read_text(p404).replace(
+                    "</head>",
+                    '<script type="application/json+ld">{"@type":"WebPage"}</script></head>',
+                ),
+            )
+
+            gate = lrg.run_gate_seo_structured_data(dist, strict=True)
+            self.assertEqual("FAIL", gate.status)
+            codes = {f.code for f in gate.findings}
+            self.assertTrue(
+                {
+                    "seo-jsonld-missing-context",
+                    "seo-jsonld-missing-type",
+                    "seo-jsonld-invalid-graph",
+                    "seo-jsonld-malformed-script-tag",
+                    "seo-jsonld-unclosed-script",
+                    "seo-duplicate-canonical",
+                    "seo-404-has-jsonld",
+                }.issubset(codes),
+                f"Missing expected JSON-LD hardening codes; got {codes}",
+            )
+
+    def test_sitemap_and_robots_hardening_structure_scheme_and_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = _clone_dist(tmp)
+
+            # Bad namespace, <loc> directly under <urlset>, multi-<loc> under <url>,
+            # non-HTTPS, query/dot-segment, and case-variant duplicate URL
+            sm_path = os.path.join(dist, "sitemap.xml")
+            sm = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://evil.example/sitemap">\n'
+                "  <loc>https://goalworld.fun/about.html</loc>\n"
+                "  <url><loc>https://goalworld.fun/book.html</loc>"
+                "<loc>https://GOALWORLD.FUN/book.html</loc></url>\n"
+                "  <url><loc>http://goalworld.fun/privacy.html</loc></url>\n"
+                "  <url><loc>https://goalworld.fun/studio.html?ref=1</loc></url>\n"
+                "  <url><loc>https://goalworld.fun/../terms.html</loc></url>\n"
+                "</urlset>\n"
+            )
+            _write_text(sm_path, sm)
+
+            # Comment-spoofed User-agent and Sitemap directives must not satisfy robots.txt
+            robots_p = os.path.join(dist, "robots.txt")
+            _write_text(
+                robots_p,
+                "# User-agent: *\n# Sitemap: https://goalworld.fun/sitemap.xml\nAllow: /\n",
+            )
+
+            gate1 = lrg.run_gate_seo_structured_data(dist, strict=True)
+            self.assertEqual("FAIL", gate1.status)
+            codes1 = {f.code for f in gate1.findings}
+            self.assertTrue(
+                {
+                    "seo-sitemap-invalid-namespace",
+                    "seo-sitemap-invalid-structure",
+                    "seo-sitemap-duplicate-url",
+                    "seo-sitemap-non-https",
+                    "seo-sitemap-invalid-url",
+                    "seo-robots-no-user-agent",
+                    "seo-robots-no-sitemap",
+                }.issubset(codes1),
+                f"Missing expected sitemap/robots hardening codes; got {codes1}",
+            )
+
+            # Wrong-origin Sitemap directive + wildcard Disallow: /* with trailing comment
+            _write_text(
+                robots_p,
+                "User-agent: *\nDisallow: /* # block all\nSitemap: http://evil.example/sitemap.xml\n",
+            )
+            gate2 = lrg.run_gate_seo_structured_data(dist, strict=True)
+            codes2 = {f.code for f in gate2.findings}
+            self.assertIn("seo-robots-invalid-sitemap", codes2)
+            self.assertIn("seo-robots-blocks-all", codes2)
+
+    def test_press_kit_zip_hardening_bombs_magic_bytes_utf16_and_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = _clone_dist(tmp)
+            os.remove(os.path.join(dist, "assets", "img", "press", "press-kit.zip"))
+            zp = os.path.join(dist, "press-kit.zip")
+
+            # Case 1: Entry count cap
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
+                for idx in range(5):
+                    zf.writestr(f"press-kit/file-{idx}.txt", "ok")
+            with mock.patch.object(lrg, "MAX_ZIP_ENTRIES", 3):
+                g_entries = lrg.run_gate_press_kit_zip(dist, strict=True)
+            self.assertIn("press-zip-too-many-entries", {f.code for f in g_entries.findings})
+
+            # Case 2: High compression ratio zip bomb (>100x on >1 MB)
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("press-kit/goalworld-logo.svg", "<svg></svg>")
+                zf.writestr("press-kit/bomb.txt", b"\x00" * (2 * 1024 * 1024))
+            g_bomb = lrg.run_gate_press_kit_zip(dist, strict=True)
+            self.assertIn("press-zip-bomb-ratio", {f.code for f in g_bomb.findings})
+
+            # Case 3: Bounded streaming size cap & declared size limit
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as zf:
+                zf.writestr("press-kit/payload.bin", b"A" * 2048)
+            with zipfile.ZipFile(zp, "r") as zf:
+                data, err = lrg._read_zip_member_bounded(zf, zf.infolist()[0], max_bytes=64)
+            self.assertIsNone(data)
+            self.assertEqual("size-limit", err)
+            with mock.patch.object(lrg, "MAX_ZIP_UNCOMPRESSED_BYTES", 1024):
+                g_limit = lrg.run_gate_press_kit_zip(dist, strict=True)
+            self.assertIn("press-zip-size-limit", {f.code for f in g_limit.findings})
+
+            # Case 4: Corrupt CRC caught during bounded streaming read
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as zf:
+                zf.writestr("press-kit/goalworld-logo.svg", "<svg></svg>")
+                zf.writestr("press-kit/press-cover-fractured-code.jpg", b"\xff\xd8\xff\xe0JPEG_CRC_PAYLOAD")
+            with open(zp, "rb") as fh:
+                raw_zip = bytearray(fh.read())
+            pos = raw_zip.index(b"JPEG_CRC_PAYLOAD")
+            raw_zip[pos] ^= 0xFF
+            with open(zp, "wb") as fh:
+                fh.write(raw_zip)
+            g_crc = lrg.run_gate_press_kit_zip(dist, strict=True)
+            self.assertIn("press-zip-corrupt-crc", {f.code for f in g_crc.findings})
+
+            # Case 5: Backslash traversal, directory traversal dir entry, Unix FIFO, excessive nesting,
+            # duplicate case-colliding member with leak, spoofed media/PDF magic bytes, UTF-16LE BOM leak,
+            # and whitespace-only text entry
+            with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("../escape-dir/", b"")
+                zf.writestr(r"press-kit\backslash.txt", "bad")
+                fifo = zipfile.ZipInfo("press-kit/pipe")
+                fifo.create_system = 3
+                fifo.external_attr = (stat.S_IFIFO | 0o644) << 16
+                zf.writestr(fifo, b"")
+                zf.writestr("a/b/c/d/e/f/g/h/i.txt", "deep")
+                zf.writestr("press-kit/Fact.txt", "Clean press note for 2027.")
+                zf.writestr("press-kit/fact.txt", "Shadowed copy leaking GoalChain.")
+                zf.writestr("press-kit/goalworld-logo.png", b"NOT_A_REAL_PNG_HEADER")
+                zf.writestr("press-kit/press-cover.jpg", b"NOT_JPEG")
+                zf.writestr("press-kit/press-fact-sheet.pdf", b"NOT_A_PDF")
+                zf.writestr("press-kit/FACT_SHEET", "Solana leak in UTF-16".encode("utf-16"))
+                zf.writestr("press-kit/blank.txt", "   \n\t  ")
+
+            g_struct = lrg.run_gate_press_kit_zip(dist, strict=True)
+            self.assertEqual("FAIL", g_struct.status)
+            codes = {f.code for f in g_struct.findings}
+            self.assertTrue(
+                {
+                    "press-zip-path-traversal",
+                    "press-zip-special-file",
+                    "press-zip-excessive-nesting",
+                    "press-zip-duplicate-entry",
+                    "press-zip-brand-goalchain",
+                    "press-zip-brand-solana",
+                    "press-zip-invalid-media",
+                    "press-zip-empty-text-entry",
+                    "press-zip-missing-logo",
+                }.issubset(codes),
+                f"Missing expected press-kit hardening codes; got {codes}",
+            )
+
+    def test_kit_book_funnel_hardening_visibility_disabled_method_and_missing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = _clone_dist(tmp)
+            book_p = os.path.join(dist, "book.html")
+            uni_p = os.path.join(dist, "universe.html")
+            orig_book = _read_text(book_p)
+
+            # Case 1: Hidden/disabled Kit form + missing data-waitlist-form + disabled controls
+            tampered = orig_book.replace(
+                '<form class="waitlist-form" id="book-waitlist-form" data-waitlist-form ',
+                '<div style="display: none !important"><fieldset disabled>'
+                '<form class="waitlist-form" id="book-waitlist-form" ',
+            )
+            tampered = tampered.replace("</form>", "</form></fieldset></div>", 1)
+            tampered = tampered.replace('name="email_address"', 'name="email_address" readonly')
+            tampered = tampered.replace('class="btn btn-primary waitlist-submit"', 'class="btn btn-primary waitlist-submit" hidden')
+            _write_text(book_p, tampered)
+
+            # Hide all /book.html#waitlist links on universe.html + remove mirrors + remove site.js
+            uni_hidden = _read_text(uni_p).replace(
+                'href="/book.html#waitlist"',
+                'href="/book.html#waitlist" style="visibility: hidden"',
+            )
+            _write_text(uni_p, uni_hidden)
+            os.remove(os.path.join(dist, "assets", "js", "site.js"))
+            os.remove(os.path.join(dist, "book", "index.html"))
+            os.remove(os.path.join(dist, "universe", "index.html"))
+
+            g1 = lrg.run_gate_kit_book_funnel(dist, strict=True)
+            self.assertEqual("FAIL", g1.status)
+            self.assertFalse(g1.metrics["kit_endpoint_verified"])
+            self.assertFalse(g1.metrics["double_opt_in_verified"])
+            codes1 = {f.code for f in g1.findings}
+            self.assertTrue(
+                {
+                    "funnel-kit-form-hidden",
+                    "funnel-kit-form-disabled",
+                    "funnel-kit-waitlist-attr-missing",
+                    "funnel-kit-email-hidden",
+                    "funnel-kit-arc-disabled",
+                    "funnel-kit-submit-hidden",
+                    "funnel-site-js-missing",
+                    "funnel-book-mirror-missing",
+                    "funnel-universe-mirror-missing",
+                    "funnel-universe-waitlist-missing",
+                }.issubset(codes1),
+                f"Missing expected Kit funnel hardening codes; got {codes1}",
+            )
+
+            # Case 2: Visible form with disabled/readonly email & disabled submit
+            disabled_controls = orig_book.replace(
+                'name="email_address"', 'name="email_address" readonly', 1
+            ).replace(
+                'class="btn btn-primary waitlist-submit"',
+                'class="btn btn-primary waitlist-submit" disabled',
+                1,
+            )
+            _write_text(book_p, disabled_controls)
+            g2_ctrl = lrg.run_gate_kit_book_funnel(dist, strict=True)
+            codes2_ctrl = {f.code for f in g2_ctrl.findings}
+            self.assertIn("funnel-kit-email-disabled", codes2_ctrl)
+            self.assertIn("funnel-kit-submit-disabled", codes2_ctrl)
+
+            # Case 3: Wrong HTTP method (GET instead of POST)
+            wrong_method = orig_book.replace('method="post"', 'method="get"', 1)
+            _write_text(book_p, wrong_method)
+            g2 = lrg.run_gate_kit_book_funnel(dist, strict=True)
+            codes2 = {f.code for f in g2.findings}
+            self.assertIn("funnel-kit-wrong-method", codes2)
+            self.assertIn("funnel-kit-form-10366763-missing", codes2)
+
+    def test_subprocess_gates_and_build_fail_closed_on_malformed_or_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = _clone_dist(tmp)
+
+            # Gate 1: Empty HTML file fails closed
+            _write_text(os.path.join(dist, "privacy.html"), "   \n")
+            g_build = lrg.run_gate_build(dist, SITE_DIR, run_build=False, strict=True)
+            self.assertEqual("FAIL", g_build.status)
+            self.assertIn("build-empty-html", {f.code for f in g_build.findings})
+
+            # Gate 2: site_health fails closed on empty stdout, bad schema, 0 pages, timeout
+            for fake_res, expected_code in (
+                (subprocess.CompletedProcess([], 0, stdout="", stderr=""), "health-empty-output"),
+                (subprocess.CompletedProcess([], 0, stdout='{"bad":1}', stderr=""), "health-json-schema-error"),
+                (
+                    subprocess.CompletedProcess([], 0, stdout='{"summary":{"pages_audited":0},"findings":[]}', stderr=""),
+                    "health-zero-pages",
+                ),
+            ):
+                with mock.patch.object(lrg.subprocess, "run", return_value=fake_res):
+                    g = lrg.run_gate_site_health(dist, strict=True)
+                self.assertEqual("FAIL", g.status)
+                self.assertIn(expected_code, {f.code for f in g.findings})
+
+            with mock.patch.object(lrg.subprocess, "run", side_effect=subprocess.TimeoutExpired(["py"], 120)):
+                g = lrg.run_gate_site_health(dist, strict=True)
+            self.assertIn("health-timeout", {f.code for f in g.findings})
+
+            # Gate 3: links fails closed on unparseable exit-0 output & timeout
+            with mock.patch.object(
+                lrg.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+            ):
+                g = lrg.run_gate_links(dist, strict=True)
+            self.assertEqual("FAIL", g.status)
+            self.assertIn("link-output-malformed", {f.code for f in g.findings})
+
+            with mock.patch.object(lrg.subprocess, "run", side_effect=subprocess.TimeoutExpired(["py"], 120)):
+                g = lrg.run_gate_links(dist, strict=True)
+            self.assertIn("link-timeout", {f.code for f in g.findings})
+
+            # Gate 4: banned_strings fails closed on bad schema, 0 files, block/hits mismatch & timeout
+            for fake_res, expected_code in (
+                (subprocess.CompletedProcess([], 0, stdout="", stderr=""), "banned-empty-output"),
+                (subprocess.CompletedProcess([], 0, stdout='{"hits":[]}', stderr=""), "banned-json-schema-error"),
+                (
+                    subprocess.CompletedProcess([], 0, stdout='{"files":0,"block":0,"hits":{}}', stderr=""),
+                    "banned-empty-scan",
+                ),
+                (
+                    subprocess.CompletedProcess([], 0, stdout='{"files":5,"block":2,"hits":{}}', stderr=""),
+                    "banned-count-mismatch",
+                ),
+            ):
+                with mock.patch.object(lrg.subprocess, "run", return_value=fake_res):
+                    g = lrg.run_gate_banned_strings(dist, strict=True)
+                self.assertEqual("FAIL", g.status)
+                self.assertIn(expected_code, {f.code for f in g.findings})
+
+            with mock.patch.object(lrg.subprocess, "run", side_effect=subprocess.TimeoutExpired(["py"], 120)):
+                g = lrg.run_gate_banned_strings(dist, strict=True)
+            self.assertIn("banned-timeout", {f.code for f in g.findings})
 
 
 class TestLaunchReadinessGateCLIUsage(unittest.TestCase):

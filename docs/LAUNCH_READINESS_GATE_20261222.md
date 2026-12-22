@@ -81,3 +81,34 @@ python3 -m unittest discover -s goalworld_site/tools/tests -v
   - `test_check_banned_strings.py`: 9 tests
   - `test_universe_and_health.py`: 13 tests
   - `test_launch_readiness_gate.py`: 12 tests (2 positive end-to-end tests on real `dist/` + 9 negative regression suites covering malformed JSON-LD, broken sitemap/crawler files, corrupted/empty/traversal/crypto-leaking `press-kit.zip`, tampered Kit 10366763 & double opt-in, Canon v7.1 & crypto leaks on `book.html`/`universe.html`, unresolved placeholders/broken links/banned strings, strict vs standard warning handling + 1 CLI exit-code-2 suite)
+
+---
+
+## Adversarial Peer Review & Hardening (`2026-12-22`)
+
+**Status:** `REVIEW: approved`
+**Verdict:** `PASS` (after hardening fixes and regression verification)
+**Audited files:** `goalworld_site/tools/launch_readiness_gate.py`, `goalworld_site/tools/tests/test_launch_readiness_gate.py`
+
+### Findings & Fixes
+
+| # | Sev | Gate / Surface | Adversarial Finding | Hardening Fix Implemented |
+|---|---|---|---|---|
+| 1 | **P0** | Gate 6 (`press_kit_zip`) | Upfront `zf.testzip()` decompressed every archive member before enforcing size/ratio ceilings, exposing the gate to ZIP bombs (high compression ratio, forged `file_size`, excessive entry count), and skipped directory entries during traversal/symlink audits. | Replaced upfront `testzip()` with pre-decompression guards (`MAX_ZIP_ENTRIES = 500`, `MAX_ZIP_COMPRESSION_RATIO = 100.0` on files `> 1 MB`, `MAX_ZIP_NESTING_DEPTH = 8`), full pre-audit of all entries (including directories) for traversal/backslash/symlink/Unix special files (FIFO/CHR/BLK/SOCK) and case-colliding duplicate members, plus bounded chunked streaming (`_read_zip_member_bounded` with `zf.open(info, "r")`) enforcing `MAX_ZIP_UNCOMPRESSED_BYTES`, CRC integrity (`press-zip-corrupt-crc`), and actual-vs-header size parity (`press-zip-size-mismatch`). |
+| 2 | **P1** | Gate 6 (`press_kit_zip`) | Media verification trusted file extensions alone (allowing fake/empty `.png`/`.jpg`/`.svg`/`.pdf` files to satisfy logo/media checks), and text leak scanning missed UTF-16 BOM payloads, extensionless BOM files, and whitespace-only text entries. | Added `_validate_image_bytes` magic-header checks (PNG, JPEG, WebP, GIF, AVIF, SVG `<svg>`) and `%PDF-` header validation (`press-zip-invalid-media`); added `_decode_text_bytes` UTF-16/UTF-8 BOM decoding, BOM-aware `_is_text_zip_member` up to `5 MB` (stripping trailing dots/spaces), empty/whitespace text rejection (`press-zip-empty-text-entry`), and expanded `_discover_press_zips` for relative and same-origin `press.html` links. |
+| 3 | **P1** | Gate 7 (`kit_book_funnel`) | Kit form `10366763` validation only checked attribute presence on the first matched form and defaulted `js_optin_ok = True` when `assets/js/site.js` was missing; hidden/disabled forms, controls, or CTAs and missing extensionless mirrors could slip through. | Upgraded `StructuredHtmlInspector` with HTML5 first-attribute-wins parsing (`_first_attrs`) and ancestor stack tracking for `hidden`, `inert`, `aria-hidden="true"`, inline CSS `display:none`/`visibility:hidden`/`opacity:0`, and `<fieldset disabled>`. Gate 7 now validates every Kit form instance, enforces `data-waitlist-form`, diagnoses wrong HTTP method (`funnel-kit-wrong-method`), verifies visible/enabled `email_address`, `arc_interest`, and submit controls, fails closed when `assets/js/site.js`, `book/index.html`, or `universe/index.html` is missing, and requires a visible waitlist CTA on `universe.html`. |
+| 4 | **P1** | Gate 5 (`seo_structured_data`) | `@context` validation used a substring `"schema.org"` match (bypassable via `https://evil.example/schema.org`), `@graph` validation was shallow (1 level), malformed/unclosed JSON-LD `<script>` tags could be silently ignored, `sitemap.xml` accepted non-HTTPS/query/misstructured `<loc>` elements, and `robots.txt` regexes matched commented-out directives. | Added strict URI parser `_is_valid_schema_org_uri` and recursive `_validate_jsonld_block` (nested `@graph` & embedded entity `@context`/`@type` up to depth 16); added raw-vs-parsed JSON-LD `<script>` tag and unclosed-tag guards (`seo-jsonld-malformed-script-tag`, `seo-jsonld-unclosed-script`) plus duplicate canonical detection (`seo-duplicate-canonical`); tightened `sitemap.xml` namespace, `<url><loc>` structure, HTTPS-only, dot/query/fragment, and normalized duplicate checks; parsed `robots.txt` line-by-line stripping `#` comments and validating `Sitemap:` origin and `Disallow: /*` blocking. |
+| 5 | **P2** | Gates 1–4 (`build`, `site_health`, `links`, `banned_strings`) | Empty built HTML files passed Gate 1, and subprocess gates could silently pass on empty/malformed/zero-page exit-0 output or lump timeouts into generic OS errors. | Added `build-empty-html` check in Gate 1, explicit `SUBPROCESS_TIMEOUT_SECS = 120` timeout findings (`*-timeout`), strict JSON schema & empty-output/zero-scan/count-mismatch fail-closed guards across Gates 2–4 (`health-empty-output`, `health-json-schema-error`, `health-zero-pages`, `link-output-malformed`, `banned-empty-output`, `banned-json-schema-error`, `banned-empty-scan`, `banned-count-mismatch`). |
+
+### Post-Hardening Verification
+
+- `python3 -m py_compile goalworld_site/tools/launch_readiness_gate.py goalworld_site/tools/tests/test_launch_readiness_gate.py` — **PASS**
+- `node goalworld_site/build.mjs` — **PASS** (`14` canonical pages / `26` HTML files, `sitemap.xml` `13` URLs, `press-kit.zip` `767 KB`, `0` banned-claim violations across `34` output files)
+- `python3 goalworld_site/tools/launch_readiness_gate.py --strict` — **PASS** (`VERDICT: PASS (7/7 gates passed, 0 errors, 0 warnings)`, `803 ms`)
+- `python3 -m unittest discover -s goalworld_site/tools/tests -v` — **PASS** (`Ran 47 tests in 12.584s — OK`, `0` failures, `0` errors, `0` warnings):
+  - `test_book_funnel.py`: **8** tests
+  - `test_check_banned_strings.py`: **9** tests
+  - `test_universe_and_health.py`: **13** tests
+  - `test_launch_readiness_gate.py`: **17** tests (`12` baseline tests + `5` new adversarial hardening regression test suites covering JSON-LD/script-tag spoofing, sitemap/robots hardening, ZIP bombs/CRC/magic-bytes/UTF-16/structure, Kit form visibility/disabled/method/missing-asset guards, and Gate 1–4 fail-closed/timeout handling)
+
+`REVIEW: approved`

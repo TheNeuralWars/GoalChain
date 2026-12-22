@@ -61,7 +61,27 @@ TEXT_EXTENSIONS = {
     ".csv", ".tsv", ".yml", ".yaml", ".rst", ".rtf", ".ics", ".css", ".js",
 }
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".avif"}
+VOID_HTML_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+}
+SUBPROCESS_TIMEOUT_SECS = 120
 MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB safety ceiling
+MAX_ZIP_ENTRIES = 500
+MAX_ZIP_COMPRESSION_RATIO = 100.0
+MAX_ZIP_NESTING_DEPTH = 8
+MAX_UNKNOWN_TEXT_SCAN_BYTES = 5 * 1024 * 1024
+ZIP_READ_CHUNK_BYTES = 64 * 1024
+
+CSS_HIDDEN_RE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?)\s*(?:!important\s*)?(?:;|$)",
+    re.IGNORECASE,
+)
+RAW_JSONLD_SCRIPT_OPEN_RE = re.compile(
+    r"<script\b[^>]*?(?:ld\+json|json\+ld)[^>]*>",
+    re.IGNORECASE,
+)
+HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
 
 UNRESOLVED_PLACEHOLDER_RE = re.compile(r"\{\{[A-Z_]+\}\}")
 CANON_CHAPTER_COUNT_RE = re.compile(
@@ -206,6 +226,30 @@ class GateResult:
         }
 
 
+def _first_attrs(attrs: list[tuple[str, str | None]]) -> tuple[dict[str, str], set[str]]:
+    """HTML5 first-attribute-wins parser that also records duplicate attribute names."""
+    out: dict[str, str] = {}
+    dups: set[str] = set()
+    for k, v in attrs:
+        kl = k.lower()
+        if kl in out:
+            dups.add(kl)
+        else:
+            out[kl] = v if v is not None else ""
+    return out, dups
+
+
+def _is_elem_hidden(a: dict[str, str]) -> bool:
+    if "hidden" in a or "inert" in a:
+        return True
+    if a.get("aria-hidden", "").strip().lower() == "true":
+        return True
+    style = a.get("style", "")
+    if style and CSS_HIDDEN_RE.search(style):
+        return True
+    return False
+
+
 class StructuredHtmlInspector(HTMLParser):
     """Lightweight HTML parser for JSON-LD, canonicals, forms, links, and visible text."""
 
@@ -215,60 +259,117 @@ class StructuredHtmlInspector(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.canonical: str | None = None
         self.jsonld_blocks: list[str] = []
+        self.malformed_jsonld_scripts: list[str] = []
+        self.unclosed_jsonld_scripts: int = 0
+        self.jsonld_script_tags_seen: int = 0
         self._in_jsonld = False
         self._cur_jsonld: list[str] = []
 
         self.forms: list[dict[str, Any]] = []
         self._cur_form: dict[str, Any] | None = None
         self.links: list[str] = []
+        self.link_details: list[dict[str, Any]] = []
 
+        # Stack of (tag, is_hidden, is_fieldset_disabled) for non-void elements
+        self._tag_stack: list[tuple[str, bool, bool]] = []
         self._skip_depth = 0
         self._visible_parts: list[str] = []
         self._noscript_depth = 0
         self._noscript_parts: list[str] = []
 
+    def _ancestor_hidden(self) -> bool:
+        return any(h for _, h, _ in self._tag_stack)
+
+    def _ancestor_disabled(self) -> bool:
+        return any(d for _, _, d in self._tag_stack)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        a = {k.lower(): (v if v is not None else "") for k, v in attrs}
-        if tag in self.SKIP_TEXT_TAGS:
+        t = tag.lower()
+        a, dups = _first_attrs(attrs)
+        elem_hidden = _is_elem_hidden(a)
+        effective_hidden = elem_hidden or self._ancestor_hidden()
+        fieldset_disabled = (t == "fieldset" and "disabled" in a)
+        effective_disabled = ("disabled" in a) or self._ancestor_disabled()
+
+        if t not in VOID_HTML_TAGS:
+            self._tag_stack.append((t, elem_hidden, fieldset_disabled))
+
+        if t in self.SKIP_TEXT_TAGS:
             self._skip_depth += 1
-        if tag == "noscript":
+        if t == "noscript":
             self._noscript_depth += 1
 
-        if tag == "link":
+        if t == "link":
             rels = set(a.get("rel", "").lower().split())
             if "canonical" in rels and a.get("href", "").strip():
                 self.canonical = a["href"].strip()
-        elif tag == "script":
-            if a.get("type", "").strip().lower() == "application/ld+json":
+        elif t == "script":
+            raw_type = a.get("type", "").strip()
+            raw_type_lower = raw_type.lower()
+            mime = raw_type_lower.split(";", 1)[0].strip()
+            params = raw_type_lower.split(";", 1)[1].strip() if ";" in raw_type_lower else ""
+            if mime == "application/ld+json":
+                self.jsonld_script_tags_seen += 1
+                if "type" in dups:
+                    self.malformed_jsonld_scripts.append("duplicate 'type' attribute on JSON-LD <script> tag")
+                if "src" in a:
+                    self.malformed_jsonld_scripts.append("JSON-LD <script> tag must not have a 'src' attribute")
+                if params and not re.fullmatch(r"charset\s*=\s*['\"]?utf-8['\"]?", params, re.IGNORECASE):
+                    self.malformed_jsonld_scripts.append(f"invalid media-type parameter on JSON-LD <script>: {raw_type!r}")
                 self._in_jsonld = True
                 self._cur_jsonld = []
-        elif tag == "a" and a.get("href", "").strip():
-            self.links.append(a["href"].strip())
-        elif tag == "form":
+            elif "ld+json" in raw_type_lower or "json+ld" in raw_type_lower:
+                self.jsonld_script_tags_seen += 1
+                self.malformed_jsonld_scripts.append(f"malformed JSON-LD <script> type attribute: {raw_type!r}")
+        elif t == "a" and a.get("href", "").strip():
+            href = a["href"].strip()
+            self.links.append(href)
+            self.link_details.append({"href": href, "hidden": effective_hidden})
+        elif t == "form":
             self._cur_form = {
                 "id": a.get("id", "").strip(),
                 "action": a.get("action", "").strip(),
                 "method": a.get("method", "").strip().lower(),
                 "data-kit-endpoint": a.get("data-kit-endpoint", "").strip(),
                 "data-sv-form": a.get("data-sv-form", "").strip(),
+                "has_waitlist_attr": "data-waitlist-form" in a,
+                "hidden": effective_hidden,
+                "disabled": effective_disabled,
                 "inputs": [],
+                "submits": [],
                 "has_submit": False,
             }
             self.forms.append(self._cur_form)
-        elif tag == "input" and self._cur_form is not None:
+        elif t == "input" and self._cur_form is not None:
             itype = (a.get("type") or "text").strip().lower()
+            inp_hidden = effective_hidden or itype == "hidden"
+            inp_disabled = effective_disabled
+            inp_readonly = "readonly" in a
             self._cur_form["inputs"].append({
                 "type": itype,
                 "name": a.get("name", "").strip(),
                 "id": a.get("id", "").strip(),
+                "disabled": inp_disabled,
+                "readonly": inp_readonly,
+                "hidden": inp_hidden,
             })
             if itype == "submit":
+                self._cur_form["submits"].append({
+                    "tag": "input",
+                    "disabled": inp_disabled,
+                    "hidden": inp_hidden,
+                })
                 self._cur_form["has_submit"] = True
-        elif tag == "button" and self._cur_form is not None:
+        elif t == "button" and self._cur_form is not None:
             btype = (a.get("type") or "submit").strip().lower()
             if btype == "submit":
+                self._cur_form["submits"].append({
+                    "tag": "button",
+                    "disabled": effective_disabled,
+                    "hidden": effective_hidden,
+                })
                 self._cur_form["has_submit"] = True
-        elif tag == "meta":
+        elif t == "meta":
             name = a.get("name", "").lower()
             prop = a.get("property", "").lower()
             content = a.get("content", "").strip()
@@ -280,16 +381,29 @@ class StructuredHtmlInspector(HTMLParser):
                 self._visible_parts.append(a[k])
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == "script" and self._in_jsonld:
+        t = tag.lower()
+        if t == "script" and self._in_jsonld:
             self.jsonld_blocks.append("".join(self._cur_jsonld).strip())
             self._in_jsonld = False
             self._cur_jsonld = []
-        if tag == "form":
+        if t == "form":
             self._cur_form = None
-        if tag == "noscript" and self._noscript_depth > 0:
+        if t == "noscript" and self._noscript_depth > 0:
             self._noscript_depth -= 1
-        if tag in self.SKIP_TEXT_TAGS and self._skip_depth > 0:
+        if t in self.SKIP_TEXT_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
+        if t not in VOID_HTML_TAGS:
+            for idx in range(len(self._tag_stack) - 1, -1, -1):
+                if self._tag_stack[idx][0] == t:
+                    del self._tag_stack[idx:]
+                    break
+
+    def close(self) -> None:
+        super().close()
+        if self._in_jsonld:
+            self.unclosed_jsonld_scripts += 1
+            self._in_jsonld = False
+            self._cur_jsonld = []
 
     def handle_data(self, data: str) -> None:
         if self._in_jsonld:
@@ -370,7 +484,7 @@ def run_gate_build(
                     cwd=site_dir,
                     capture_output=True,
                     text=True,
-                    timeout=120,
+                    timeout=SUBPROCESS_TIMEOUT_SECS,
                     check=False,
                 )
                 build_exit = proc.returncode
@@ -381,7 +495,12 @@ def run_gate_build(
                         "build", "error", "build-failed", "build.mjs",
                         f"node build.mjs failed (exit {proc.returncode}): {msg}",
                     ))
-            except (OSError, subprocess.TimeoutExpired) as exc:
+            except subprocess.TimeoutExpired as exc:
+                findings.append(GateFinding(
+                    "build", "error", "build-timeout", "build.mjs",
+                    f"node build.mjs timed out after {exc.timeout}s",
+                ))
+            except OSError as exc:
                 findings.append(GateFinding(
                     "build", "error", "build-exec-error", "build.mjs",
                     f"Failed executing node build.mjs: {exc}",
@@ -395,6 +514,12 @@ def run_gate_build(
             raw = _read_utf8(full)
         except OSError as exc:
             findings.append(GateFinding("build", "error", "build-unreadable-html", rel, f"Cannot read built page: {exc}"))
+            continue
+        if not raw.strip():
+            findings.append(GateFinding(
+                "build", "error", "build-empty-html", rel,
+                "Built HTML file is empty (0 bytes or whitespace-only)",
+            ))
             continue
         left = UNRESOLVED_PLACEHOLDER_RE.findall(raw)
         if left:
@@ -452,38 +577,74 @@ def run_gate_site_health(dist_dir: str, strict: bool) -> GateResult:
     else:
         cmd = [sys.executable, script, dist_dir, "--strict", "--format", "json"]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECS, check=False)
             metrics["exit_code"] = proc.returncode
-            payload: dict[str, Any] | None = None
-            if proc.stdout.strip():
+            payload: Any = None
+            raw_out = (proc.stdout or "").strip()
+            if not raw_out:
+                findings.append(GateFinding(
+                    "site_health", "error", "health-empty-output", "site_health_audit.py",
+                    f"site_health_audit.py produced empty stdout (exit {proc.returncode})",
+                ))
+            else:
                 try:
-                    payload = json.loads(proc.stdout)
+                    payload = json.loads(raw_out)
                 except json.JSONDecodeError as exc:
                     findings.append(GateFinding(
                         "site_health", "error", "health-json-parse-error", "site_health_audit.py",
                         f"Could not parse JSON output from site_health_audit.py: {exc}",
                     ))
-            if payload:
-                s = payload.get("summary", {})
-                metrics["pages_audited"] = s.get("pages_audited", 0)
-                metrics["canonical_pages"] = s.get("canonical_pages", 0)
-                metrics["mirror_pages"] = s.get("mirror_pages", 0)
-                metrics["image_count"] = payload.get("assets", {}).get("image_count", 0)
-                for f in payload.get("findings", []):
+                else:
+                    if (
+                        not isinstance(payload, dict)
+                        or not isinstance(payload.get("summary"), dict)
+                        or not isinstance(payload.get("findings"), list)
+                    ):
+                        findings.append(GateFinding(
+                            "site_health", "error", "health-json-schema-error", "site_health_audit.py",
+                            "site_health_audit.py returned unexpected JSON schema (expected object with 'summary' and 'findings')",
+                        ))
+                        payload = None
+
+            if isinstance(payload, dict):
+                s = payload["summary"]
+                metrics["pages_audited"] = int(s.get("pages_audited", 0))
+                metrics["canonical_pages"] = int(s.get("canonical_pages", 0))
+                metrics["mirror_pages"] = int(s.get("mirror_pages", 0))
+                assets = payload.get("assets")
+                metrics["image_count"] = int(assets.get("image_count", 0)) if isinstance(assets, dict) else 0
+                for f in payload["findings"]:
+                    if not isinstance(f, dict):
+                        findings.append(GateFinding(
+                            "site_health", "error", "health-json-schema-error", "site_health_audit.py",
+                            f"Malformed finding entry in site_health_audit.py output: {f!r}",
+                        ))
+                        continue
                     findings.append(GateFinding(
                         gate="site_health",
-                        severity=f.get("severity", "error"),
-                        code=f.get("code", "health-finding"),
-                        target=f.get("target", dist_dir),
-                        message=f.get("message", "Site health audit violation"),
+                        severity=str(f.get("severity", "error")),
+                        code=str(f.get("code", "health-finding")),
+                        target=str(f.get("target", dist_dir)),
+                        message=str(f.get("message", "Site health audit violation")),
                     ))
-            if proc.returncode != 0 and not findings:
+                if proc.returncode == 0 and metrics["pages_audited"] <= 0:
+                    findings.append(GateFinding(
+                        "site_health", "error", "health-zero-pages", "site_health_audit.py",
+                        "site_health_audit.py exited 0 but reported 0 audited pages",
+                    ))
+
+            if proc.returncode < 0 or proc.returncode >= 2 or (proc.returncode != 0 and not findings):
                 err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
                 findings.append(GateFinding(
                     "site_health", "error", "health-nonzero-exit", "site_health_audit.py",
                     f"site_health_audit.py --strict failed (exit {proc.returncode}): {err_msg}",
                 ))
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            findings.append(GateFinding(
+                "site_health", "error", "health-timeout", script,
+                f"site_health_audit.py timed out after {exc.timeout}s",
+            ))
+        except OSError as exc:
             findings.append(GateFinding("site_health", "error", "health-exec-error", script, str(exc)))
 
     dur = int((time.monotonic() - t0) * 1000)
@@ -525,7 +686,7 @@ def run_gate_links(dist_dir: str, strict: bool) -> GateResult:
     else:
         cmd = [sys.executable, script, dist_dir]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECS, check=False)
             metrics["exit_code"] = proc.returncode
             out = proc.stdout or ""
             m = re.search(r"pages:\s*(\d+)\s+links checked:\s*(\d+)", out)
@@ -543,13 +704,24 @@ def run_gate_links(dist_dir: str, strict: bool) -> GateResult:
                     target = entry.split(":", 1)[0].strip() if ":" in entry else dist_dir
                     findings.append(GateFinding("links", "error", "link-broken", target, entry))
 
+            if proc.returncode == 0 and (not m or metrics["pages"] <= 0):
+                findings.append(GateFinding(
+                    "links", "error", "link-output-malformed", "check_links.py",
+                    "check_links.py exited 0 without valid 'pages: N  links checked: M' summary (possible silent failure)",
+                ))
+
             if proc.returncode != 0 and not findings:
                 err_msg = (proc.stderr or out or f"exit {proc.returncode}").strip()
                 findings.append(GateFinding(
                     "links", "error", "link-check-failed", "check_links.py",
                     f"check_links.py failed (exit {proc.returncode}): {err_msg}",
                 ))
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            findings.append(GateFinding(
+                "links", "error", "link-timeout", script,
+                f"check_links.py timed out after {exc.timeout}s",
+            ))
+        except OSError as exc:
             findings.append(GateFinding("links", "error", "link-exec-error", script, str(exc)))
 
     metrics["broken_count"] = len(findings)
@@ -591,34 +763,67 @@ def run_gate_banned_strings(dist_dir: str, strict: bool) -> GateResult:
     else:
         cmd = [sys.executable, script, dist_dir, "--strict", "--json"]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SECS, check=False)
             metrics["exit_code"] = proc.returncode
-            payload: dict[str, Any] | None = None
-            if proc.stdout.strip():
+            payload: Any = None
+            raw_out = (proc.stdout or "").strip()
+            if not raw_out:
+                findings.append(GateFinding(
+                    "banned_strings", "error", "banned-empty-output", "check_banned_strings.py",
+                    f"check_banned_strings.py produced empty stdout (exit {proc.returncode})",
+                ))
+            else:
                 try:
-                    payload = json.loads(proc.stdout)
+                    payload = json.loads(raw_out)
                 except json.JSONDecodeError as exc:
                     findings.append(GateFinding(
                         "banned_strings", "error", "banned-json-parse-error", "check_banned_strings.py",
                         f"Could not parse JSON output from check_banned_strings.py: {exc}",
                     ))
-            if payload:
-                metrics["files_scanned"] = int(payload.get("files", 0))
-                metrics["blocking_hits"] = int(payload.get("block", 0))
+                else:
+                    if (
+                        not isinstance(payload, dict)
+                        or not isinstance(payload.get("hits"), dict)
+                        or not isinstance(payload.get("files"), int)
+                        or not isinstance(payload.get("block"), int)
+                    ):
+                        findings.append(GateFinding(
+                            "banned_strings", "error", "banned-json-schema-error", "check_banned_strings.py",
+                            "check_banned_strings.py returned unexpected JSON schema (expected object with int 'files'/'block' and dict 'hits')",
+                        ))
+                        payload = None
+
+            if isinstance(payload, dict):
+                metrics["files_scanned"] = payload["files"]
+                metrics["blocking_hits"] = payload["block"]
                 dist_abs = os.path.abspath(dist_dir)
-                hits_by_file = payload.get("hits", {})
+                hits_by_file = payload["hits"]
                 non_reader_advisories = 0
                 reader_warns = 0
+                extracted_blocks = 0
 
                 for fp, hit_list in hits_by_file.items():
+                    if not isinstance(hit_list, list):
+                        findings.append(GateFinding(
+                            "banned_strings", "error", "banned-json-schema-error", str(fp),
+                            "Malformed hit list in check_banned_strings.py output",
+                        ))
+                        continue
                     rel = os.path.relpath(os.path.abspath(fp), dist_abs).replace(os.sep, "/")
                     is_reader_surface = rel in READER_SURFACE_PAGES
                     for h in hit_list:
+                        if not isinstance(h, dict):
+                            findings.append(GateFinding(
+                                "banned_strings", "error", "banned-json-schema-error", rel,
+                                f"Malformed hit item in check_banned_strings.py output: {h!r}",
+                            ))
+                            continue
                         sev = h.get("severity", "block")
                         rule = h.get("rule", "unknown")
                         reason = h.get("reason", "Banned string matched")
                         match_val = h.get("match", "")
                         if sev == "block":
+                            extracted_blocks += 1
                             findings.append(GateFinding(
                                 "banned_strings", "error", f"banned-{rule}", rel,
                                 f"Blocking string [{rule}] matched {match_val!r}: {reason}",
@@ -637,13 +842,29 @@ def run_gate_banned_strings(dist_dir: str, strict: bool) -> GateResult:
                 metrics["reader_surface_warnings"] = reader_warns
                 metrics["non_reader_advisories"] = non_reader_advisories
 
-            if proc.returncode != 0 and not findings:
+                if proc.returncode == 0 and metrics["files_scanned"] <= 0:
+                    findings.append(GateFinding(
+                        "banned_strings", "error", "banned-empty-scan", "check_banned_strings.py",
+                        "check_banned_strings.py exited 0 but scanned 0 files",
+                    ))
+                if metrics["blocking_hits"] > 0 and extracted_blocks == 0:
+                    findings.append(GateFinding(
+                        "banned_strings", "error", "banned-count-mismatch", "check_banned_strings.py",
+                        f"check_banned_strings.py reported {metrics['blocking_hits']} blocking hits but none were present in 'hits'",
+                    ))
+
+            if proc.returncode != 0 and not any(f.severity == "error" for f in findings):
                 err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
                 findings.append(GateFinding(
                     "banned_strings", "error", "banned-nonzero-exit", "check_banned_strings.py",
                     f"check_banned_strings.py --strict failed (exit {proc.returncode}): {err_msg}",
                 ))
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            findings.append(GateFinding(
+                "banned_strings", "error", "banned-timeout", script,
+                f"check_banned_strings.py timed out after {exc.timeout}s",
+            ))
+        except OSError as exc:
             findings.append(GateFinding("banned_strings", "error", "banned-exec-error", script, str(exc)))
 
     dur = int((time.monotonic() - t0) * 1000)
@@ -672,16 +893,49 @@ def run_gate_banned_strings(dist_dir: str, strict: bool) -> GateResult:
 # Gate 5: Structured-Data & SEO Verifier (JSON-LD, sitemap.xml, robots.txt, llms.txt)
 # ---------------------------------------------------------------------------
 
+def _is_valid_schema_org_uri(val: str) -> bool:
+    s = val.strip()
+    if not s:
+        return False
+    parsed = urllib.parse.urlparse(s)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    if (parsed.hostname or "").lower() not in ("schema.org", "www.schema.org"):
+        return False
+    if parsed.port is not None or parsed.username or parsed.password:
+        return False
+    if parsed.query or parsed.fragment:
+        return False
+    return parsed.path in ("", "/", "/docs/jsonldcontext.jsonld")
+
+
 def _has_valid_schema_context(ctx: Any) -> bool:
     if isinstance(ctx, str):
-        return "schema.org" in ctx.lower()
-    if isinstance(ctx, list):
-        return any(_has_valid_schema_context(item) for item in ctx)
+        return _is_valid_schema_org_uri(ctx)
     if isinstance(ctx, dict):
-        return any(
-            isinstance(v, str) and "schema.org" in v.lower()
-            for v in ctx.values()
-        )
+        vocab = ctx.get("@vocab")
+        return isinstance(vocab, str) and _is_valid_schema_org_uri(vocab)
+    if isinstance(ctx, list) and ctx:
+        has_schema = False
+        for item in ctx:
+            if isinstance(item, str):
+                if not item.strip():
+                    return False
+                if _is_valid_schema_org_uri(item):
+                    has_schema = True
+                else:
+                    # Any other string context must at least be a valid http(s) URI
+                    p = urllib.parse.urlparse(item.strip())
+                    if p.scheme.lower() not in ("http", "https") or not p.hostname:
+                        return False
+            elif isinstance(item, dict):
+                if not item:
+                    return False
+                if _has_valid_schema_context(item):
+                    has_schema = True
+            else:
+                return False
+        return has_schema
     return False
 
 
@@ -702,12 +956,106 @@ def _extract_node_types(node: dict[str, Any]) -> set[str]:
     return set()
 
 
+def _validate_jsonld_block(
+    parsed: dict[str, Any],
+    rel: str,
+    blk_idx: int,
+) -> tuple[bool, list[dict[str, Any]], list[GateFinding]]:
+    """Recursively validate a JSON-LD block including nested @graph and embedded entities."""
+    block_findings: list[GateFinding] = []
+    collected: list[dict[str, Any]] = []
+    block_ok = True
+
+    def fail(code: str, message: str) -> None:
+        nonlocal block_ok
+        block_ok = False
+        block_findings.append(GateFinding("seo_structured_data", "error", code, rel, message))
+
+    if not _has_valid_schema_context(parsed.get("@context")):
+        fail("seo-jsonld-missing-context", f"JSON-LD block #{blk_idx} missing valid schema.org @context")
+
+    def walk_embedded(value: Any, path: str, depth: int) -> None:
+        if depth > 16:
+            fail("seo-jsonld-invalid-graph", f"JSON-LD block #{blk_idx} exceeds max nesting depth at {path}")
+            return
+        if isinstance(value, dict):
+            if "@context" in value and not _has_valid_schema_context(value["@context"]):
+                fail("seo-jsonld-missing-context", f"JSON-LD block #{blk_idx} {path} has invalid @context")
+            if "@type" in value and not _has_valid_type(value["@type"]):
+                fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} {path} has empty or invalid @type")
+            if "@graph" in value:
+                walk_graph_container(value["@graph"], f"{path}.@graph", depth + 1)
+            for k, v in value.items():
+                if k in ("@context", "@type", "@graph"):
+                    continue
+                walk_embedded(v, f"{path}.{k}", depth + 1)
+        elif isinstance(value, list):
+            for i, item in enumerate(value, 1):
+                walk_embedded(item, f"{path}[{i}]", depth + 1)
+
+    def walk_graph_container(graph: Any, path: str, depth: int) -> None:
+        if depth > 16:
+            fail("seo-jsonld-invalid-graph", f"JSON-LD block #{blk_idx} exceeds max @graph nesting depth at {path}")
+            return
+        if not isinstance(graph, list) or not graph:
+            fail("seo-jsonld-invalid-graph", f"JSON-LD block #{blk_idx} has empty or non-list {path}")
+            return
+        for n_idx, node in enumerate(graph, 1):
+            node_path = f"{path}[{n_idx}]"
+            if not isinstance(node, dict):
+                fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} {node_path} is not a JSON object")
+                continue
+            if "@context" in node and not _has_valid_schema_context(node["@context"]):
+                fail("seo-jsonld-missing-context", f"JSON-LD block #{blk_idx} {node_path} has invalid @context")
+            if "@graph" in node:
+                if "@type" in node:
+                    if not _has_valid_type(node["@type"]):
+                        fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} {node_path} has empty or invalid @type")
+                    else:
+                        collected.append(node)
+                walk_graph_container(node["@graph"], f"{node_path}.@graph", depth + 1)
+            else:
+                if not _has_valid_type(node.get("@type")):
+                    fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} {node_path} missing valid @type")
+                else:
+                    collected.append(node)
+            for k, v in node.items():
+                if k in ("@context", "@type", "@graph"):
+                    continue
+                walk_embedded(v, f"{node_path}.{k}", depth + 1)
+
+    if "@graph" in parsed:
+        if "@type" in parsed:
+            if not _has_valid_type(parsed["@type"]):
+                fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} has empty or invalid @type")
+            else:
+                collected.append(parsed)
+        walk_graph_container(parsed["@graph"], "@graph", 1)
+        for k, v in parsed.items():
+            if k in ("@context", "@type", "@graph"):
+                continue
+            walk_embedded(v, k, 1)
+    else:
+        if not _has_valid_type(parsed.get("@type")):
+            fail("seo-jsonld-missing-type", f"JSON-LD block #{blk_idx} missing required @type")
+        else:
+            collected.append(parsed)
+        for k, v in parsed.items():
+            if k in ("@context", "@type"):
+                continue
+            walk_embedded(v, k, 1)
+
+    return block_ok, collected, block_findings
+
+
 def _resolve_sitemap_loc_to_dist(dist_dir: str, loc: str, expected_origin: str = ORIGIN) -> tuple[str | None, str | None]:
     parsed = urllib.parse.urlparse(loc)
-    if parsed.scheme != "https" or not parsed.netloc:
+    if parsed.scheme.lower() != "https":
+        return None, "seo-sitemap-non-https"
+    if not parsed.netloc or parsed.username or parsed.password or parsed.port is not None:
         return None, "seo-sitemap-broken-url"
-    loc_origin = f"{parsed.scheme}://{parsed.netloc}".rstrip("/")
-    if expected_origin and loc_origin.lower() != expected_origin.rstrip("/").lower():
+    loc_origin = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}".rstrip("/")
+    if expected_origin and loc_origin != expected_origin.rstrip("/").lower():
         return None, "seo-sitemap-wrong-origin"
     path = parsed.path or "/"
     dist_abs = os.path.abspath(dist_dir)
@@ -753,10 +1101,34 @@ def run_gate_seo_structured_data(dist_dir: str, strict: bool) -> GateResult:
 
         if not is_mirror and not is_404:
             expected_url = doc.canonical or (f"{ORIGIN}/" if rel == "index.html" else f"{ORIGIN}/{rel}")
-            expected_canonical_urls[expected_url] = rel
+            if expected_url in expected_canonical_urls:
+                findings.append(GateFinding(
+                    "seo_structured_data", "error", "seo-duplicate-canonical", rel,
+                    f"Duplicate canonical URL {expected_url!r} shared with {expected_canonical_urls[expected_url]}",
+                ))
+            else:
+                expected_canonical_urls[expected_url] = rel
+
+        # Detect malformed / unclosed JSON-LD <script> tags that could otherwise be silently skipped
+        for msg in doc.malformed_jsonld_scripts:
+            findings.append(GateFinding(
+                "seo_structured_data", "error", "seo-jsonld-malformed-script-tag", rel, msg,
+            ))
+        if doc.unclosed_jsonld_scripts > 0:
+            findings.append(GateFinding(
+                "seo_structured_data", "error", "seo-jsonld-unclosed-script", rel,
+                f"Found {doc.unclosed_jsonld_scripts} unclosed <script type='application/ld+json'> tag(s)",
+            ))
+        raw_no_comments = HTML_COMMENT_RE.sub("", raw)
+        raw_jsonld_tags = RAW_JSONLD_SCRIPT_OPEN_RE.findall(raw_no_comments)
+        if len(raw_jsonld_tags) > doc.jsonld_script_tags_seen:
+            findings.append(GateFinding(
+                "seo_structured_data", "error", "seo-jsonld-malformed-script-tag", rel,
+                f"Detected {len(raw_jsonld_tags) - doc.jsonld_script_tags_seen} malformed JSON-LD <script> tag(s) ignored by HTML parser",
+            ))
 
         if is_404:
-            if doc.jsonld_blocks:
+            if doc.jsonld_blocks or doc.jsonld_script_tags_seen > 0 or raw_jsonld_tags:
                 findings.append(GateFinding(
                     "seo_structured_data", "error", "seo-404-has-jsonld", rel,
                     "404.html must not contain JSON-LD structured data",
@@ -788,42 +1160,9 @@ def run_gate_seo_structured_data(dist_dir: str, strict: bool) -> GateResult:
                 ))
                 continue
 
-            block_ok = True
-            if not _has_valid_schema_context(parsed.get("@context")):
-                block_ok = False
-                findings.append(GateFinding(
-                    "seo_structured_data", "error", "seo-jsonld-missing-context", rel,
-                    f"JSON-LD block #{idx} missing valid schema.org @context",
-                ))
-
-            if "@graph" in parsed:
-                graph = parsed["@graph"]
-                if not isinstance(graph, list) or not graph:
-                    block_ok = False
-                    findings.append(GateFinding(
-                        "seo_structured_data", "error", "seo-jsonld-invalid-graph", rel,
-                        f"JSON-LD block #{idx} has empty or non-list @graph",
-                    ))
-                else:
-                    for n_idx, node in enumerate(graph, 1):
-                        if not isinstance(node, dict) or not _has_valid_type(node.get("@type")):
-                            block_ok = False
-                            findings.append(GateFinding(
-                                "seo_structured_data", "error", "seo-jsonld-missing-type", rel,
-                                f"JSON-LD block #{idx} @graph[{n_idx}] missing @type",
-                            ))
-                        else:
-                            page_nodes.append(node)
-            else:
-                if not _has_valid_type(parsed.get("@type")):
-                    block_ok = False
-                    findings.append(GateFinding(
-                        "seo_structured_data", "error", "seo-jsonld-missing-type", rel,
-                        f"JSON-LD block #{idx} missing required @type",
-                    ))
-                else:
-                    page_nodes.append(parsed)
-
+            block_ok, nodes, blk_findings = _validate_jsonld_block(parsed, rel, idx)
+            findings.extend(blk_findings)
+            page_nodes.extend(nodes)
             if block_ok:
                 valid_blocks += 1
 
@@ -894,46 +1233,105 @@ def run_gate_seo_structured_data(dist_dir: str, strict: bool) -> GateResult:
         try:
             tree = ET.parse(sitemap_path)
             root = tree.getroot()
-            root_tag = root.tag.split("}", 1)[-1] if "}" in root.tag else root.tag
+            if "}" in root.tag:
+                root_ns, root_tag = root.tag[1:].split("}", 1)
+                if root_ns not in (
+                    "http://www.sitemaps.org/schemas/sitemap/0.9",
+                    "https://www.sitemaps.org/schemas/sitemap/0.9",
+                ):
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-invalid-namespace", "sitemap.xml",
+                        f"Unexpected XML namespace on <urlset>: {root_ns!r}",
+                    ))
+            else:
+                root_tag = root.tag
+
             if root_tag != "urlset":
                 findings.append(GateFinding(
                     "seo_structured_data", "error", "seo-sitemap-invalid-root", "sitemap.xml",
                     f"Expected <urlset> root element in sitemap.xml (got <{root_tag}>)",
                 ))
-            seen_locs: set[str] = set()
-            for elem in root.iter():
-                tag = elem.tag.split("}", 1)[-1] if "}" in elem.tag else elem.tag
-                if tag == "loc":
-                    loc = (elem.text or "").strip()
-                    if not loc:
+
+            loc_elements: list[ET.Element] = []
+            for child in list(root):
+                c_tag = child.tag.split("}", 1)[-1] if "}" in child.tag else child.tag
+                if c_tag == "url":
+                    child_locs = [
+                        sub for sub in list(child)
+                        if (sub.tag.split("}", 1)[-1] if "}" in sub.tag else sub.tag) == "loc"
+                    ]
+                    if not child_locs:
                         findings.append(GateFinding(
                             "seo_structured_data", "error", "seo-sitemap-empty-loc", "sitemap.xml",
-                            "Empty <loc> element in sitemap.xml",
+                            "<url> element in sitemap.xml is missing required <loc> child",
                         ))
-                        continue
-                    if loc in seen_locs:
+                    elif len(child_locs) > 1:
                         findings.append(GateFinding(
-                            "seo_structured_data", "error", "seo-sitemap-duplicate-url", "sitemap.xml",
-                            f"Duplicate URL in sitemap.xml: {loc}",
+                            "seo_structured_data", "error", "seo-sitemap-invalid-structure", "sitemap.xml",
+                            f"<url> element in sitemap.xml contains {len(child_locs)} <loc> children (expected 1)",
                         ))
-                        continue
-                    seen_locs.add(loc)
-                    sitemap_urls.append(loc)
-                    if loc.endswith("/404.html"):
-                        findings.append(GateFinding(
-                            "seo_structured_data", "error", "seo-sitemap-includes-404", "sitemap.xml",
-                            f"sitemap.xml must not list 404.html ({loc})",
-                        ))
-                        continue
-                    resolved, resolve_err = _resolve_sitemap_loc_to_dist(dist_dir, loc)
-                    if not resolved:
-                        code = resolve_err or "seo-sitemap-broken-url"
-                        msg = (
-                            f"sitemap.xml URL uses unexpected origin (expected {ORIGIN}): {loc}"
-                            if code == "seo-sitemap-wrong-origin"
-                            else f"sitemap.xml URL does not map to any built page in dist/: {loc}"
-                        )
-                        findings.append(GateFinding("seo_structured_data", "error", code, "sitemap.xml", msg))
+                    loc_elements.extend(child_locs)
+                elif c_tag == "loc":
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-invalid-structure", "sitemap.xml",
+                        "Found <loc> element directly under <urlset> instead of inside <url>",
+                    ))
+                    loc_elements.append(child)
+
+            seen_locs: set[str] = set()
+            seen_norm_locs: set[str] = set()
+            for elem in loc_elements:
+                loc = (elem.text or "").strip()
+                if not loc:
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-empty-loc", "sitemap.xml",
+                        "Empty <loc> element in sitemap.xml",
+                    ))
+                    continue
+                parsed_loc = urllib.parse.urlparse(loc)
+                norm_loc = f"{parsed_loc.scheme.lower()}://{parsed_loc.netloc.lower()}{parsed_loc.path}"
+                if parsed_loc.query:
+                    norm_loc += f"?{parsed_loc.query}"
+                if parsed_loc.fragment:
+                    norm_loc += f"#{parsed_loc.fragment}"
+
+                if loc in seen_locs or norm_loc in seen_norm_locs:
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-duplicate-url", "sitemap.xml",
+                        f"Duplicate URL in sitemap.xml: {loc}",
+                    ))
+                    continue
+                seen_locs.add(loc)
+                seen_norm_locs.add(norm_loc)
+                sitemap_urls.append(loc)
+
+                if parsed_loc.scheme.lower() != "https":
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-non-https", "sitemap.xml",
+                        f"sitemap.xml URL must use HTTPS: {loc}",
+                    ))
+                    continue
+                if parsed_loc.query or parsed_loc.fragment or "/../" in parsed_loc.path or "/./" in parsed_loc.path:
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-invalid-url", "sitemap.xml",
+                        f"sitemap.xml URL must not contain query/fragment/dot segments: {loc}",
+                    ))
+                    continue
+                if parsed_loc.path.endswith("/404.html"):
+                    findings.append(GateFinding(
+                        "seo_structured_data", "error", "seo-sitemap-includes-404", "sitemap.xml",
+                        f"sitemap.xml must not list 404.html ({loc})",
+                    ))
+                    continue
+                resolved, resolve_err = _resolve_sitemap_loc_to_dist(dist_dir, loc)
+                if not resolved:
+                    code = resolve_err or "seo-sitemap-broken-url"
+                    msg = (
+                        f"sitemap.xml URL uses unexpected origin (expected {ORIGIN}): {loc}"
+                        if code == "seo-sitemap-wrong-origin"
+                        else f"sitemap.xml URL does not map to any built page in dist/: {loc}"
+                    )
+                    findings.append(GateFinding("seo_structured_data", "error", code, "sitemap.xml", msg))
 
             if not sitemap_urls:
                 findings.append(GateFinding(
@@ -949,8 +1347,11 @@ def run_gate_seo_structured_data(dist_dir: str, strict: bool) -> GateResult:
                             f"Canonical built page {rel_page} ({canon_url}) missing from sitemap.xml",
                         ))
                 for loc in sorted(seen_locs):
-                    if loc not in expected_canonical_urls and not loc.endswith("/404.html"):
-                        # Only emit extra-url error if it wasn't already flagged broken/wrong-origin
+                    if loc not in expected_canonical_urls and not urllib.parse.urlparse(loc).path.endswith("/404.html"):
+                        # Only emit extra-url error if it wasn't already flagged broken/wrong-origin/non-https
+                        parsed_extra = urllib.parse.urlparse(loc)
+                        if parsed_extra.query or parsed_extra.fragment:
+                            continue
                         resolved_extra, _ = _resolve_sitemap_loc_to_dist(dist_dir, loc)
                         if resolved_extra:
                             findings.append(GateFinding(
@@ -975,11 +1376,36 @@ def run_gate_seo_structured_data(dist_dir: str, strict: bool) -> GateResult:
             if not robots_raw.strip():
                 findings.append(GateFinding("seo_structured_data", "error", "seo-robots-empty", "robots.txt", "dist/robots.txt is empty"))
             else:
-                if not re.search(r"^\s*User-agent\s*:\s*\S+", robots_raw, re.IGNORECASE | re.MULTILINE):
+                has_user_agent = False
+                sitemap_directives: list[str] = []
+                blocks_all = False
+                for raw_line in robots_raw.splitlines():
+                    clean_line = raw_line.split("#", 1)[0].strip()
+                    if not clean_line:
+                        continue
+                    if re.match(r"^User-agent\s*:\s*\S+", clean_line, re.IGNORECASE):
+                        has_user_agent = True
+                    m_sm = re.match(r"^Sitemap\s*:\s*(\S+)", clean_line, re.IGNORECASE)
+                    if m_sm:
+                        sitemap_directives.append(m_sm.group(1))
+                    if re.fullmatch(r"Disallow\s*:\s*/\*?", clean_line, re.IGNORECASE):
+                        blocks_all = True
+
+                if not has_user_agent:
                     findings.append(GateFinding("seo_structured_data", "error", "seo-robots-no-user-agent", "robots.txt", "robots.txt missing User-agent directive"))
-                if not re.search(r"^\s*Sitemap\s*:\s*https?://\S+sitemap\.xml\b", robots_raw, re.IGNORECASE | re.MULTILINE):
+                if not sitemap_directives:
                     findings.append(GateFinding("seo_structured_data", "error", "seo-robots-no-sitemap", "robots.txt", "robots.txt missing Sitemap directive pointing to sitemap.xml"))
-                if re.search(r"^\s*Disallow\s*:\s*/\s*$", robots_raw, re.IGNORECASE | re.MULTILINE):
+                else:
+                    valid_sm = any(
+                        u.lower().startswith(f"{ORIGIN.lower()}/") and u.lower().endswith("sitemap.xml")
+                        for u in sitemap_directives
+                    )
+                    if not valid_sm:
+                        findings.append(GateFinding(
+                            "seo_structured_data", "error", "seo-robots-invalid-sitemap", "robots.txt",
+                            f"robots.txt Sitemap directive must point to HTTPS {ORIGIN}/sitemap.xml (got {sitemap_directives!r})",
+                        ))
+                if blocks_all:
                     findings.append(GateFinding("seo_structured_data", "error", "seo-robots-blocks-all", "robots.txt", "robots.txt contains 'Disallow: /' blocking site indexing"))
         except OSError as exc:
             findings.append(GateFinding("seo_structured_data", "error", "seo-robots-unreadable", "robots.txt", str(exc)))
@@ -1034,21 +1460,61 @@ def _is_unsafe_zip_member(name: str) -> str | None:
         return "absolute path in zip member"
     if re.match(r"^[A-Za-z]:", name):
         return "Windows drive prefix in zip member"
-    normalized = name.replace("\\", "/")
-    parts = [p for p in normalized.split("/") if p]
+    if "\\" in name:
+        return "backslash path separator in zip member"
+    parts = [p for p in name.split("/") if p]
     if any(p == ".." for p in parts):
         return "parent-directory traversal ('..') in zip member"
     return None
 
 
+def _decode_text_bytes(data: bytes) -> str:
+    """Decode text payload handling UTF-16 BOM, UTF-8 BOM, and standard UTF-8 cleanly."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def _validate_image_bytes(ext: str, data: bytes) -> str | None:
+    """Verify minimal format signature so empty/whitespace/spoofed media files cannot pass."""
+    if not data:
+        return "empty media payload"
+    if ext == ".png":
+        if not (len(data) >= 24 and data.startswith(b"\x89PNG\r\n\x1a\n")):
+            return "invalid PNG magic header"
+    elif ext in (".jpg", ".jpeg"):
+        if not (len(data) >= 4 and data.startswith(b"\xff\xd8\xff")):
+            return "invalid JPEG magic header"
+    elif ext == ".webp":
+        if not (len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+            return "invalid WebP RIFF/WEBP header"
+    elif ext == ".gif":
+        if not (len(data) >= 10 and data[:6] in (b"GIF87a", b"GIF89a")):
+            return "invalid GIF magic header"
+    elif ext == ".avif":
+        if not (len(data) >= 12 and data[4:8] == b"ftyp"):
+            return "invalid AVIF ftyp header"
+    elif ext == ".svg":
+        decoded = _decode_text_bytes(data).strip()
+        if not decoded or "<svg" not in decoded.lower():
+            return "SVG media missing <svg> root element"
+    return None
+
+
 def _is_text_zip_member(filename: str, data: bytes) -> bool:
-    ext = os.path.splitext(filename)[1].lower()
+    clean_name = filename.rstrip(". ")
+    ext = os.path.splitext(clean_name)[1].lower()
     if ext in TEXT_EXTENSIONS:
         return True
     if ext in IMAGE_EXTENSIONS or ext in {".pdf", ".zip", ".woff", ".woff2", ".mp4", ".webm", ".ico", ".mp3"}:
         return False
-    # Unknown extension: treat as text if small and cleanly UTF-8 without NUL bytes
-    if len(data) <= 512 * 1024 and b"\x00" not in data:
+    # UTF-16 or UTF-8 BOM payloads (even without extension) must always be scanned as text
+    if data.startswith((b"\xff\xfe", b"\xfe\xff", b"\xef\xbb\xbf")) and len(data) <= MAX_UNKNOWN_TEXT_SCAN_BYTES:
+        return True
+    # Unknown/no extension: treat as text if bounded and cleanly UTF-8 without NUL bytes
+    if len(data) <= MAX_UNKNOWN_TEXT_SCAN_BYTES and b"\x00" not in data:
         try:
             data.decode("utf-8")
             return True
@@ -1088,17 +1554,25 @@ def _discover_press_zips(dist_dir: str, explicit_zip: str | None) -> list[str]:
         os.path.join(dist_abs, "assets", "img", "press", "press-kit.zip"),
         os.path.join(dist_abs, "press", "press-kit.zip"),
     ]
-    # Also discover any press-kit .zip linked from dist/press.html
+    # Also discover any press-kit .zip linked from dist/press.html (root-relative, relative, or ORIGIN)
     press_html = os.path.join(dist_abs, "press.html")
     if os.path.isfile(press_html):
         try:
             doc = _parse_html(_read_utf8(press_html))
             for href in doc.links:
-                clean = href.split("#", 1)[0].split("?", 1)[0]
-                if clean.lower().endswith(".zip") and clean.startswith("/"):
-                    cand = os.path.normpath(os.path.join(dist_abs, clean.lstrip("/")))
+                clean = href.split("#", 1)[0].split("?", 1)[0].strip()
+                if not clean.lower().endswith(".zip"):
+                    continue
+                if clean.lower().startswith(f"{ORIGIN.lower()}/"):
+                    clean = "/" + clean[len(ORIGIN) + 1:]
+                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", clean):
+                    continue
+                cand = os.path.normpath(os.path.join(dist_abs, clean.lstrip("/")))
+                try:
                     if os.path.commonpath([dist_abs, cand]) == dist_abs:
                         candidates.append(cand)
+                except ValueError:
+                    pass
         except OSError:
             pass
 
@@ -1110,6 +1584,32 @@ def _discover_press_zips(dist_dir: str, explicit_zip: str | None) -> list[str]:
             seen.add(c_abs)
             found.append(c_abs)
     return found
+
+
+def _read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    max_bytes: int,
+) -> tuple[bytes | None, str | None]:
+    """Stream-read a ZipInfo member enforcing an exact decompressed byte cap (with CRC verification at EOF)."""
+    chunks: list[bytes] = []
+    read_total = 0
+    try:
+        with zf.open(info, "r") as fp:
+            while True:
+                to_read = min(ZIP_READ_CHUNK_BYTES, max_bytes - read_total + 1)
+                chunk = fp.read(to_read)
+                if not chunk:
+                    break
+                read_total += len(chunk)
+                if read_total > max_bytes:
+                    return None, "size-limit"
+                chunks.append(chunk)
+    except zipfile.BadZipFile as exc:
+        return None, f"corrupt-crc:{exc}"
+    except (RuntimeError, OSError) as exc:
+        return None, f"read-error:{exc}"
+    return b"".join(chunks), None
 
 
 def run_gate_press_kit_zip(
@@ -1151,31 +1651,19 @@ def run_gate_press_kit_zip(
 
             try:
                 with zipfile.ZipFile(zp, "r") as zf:
-                    bad_member = zf.testzip()
-                    if bad_member is not None:
+                    all_infos = zf.infolist()
+                    if len(all_infos) > MAX_ZIP_ENTRIES:
                         findings.append(GateFinding(
-                            "press_kit_zip", "error", "press-zip-corrupt-crc", f"{rel_zip}:{bad_member}",
-                            f"Corrupt ZIP CRC on member {bad_member!r}",
+                            "press_kit_zip", "error", "press-zip-too-many-entries", rel_zip,
+                            f"Press-kit ZIP contains {len(all_infos)} entries (exceeds safety limit of {MAX_ZIP_ENTRIES})",
                         ))
                         continue
 
-                    infos = [info for info in zf.infolist() if not info.is_dir()]
-                    if not infos:
-                        findings.append(GateFinding(
-                            "press_kit_zip", "error", "press-zip-no-entries", rel_zip,
-                            "Press-kit ZIP contains zero files",
-                        ))
-                        continue
-
-                    archive_uncompressed = 0
-                    has_logo = False
-                    has_editorial_media_or_sheet = False
-                    valid_media_or_sheet_count = 0
-
-                    for info in infos:
-                        total_entries += 1
+                    # Pre-audit ALL entries (including directories!) for traversal, symlinks, special files & nesting
+                    file_infos: list[zipfile.ZipInfo] = []
+                    seen_member_names_lower: set[str] = set()
+                    for info in all_infos:
                         member_target = f"{rel_zip}:{info.filename}"
-
                         unsafe_reason = _is_unsafe_zip_member(info.filename)
                         if unsafe_reason:
                             findings.append(GateFinding(
@@ -1191,6 +1679,55 @@ def run_gate_press_kit_zip(
                                 f"Symlink entries are forbidden in press-kit ZIP: {info.filename!r}",
                             ))
                             continue
+                        if unix_mode and (
+                            stat.S_ISFIFO(unix_mode)
+                            or stat.S_ISCHR(unix_mode)
+                            or stat.S_ISBLK(unix_mode)
+                            or stat.S_ISSOCK(unix_mode)
+                        ):
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-special-file", member_target,
+                                f"Special Unix device/FIFO/socket entry forbidden in press-kit ZIP: {info.filename!r}",
+                            ))
+                            continue
+
+                        parts = [p for p in info.filename.split("/") if p]
+                        if len(parts) > MAX_ZIP_NESTING_DEPTH:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-excessive-nesting", member_target,
+                                f"ZIP member nesting depth ({len(parts)}) exceeds maximum ({MAX_ZIP_NESTING_DEPTH}): {info.filename!r}",
+                            ))
+
+                        if info.is_dir():
+                            continue
+
+                        norm_member = "/".join(parts).lower()
+                        if norm_member in seen_member_names_lower:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-duplicate-entry", member_target,
+                                f"Duplicate (or case-colliding) ZIP member path: {info.filename!r}",
+                            ))
+                        else:
+                            seen_member_names_lower.add(norm_member)
+                        file_infos.append(info)
+
+                    if not file_infos:
+                        if not any(f.target.startswith(f"{rel_zip}:") for f in findings):
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-no-entries", rel_zip,
+                                "Press-kit ZIP contains zero files",
+                            ))
+                        continue
+
+                    archive_uncompressed = 0
+                    has_logo = False
+                    has_editorial_media_or_sheet = False
+                    valid_media_or_sheet_count = 0
+                    aborted_bomb = False
+
+                    for info in file_infos:
+                        total_entries += 1
+                        member_target = f"{rel_zip}:{info.filename}"
 
                         if info.file_size <= 0:
                             findings.append(GateFinding(
@@ -1199,55 +1736,125 @@ def run_gate_press_kit_zip(
                             ))
                             continue
 
-                        archive_uncompressed += info.file_size
-                        total_uncompressed += info.file_size
-                        if archive_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                        # Guard declared size & zip-bomb compression ratio BEFORE decompressing a single byte
+                        if info.file_size > MAX_ZIP_UNCOMPRESSED_BYTES or (
+                            archive_uncompressed + info.file_size > MAX_ZIP_UNCOMPRESSED_BYTES
+                        ):
                             findings.append(GateFinding(
                                 "press_kit_zip", "error", "press-zip-size-limit", rel_zip,
                                 f"Press-kit ZIP uncompressed payload exceeds {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB safety limit",
                             ))
+                            aborted_bomb = True
                             break
 
-                        base = os.path.basename(info.filename).lower()
-                        ext = os.path.splitext(base)[1]
-                        if ext in IMAGE_EXTENSIONS:
-                            media_files_found += 1
-                            if "logo" in base:
-                                has_logo = True
-                                valid_media_or_sheet_count += 1
-                            elif any(tok in base for tok in ("cover", "fractured-code", "keyframe", "hero", "poster", "press")):
-                                has_editorial_media_or_sheet = True
-                                valid_media_or_sheet_count += 1
-                        elif ext in {".md", ".txt", ".pdf", ".json", ".html"} and any(
-                            tok in base for tok in ("fact", "sheet", "press", "bio", "readme", "kit", "canon")
-                        ):
-                            has_editorial_media_or_sheet = True
-                            valid_media_or_sheet_count += 1
+                        if info.file_size > 1024 * 1024:
+                            if info.compress_size <= 0 or (info.file_size / info.compress_size) > MAX_ZIP_COMPRESSION_RATIO:
+                                ratio = (info.file_size / info.compress_size) if info.compress_size > 0 else float("inf")
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-bomb-ratio", member_target,
+                                    f"Suspicious compression ratio ({ratio:.1f}x on {info.file_size}B) exceeds {MAX_ZIP_COMPRESSION_RATIO:.0f}x zip-bomb guard",
+                                ))
+                                aborted_bomb = True
+                                break
 
-                        try:
-                            data = zf.read(info.filename)
-                        except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+                        remaining_budget = MAX_ZIP_UNCOMPRESSED_BYTES - archive_uncompressed
+                        data, read_err = _read_zip_member_bounded(zf, info, remaining_budget)
+                        if read_err is not None or data is None:
+                            if read_err == "size-limit":
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-size-limit", rel_zip,
+                                    f"Press-kit ZIP actual decompressed stream exceeds {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB safety limit (possible zip bomb)",
+                                ))
+                                aborted_bomb = True
+                                break
+                            if read_err and read_err.startswith("corrupt-crc:"):
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-corrupt-crc", member_target,
+                                    f"Corrupt ZIP CRC on member {info.filename!r}: {read_err.split(':', 1)[1]}",
+                                ))
+                                continue
                             findings.append(GateFinding(
                                 "press_kit_zip", "error", "press-zip-read-error", member_target,
-                                f"Cannot read member {info.filename!r}: {exc}",
+                                f"Cannot read member {info.filename!r}: {read_err}",
                             ))
                             continue
 
+                        actual_size = len(data)
+                        if actual_size == 0:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-zero-byte-entry", member_target,
+                                f"Press-kit ZIP member decompressed to 0 bytes: {info.filename!r}",
+                            ))
+                            continue
+                        if actual_size != info.file_size:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-size-mismatch", member_target,
+                                f"ZIP header file_size ({info.file_size}) does not match actual decompressed size ({actual_size})",
+                            ))
+
+                        archive_uncompressed += actual_size
+                        total_uncompressed += actual_size
+
+                        base = os.path.basename(info.filename.rstrip("/")).lower()
+                        ext = os.path.splitext(base.rstrip(". "))[1]
+                        media_valid = True
+                        if ext in IMAGE_EXTENSIONS:
+                            img_err = _validate_image_bytes(ext, data)
+                            if img_err:
+                                media_valid = False
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-invalid-media", member_target,
+                                    f"Invalid or empty media asset {info.filename!r}: {img_err}",
+                                ))
+                            else:
+                                media_files_found += 1
+                                if "logo" in base:
+                                    has_logo = True
+                                    valid_media_or_sheet_count += 1
+                                elif any(tok in base for tok in ("cover", "fractured-code", "keyframe", "hero", "poster", "press")):
+                                    has_editorial_media_or_sheet = True
+                                    valid_media_or_sheet_count += 1
+
                         if _is_text_zip_member(info.filename, data):
                             text_files_scanned += 1
-                            decoded = data.decode("utf-8", errors="replace")
-                            findings.extend(_scan_press_text(decoded, member_target))
+                            decoded = _decode_text_bytes(data)
+                            if not decoded.strip():
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-empty-text-entry", member_target,
+                                    f"Press-kit ZIP text file is empty/whitespace-only: {info.filename!r}",
+                                ))
+                            else:
+                                findings.extend(_scan_press_text(decoded, member_target))
+                                if ext in {".md", ".txt", ".json", ".html", ".htm", ""} and any(
+                                    tok in base for tok in ("fact", "sheet", "press", "bio", "readme", "kit", "canon")
+                                ):
+                                    has_editorial_media_or_sheet = True
+                                    valid_media_or_sheet_count += 1
+                        elif ext == ".pdf" and any(
+                            tok in base for tok in ("fact", "sheet", "press", "bio", "readme", "kit", "canon")
+                        ):
+                            if data.startswith(b"%PDF-"):
+                                has_editorial_media_or_sheet = True
+                                valid_media_or_sheet_count += 1
+                            else:
+                                findings.append(GateFinding(
+                                    "press_kit_zip", "error", "press-zip-invalid-media", member_target,
+                                    f"Invalid PDF press document {info.filename!r}: missing %PDF- header",
+                                ))
+                        elif media_valid and ext not in IMAGE_EXTENSIONS:
+                            pass
 
-                    if not has_logo:
-                        findings.append(GateFinding(
-                            "press_kit_zip", "error", "press-zip-missing-logo", rel_zip,
-                            "Press-kit ZIP missing expected brand logo asset (e.g. goalworld-logo.svg / goalworld-logo-512.png)",
-                        ))
-                    if not has_editorial_media_or_sheet or valid_media_or_sheet_count < 2:
-                        findings.append(GateFinding(
-                            "press_kit_zip", "error", "press-zip-missing-expected-contents", rel_zip,
-                            "Press-kit ZIP missing expected cover/key-art media or fact-sheet contents",
-                        ))
+                    if not aborted_bomb:
+                        if not has_logo:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-missing-logo", rel_zip,
+                                "Press-kit ZIP missing expected brand logo asset (e.g. goalworld-logo.svg / goalworld-logo-512.png)",
+                            ))
+                        if not has_editorial_media_or_sheet or valid_media_or_sheet_count < 2:
+                            findings.append(GateFinding(
+                                "press_kit_zip", "error", "press-zip-missing-expected-contents", rel_zip,
+                                "Press-kit ZIP missing expected cover/key-art media or fact-sheet contents",
+                            ))
 
             except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError) as exc:
                 findings.append(GateFinding(
@@ -1359,7 +1966,7 @@ def run_gate_kit_book_funnel(dist_dir: str, strict: bool) -> GateResult:
         book_doc = _parse_html(book_raw)
         findings.extend(_check_reader_canon_page("book.html", book_raw, book_doc))
 
-        # Exact Kit Form 10366763 verification
+        # Exact Kit Form 10366763 verification (including visibility, enabled state, method, & controls)
         kit_forms = [
             f for f in book_doc.forms
             if f["action"] == KIT_ENDPOINT
@@ -1368,27 +1975,100 @@ def run_gate_kit_book_funnel(dist_dir: str, strict: bool) -> GateResult:
             and f["data-sv-form"] == KIT_FORM_ID
         ]
         if not kit_forms:
+            # Diagnose wrong method explicitly if a Kit 10366763 form exists with non-POST method
+            wrong_method_forms = [
+                f for f in book_doc.forms
+                if (
+                    f["action"] == KIT_ENDPOINT
+                    or f["data-kit-endpoint"] == KIT_ENDPOINT
+                    or f["data-sv-form"] == KIT_FORM_ID
+                )
+                and f["method"] != "post"
+            ]
+            if wrong_method_forms:
+                findings.append(GateFinding(
+                    "kit_book_funnel", "error", "funnel-kit-wrong-method", "book.html",
+                    f"Kit form {KIT_FORM_ID} must use method='post' (got {wrong_method_forms[0]['method']!r})",
+                ))
             findings.append(GateFinding(
                 "kit_book_funnel", "error", "funnel-kit-form-10366763-missing", "book.html",
                 f"Missing exact Kit form {KIT_FORM_ID} (action={KIT_ENDPOINT!r}, data-kit-endpoint={KIT_ENDPOINT!r}, method='post', data-sv-form={KIT_FORM_ID!r})",
             ))
         else:
-            kf = kit_forms[0]
-            has_email = any(i["type"] == "email" and i["name"] == "email_address" for i in kf["inputs"])
-            has_arc = any(i["type"] == "checkbox" and i["name"] == "arc_interest" for i in kf["inputs"])
-            if not has_email:
-                findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-email-missing", "book.html", "Kit form missing <input type='email' name='email_address'>"))
-            if not has_arc:
-                findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-arc-missing", "book.html", "Kit form missing ARC checkbox <input type='checkbox' name='arc_interest'>"))
-            if not kf["has_submit"]:
-                findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-submit-missing", "book.html", "Kit form missing submit button"))
-            if has_email and has_arc and kf["has_submit"]:
+            all_kit_forms_ok = True
+            for kf in kit_forms:
+                form_ok = True
+                if kf.get("hidden"):
+                    form_ok = False
+                    findings.append(GateFinding(
+                        "kit_book_funnel", "error", "funnel-kit-form-hidden", "book.html",
+                        f"Kit form {KIT_FORM_ID} (or an ancestor container) is hidden/inert/display:none",
+                    ))
+                if kf.get("disabled"):
+                    form_ok = False
+                    findings.append(GateFinding(
+                        "kit_book_funnel", "error", "funnel-kit-form-disabled", "book.html",
+                        f"Kit form {KIT_FORM_ID} (or an ancestor fieldset) is disabled",
+                    ))
+                if not kf.get("has_waitlist_attr"):
+                    form_ok = False
+                    findings.append(GateFinding(
+                        "kit_book_funnel", "error", "funnel-kit-waitlist-attr-missing", "book.html",
+                        f"Kit form {KIT_FORM_ID} missing 'data-waitlist-form' hook required by site.js",
+                    ))
+
+                email_inputs = [i for i in kf["inputs"] if i["type"] == "email" and i["name"] == "email_address"]
+                if not email_inputs:
+                    form_ok = False
+                    findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-email-missing", "book.html", "Kit form missing <input type='email' name='email_address'>"))
+                else:
+                    usable_email = [
+                        i for i in email_inputs
+                        if not i.get("disabled") and not i.get("readonly") and not i.get("hidden")
+                    ]
+                    if not usable_email:
+                        form_ok = False
+                        if all(i.get("hidden") for i in email_inputs):
+                            findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-email-hidden", "book.html", "Kit email input is hidden"))
+                        else:
+                            findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-email-disabled", "book.html", "Kit email input is disabled or readonly"))
+
+                arc_inputs = [i for i in kf["inputs"] if i["type"] == "checkbox" and i["name"] == "arc_interest"]
+                if not arc_inputs:
+                    form_ok = False
+                    findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-arc-missing", "book.html", "Kit form missing ARC checkbox <input type='checkbox' name='arc_interest'>"))
+                elif not any(not i.get("disabled") and not i.get("hidden") for i in arc_inputs):
+                    form_ok = False
+                    findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-arc-disabled", "book.html", "Kit ARC checkbox is disabled or hidden"))
+
+                submits = kf.get("submits", [])
+                if not submits:
+                    form_ok = False
+                    findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-submit-missing", "book.html", "Kit form missing submit button"))
+                else:
+                    usable_submits = [s for s in submits if not s.get("disabled") and not s.get("hidden")]
+                    if not usable_submits:
+                        form_ok = False
+                        if all(s.get("hidden") for s in submits):
+                            findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-submit-hidden", "book.html", "Kit submit button is hidden"))
+                        else:
+                            findings.append(GateFinding("kit_book_funnel", "error", "funnel-kit-submit-disabled", "book.html", "Kit submit button is disabled"))
+
+                if not form_ok:
+                    all_kit_forms_ok = False
+
+            if all_kit_forms_ok:
                 metrics["kit_endpoint_verified"] = True
 
         # Double opt-in messaging check (book.html fallback + site.js runtime handler)
         html_optin_ok = bool(DOUBLE_OPTIN_HTML_RE.search(book_doc.noscript_text) or DOUBLE_OPTIN_HTML_RE.search(book_doc.visible_text))
-        js_optin_ok = True
-        if os.path.isfile(site_js_path):
+        js_optin_ok = False
+        if not os.path.isfile(site_js_path):
+            findings.append(GateFinding(
+                "kit_book_funnel", "error", "funnel-site-js-missing", "assets/js/site.js",
+                "dist/assets/js/site.js is missing (cannot verify Kit waitlist JS handler or double opt-in messaging)",
+            ))
+        else:
             site_js = _read_utf8(site_js_path)
             js_optin_ok = bool(re.search(r"check\s+your\s+email\s+to\s+confirm", site_js, re.IGNORECASE)) and (
                 "confirmation link" in site_js.lower()
@@ -1413,7 +2093,13 @@ def run_gate_kit_book_funnel(dist_dir: str, strict: bool) -> GateResult:
 
         # Mirror parity check (book/index.html)
         book_mirror = os.path.join(dist_dir, "book", "index.html")
-        if os.path.isfile(book_mirror):
+        if not os.path.isfile(book_mirror):
+            metrics["book_mirror_parity"] = False
+            findings.append(GateFinding(
+                "kit_book_funnel", "error", "funnel-book-mirror-missing", "book/index.html",
+                "dist/book/index.html extensionless mirror is missing",
+            ))
+        else:
             mirror_raw = _read_utf8(book_mirror)
             metrics["book_mirror_parity"] = (mirror_raw == book_raw)
             if mirror_raw != book_raw:
@@ -1437,15 +2123,19 @@ def run_gate_kit_book_funnel(dist_dir: str, strict: bool) -> GateResult:
             if m:
                 findings.append(GateFinding("kit_book_funnel", "error", code, "universe.html", f"{msg} (matched {m.group(0)!r})"))
 
-        # Waitlist CTA bridge to /book.html#waitlist (or direct Kit form)
+        # Visible waitlist CTA bridge to /book.html#waitlist (or visible direct Kit form)
         has_cta = any(
-            href in ("/book.html#waitlist", "/book#waitlist", f"{ORIGIN}/book.html#waitlist")
-            for href in universe_doc.links
-        ) or any(f["data-kit-endpoint"] == KIT_ENDPOINT for f in universe_doc.forms)
+            not ld.get("hidden")
+            and ld["href"] in ("/book.html#waitlist", "/book#waitlist", f"{ORIGIN}/book.html#waitlist")
+            for ld in universe_doc.link_details
+        ) or any(
+            not f.get("hidden") and not f.get("disabled") and f["data-kit-endpoint"] == KIT_ENDPOINT
+            for f in universe_doc.forms
+        )
         if not has_cta:
             findings.append(GateFinding(
                 "kit_book_funnel", "error", "funnel-universe-waitlist-missing", "universe.html",
-                "universe.html missing waitlist CTA linking to /book.html#waitlist",
+                "universe.html missing visible waitlist CTA linking to /book.html#waitlist",
             ))
 
         # Pricing invariant: $0.99 launch week & $3.99 regular
@@ -1462,7 +2152,13 @@ def run_gate_kit_book_funnel(dist_dir: str, strict: bool) -> GateResult:
 
         # Mirror parity check (universe/index.html)
         uni_mirror = os.path.join(dist_dir, "universe", "index.html")
-        if os.path.isfile(uni_mirror):
+        if not os.path.isfile(uni_mirror):
+            metrics["universe_mirror_parity"] = False
+            findings.append(GateFinding(
+                "kit_book_funnel", "error", "funnel-universe-mirror-missing", "universe/index.html",
+                "dist/universe/index.html extensionless mirror is missing",
+            ))
+        else:
             mirror_raw = _read_utf8(uni_mirror)
             metrics["universe_mirror_parity"] = (mirror_raw == universe_raw)
             if mirror_raw != universe_raw:
