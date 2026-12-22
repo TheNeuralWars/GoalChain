@@ -53,8 +53,8 @@ class TestVerifyAllBundles(unittest.TestCase):
         self.assertEqual([b["merge_order"] for b in bundles], [1, 2, 3, 4])
 
         by_branch = {b["branch"]: b for b in bundles}
-        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "ae3e6339")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "da351103")
+        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "8486c215")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "f8ee3eec")
         self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "4d08f325")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
 
@@ -704,6 +704,55 @@ class TestVerifyAllBundles(unittest.TestCase):
         }
         matrix_sha_by_id = {b["bundle_id"]: b["verified_head_sha"] for b in runner_matrix}
         self.assertEqual(matrix_sha_by_id, specs_sha_by_id)
+
+
+
+    def test_peer_review_offline_guard_blocks_evasion_variants(self) -> None:
+        """Offline-command guard must reject case/env/URL/subshell/non-string evasions."""
+        bad_cmds = [
+            ["CURL", "https://example.com"],
+            ["env", "HTTP_PROXY=http://127.0.0.1:8080", "python3", "-V"],
+            ["bash", "-c", "wget https://example.com"],
+            ["python3", "-c", "import urllib.request"],
+            ["git", "PUSH", "origin", "main"],
+            ["python3", 123],
+        ]
+        for argv in bad_cmds:
+            with self.subTest(argv=argv):
+                with self.assertRaises(ValueError):
+                    verify_all_bundles._validate_command_argv(argv, "peer-review-probe")
+
+    def test_peer_review_fold_command_text_and_destructive_git_sequence(self) -> None:
+        """Command text folding must neutralize Unicode/zero-width evasion on destructive git ops."""
+        folded = verify_all_bundles._fold_command_text("g​it  PUSH --force origin main")
+        self.assertTrue(verify_all_bundles._has_destructive_git_sequence(folded))
+        self.assertFalse(verify_all_bundles._has_destructive_git_sequence(verify_all_bundles._fold_command_text("git status -sb")))
+
+    def test_peer_review_assert_finite_json_rejects_nan_and_infinity(self) -> None:
+        """Strict finite JSON validator must reject NaN, Infinity, and -Infinity recursively."""
+        verify_all_bundles._assert_finite_json_values({"ok": 1, "nested": [0.5, True, "x"]})
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(bad_val=bad_val):
+                with self.assertRaises(ValueError):
+                    verify_all_bundles._assert_finite_json_values({"metrics": {"v": bad_val}})
+
+    def test_peer_review_verify_json_file_rejects_symlink_and_non_finite_json(self) -> None:
+        """verify_json_file must fail closed on non-finite RFC 8259 JSON (rc=1) and refuse symlink targets (ValueError)."""
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="vab_peer_") as tmp:
+            root = Path(tmp)
+            nan_file = root / "nan_summary.json"
+            nan_file.write_text('{"schema_version":"1.0.0","score":NaN}', encoding="utf-8")
+            report_nan, rc_nan = verify_all_bundles.verify_json_file(nan_file)
+            self.assertEqual(rc_nan, 1, msg=f"Expected rc=1 for NaN JSON, got {rc_nan}: {report_nan}")
+            self.assertTrue(report_nan.get("errors"), msg=f"Expected errors for NaN JSON: {report_nan}")
+
+            real_file = root / "real.json"
+            real_file.write_text("{}", encoding="utf-8")
+            sym_file = root / "link.json"
+            sym_file.symlink_to(real_file)
+            with self.assertRaises(ValueError):
+                verify_all_bundles.verify_json_file(sym_file)
 
 
 if __name__ == "__main__":

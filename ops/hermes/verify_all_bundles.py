@@ -43,6 +43,7 @@ import errno
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -81,22 +82,124 @@ _VALID_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,80}$")
 _VALID_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _VALID_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _INVISIBLE_FILLER_CHARS = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0"})
+_CONFUSABLE_CHAR_MAP = str.maketrans(
+    {
+        # Cyrillic lookalikes
+        "\u0430": "a", "\u0410": "A",
+        "\u0435": "e", "\u0415": "E",
+        "\u043e": "o", "\u041e": "O",
+        "\u0440": "p", "\u0420": "P",
+        "\u0441": "c", "\u0421": "C",
+        "\u0443": "y", "\u0423": "Y",
+        "\u0445": "x", "\u0425": "X",
+        "\u0456": "i", "\u0406": "I",
+        "\u0455": "s", "\u0405": "S",
+        "\u04bb": "h", "\u04ba": "H",
+        "\u0442": "t", "\u0422": "T",
+        "\u043c": "m", "\u041c": "M",
+        "\u043d": "h", "\u041d": "H",
+        "\u043a": "k", "\u041a": "K",
+        # Greek lookalikes
+        "\u03b1": "a", "\u0391": "A",
+        "\u03bf": "o", "\u039f": "O",
+        "\u03c1": "p", "\u03a1": "P",
+        "\u03b5": "e", "\u0395": "E",
+        "\u03b9": "i", "\u0399": "I",
+        "\u03ba": "k", "\u039a": "K",
+        "\u03bd": "v", "\u03c4": "t",
+        "\u03c7": "x", "\u03a7": "X",
+    }
+)
 
 MAX_VERIFY_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB hard ceiling
 
-FORBIDDEN_NETWORK_TOOLS = frozenset({"curl", "wget", "ssh", "scp", "rsync"})
+FORBIDDEN_NETWORK_TOOLS = frozenset(
+    {
+        "curl",
+        "wget",
+        "ssh",
+        "scp",
+        "rsync",
+        "sftp",
+        "ftp",
+        "telnet",
+        "nc",
+        "ncat",
+        "netcat",
+        "socat",
+        "dig",
+        "nslookup",
+        "ping",
+        "whois",
+        "gh",
+        "aws",
+        "gcloud",
+        "kubectl",
+        "docker",
+    }
+)
+FORBIDDEN_PYTHON_MODULES = frozenset(
+    {
+        "pip",
+        "ensurepip",
+        "http",
+        "urllib",
+        "ftplib",
+        "smtplib",
+        "telnetlib",
+        "poplib",
+        "imaplib",
+        "xmlrpc",
+        "webbrowser",
+        "venv",
+        "socketserver",
+        "pipenv",
+        "setuptools",
+        "easy_install",
+    }
+)
+FORBIDDEN_NODE_FLAGS = frozenset(
+    {
+        "-e",
+        "--eval",
+        "-p",
+        "--print",
+        "-r",
+        "--require",
+        "--import",
+        "--loader",
+        "--experimental-loader",
+        "--inspect",
+        "--inspect-brk",
+        "--inspect-wait",
+        "--env-file",
+        "--env-file-if-exists",
+    }
+)
 _FORBIDDEN_URL_RE = re.compile(
-    r"(?:https?://|wss?://|ssh://|git@|ftp://)",
+    r"(?:https?://|wss?://|ssh://|git@|git://|ftps?://|sftp://|scp://|file://|"
+    r"gopher://|ldaps?://|telnet://|https?%3a%2f%2f|wss?%3a%2f%2f|ssh%3a%2f%2f|"
+    r"ftps?%3a%2f%2f|git%3a%2f%2f|(?:^|[\s'\"(=])//[A-Za-z0-9][A-Za-z0-9.-]+\.[A-Za-z]{2,})",
     re.IGNORECASE,
 )
 _FORBIDDEN_NETWORK_TOOL_RE = re.compile(
-    r"(?:^|[\s'\"`(\[;,|&=/])(?:curl|wget|ssh|scp|rsync)(?=$|[\s'\"`)\];,|&=])",
+    r"(?:^|[\s'\"`(\[;,|&=/}$])(?:"
+    + "|".join(sorted(FORBIDDEN_NETWORK_TOOLS))
+    + r")(?:\.exe)?(?=$|[\s'\"`)\];,|&=$])",
+    re.IGNORECASE,
+)
+_FORBIDDEN_SUBSHELL_RE = re.compile(r"(?:\$\(|\$\{|`|;|&&|\|\||\|[ \t\S]|<\(|>\(|[<>\\])")
+_FORBIDDEN_ENV_ASSIGN_RE = re.compile(
+    r"(?:^|[\s'\"])(?:https?_proxy|all_proxy|ftp_proxy|no_proxy|node_options|"
+    r"pythonstartup|ld_preload|ld_library_path|dyld_insert_libraries|bash_env|"
+    r"git_ssh(?:_command)?|pip_(?:extra_)?index_url|npm_config_registry)=",
     re.IGNORECASE,
 )
 _FORBIDDEN_PACKAGE_INSTALL_RE = re.compile(
-    r"(?:\bpip3?\b(?:[\s'\",\[\]]+--?[A-Za-z0-9._=-]+)*[\s'\",\[\]]+\b(?:install|download|wheel)\b"
-    r"|\b(?:npm|pnpm|yarn)\b(?:[\s'\",\[\]]+--?[A-Za-z0-9._=-]+)*[\s'\",\[\]]+\b(?:install|i|ci|add|publish|update)\b"
-    r"|\bnpx\b)",
+    r"(?:\bpip3?\b(?:\.[A-Za-z0-9_]+)?(?:[\s'\",\[\]]+--?[A-Za-z0-9._=-]+)*[\s'\",\[\]]+\b(?:install|download|wheel)\b"
+    r"|\b(?:pipx|uv)\b(?:[\s'\",\[\]]+--?[A-Za-z0-9._=-]+)*[\s'\",\[\]]+\b(?:install|pip|run|add|sync|upgrade)\b"
+    r"|\b(?:npm|pnpm|yarn|bun)\b(?:[\s'\",\[\]]+--?[A-Za-z0-9._=-]+)*[\s'\",\[\]]+\b(?:install|i|ci|add|publish|update|upgrade)\b"
+    r"|\b(?:npx|bunx|ensurepip|easy_install)\b)",
     re.IGNORECASE,
 )
 _DESTRUCTIVE_GIT_SUBCOMMANDS = frozenset(
@@ -109,6 +212,8 @@ _DESTRUCTIVE_GIT_SUBCOMMANDS = frozenset(
         "push",
         "pull",
         "fetch",
+        "clone",
+        "init",
         "merge",
         "rebase",
         "cherry-pick",
@@ -120,12 +225,18 @@ _DESTRUCTIVE_GIT_SUBCOMMANDS = frozenset(
         "restore",
         "branch",
         "tag",
+        "remote",
+        "submodule",
+        "config",
+        "worktree",
+        "update-ref",
+        "filter-branch",
+        "notes",
+        "replace",
     }
 )
-_FORBIDDEN_GIT_MUTATION_RE = re.compile(
-    r"\bgit\b(?:[\s'\",\[\]]+(?:-[A-Za-z0-9._=-]+|[^\s'\",\[\];|&]+)){0,4}?[\s'\",\[\]]+\b(?:"
-    + "|".join(sorted(_DESTRUCTIVE_GIT_SUBCOMMANDS))
-    + r")\b",
+_FORBIDDEN_GIT_PLUMBING_RE = re.compile(
+    r"\bgit[-_](?:push|pull|fetch|clone|reset|clean|checkout|commit|merge|rebase|receive-pack|upload-pack)\b",
     re.IGNORECASE,
 )
 
@@ -157,8 +268,38 @@ REQUIRED_SUMMARY_COUNT_FIELDS = frozenset(
         "exit_code",
     }
 )
+REQUIRED_BUNDLE_FIELDS = frozenset(
+    {
+        "bundle_id",
+        "branch",
+        "merge_order",
+        "domain",
+        "verified_head_sha",
+        "label",
+        "checked_out",
+        "status",
+        "counts",
+        "checks",
+    }
+)
+REQUIRED_BUNDLE_COUNT_FIELDS = frozenset({"total", "passed", "failed", "skipped", "dry_run"})
+REQUIRED_CHECK_FIELDS = frozenset(
+    {
+        "id",
+        "label",
+        "scope",
+        "argv",
+        "command",
+        "required",
+        "status",
+        "returncode",
+        "reason",
+    }
+)
+REQUIRED_WARNING_FIELDS = frozenset({"code", "branch", "message"})
 ALLOWED_OVERALL_STATUSES = frozenset({"PASS", "WARN", "FAIL"})
 ALLOWED_BUNDLE_STATUSES = frozenset({"DRY_RUN_VALID", "PASS", "FAIL", "SKIPPED"})
+ALLOWED_CHECK_STATUSES = frozenset({"dry_run", "pass", "fail", "skipped"})
 ALLOWED_RUN_MODES = frozenset({"dry-run", "execute"})
 
 
@@ -169,7 +310,13 @@ def _check_spec(
     argv: Sequence[str],
     required: bool = True,
 ) -> Dict[str, Any]:
-    argv_list = [str(part) for part in argv]
+    if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or len(argv) == 0:
+        raise ValueError(f"{check_id}: 'argv' must be a non-empty sequence of strings")
+    argv_list: List[str] = []
+    for idx, part in enumerate(argv):
+        if not isinstance(part, str):
+            raise ValueError(f"{check_id}: argv[{idx}] must be a string (got {type(part).__name__})")
+        argv_list.append(part)
     return {
         "id": check_id,
         "label": label,
@@ -186,8 +333,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalworld-site-20261222",
         "merge_order": 1,
         "domain": "literary",
-        "verified_head_sha": "ae3e6339",
-        "label": "GoalWorld Site, Living Canon v7.1, Bilingual EN/ES SEO & Press-Kit/Kit 10366763 Parity",
+        "verified_head_sha": "8486c215",
+        "label": "GoalWorld Site, Living Canon v7.1, Hardened Bilingual EN/ES SEO & Press-Kit/Kit 10366763 Parity",
         "checks": (
             _check_spec(
                 "site-build",
@@ -221,13 +368,13 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "gate-site-ci",
-                "Run unified GoalWorld site CI gate (--strict)",
+                "Run unified GoalWorld site CI gate (4/4 strict CI gates PASS)",
                 "ci_gate",
                 ("python3", "goalworld_site/tools/site_ci_runner.py", "--strict"),
             ),
             _check_spec(
                 "tests-site-unit",
-                "Run GoalWorld Site, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (218 tests)",
+                "Run GoalWorld Site, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (219 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -264,12 +411,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "da351103",
-        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack & Canon/Disclosure Integrity",
+        "verified_head_sha": "f8ee3eec",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack & Homoglyph/Finite-JSON/Symlink Integrity",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline unit tests (125 tests)",
+                "Run Neural Wars Film Pipeline unit tests (130 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -437,73 +584,168 @@ def validate_branch_name(value: Any, label: str = "branch") -> str:
     return value
 
 
+def _fold_command_text(text: str) -> str:
+    """Fold NFKC, strip NFD combining marks/format chars, and map homoglyphs for guard checks."""
+    decomposed = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", text))
+    stripped = "".join(
+        ch
+        for ch in decomposed
+        if unicodedata.category(ch) not in ("Cf", "Mn") and ch not in _INVISIBLE_FILLER_CHARS
+    )
+    return stripped.translate(_CONFUSABLE_CHAR_MAP)
+
+
+def _has_destructive_git_sequence(folded_text: str) -> bool:
+    """Detect ``git`` followed by any destructive/network subcommand regardless of flag count."""
+    if _FORBIDDEN_GIT_PLUMBING_RE.search(folded_text):
+        return True
+    words = [w.lower() for w in re.findall(r"[A-Za-z0-9._-]+", folded_text)]
+    for idx, word in enumerate(words):
+        if word == "git":
+            if any(later in _DESTRUCTIVE_GIT_SUBCOMMANDS for later in words[idx + 1 :]):
+                return True
+    return False
+
+
 def _validate_command_argv(argv: Any, scope_label: str) -> List[str]:
     """Validate an argv sequence fail-closed for offline, non-destructive execution."""
     if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or len(argv) == 0:
         raise ValueError(f"{scope_label}: 'argv' must be a non-empty sequence of strings")
 
     norm_argv: List[str] = []
+    folded_tokens: List[str] = []
     for idx, token in enumerate(argv):
-        if not isinstance(token, str) or not token or "\x00" in token or "\n" in token or "\r" in token:
+        if not isinstance(token, str) or not token or not token.strip():
             raise ValueError(f"{scope_label}: invalid argv[{idx}] token {token!r}")
+        if token != token.strip():
+            raise ValueError(f"{scope_label}: surrounding whitespace in argv[{idx}] token {token!r}")
+        if "\x00" in token or "\n" in token or "\r" in token:
+            raise ValueError(f"{scope_label}: control newline/NUL in argv[{idx}] token {token!r}")
         if any(
             unicodedata.category(ch) in ("Cc", "Cf") or ch in _INVISIBLE_FILLER_CHARS
             for ch in token
         ):
             raise ValueError(f"{scope_label}: control/invisible char in argv[{idx}]")
         norm_argv.append(token)
+        folded_tokens.append(_fold_command_text(token))
 
     joined_cmd = " ".join(norm_argv)
-    normalized_cmd = unicodedata.normalize("NFKC", joined_cmd)
-    basenames = [Path(unicodedata.normalize("NFKC", tok)).name.lower() for tok in norm_argv]
+    folded_cmd = " ".join(folded_tokens)
+    basenames = [Path(tok).name.lower() for tok in folded_tokens]
 
-    # 1. External URLs (http://, https://, ws://, wss://, ssh://, ftp://, git@)
-    if _FORBIDDEN_URL_RE.search(joined_cmd) or _FORBIDDEN_URL_RE.search(normalized_cmd):
+    # 1. Subshell, command-substitution, pipeline/redirection & inline env-override evasion
+    for idx, (raw_tok, fold_tok) in enumerate(zip(norm_argv, folded_tokens)):
+        if _FORBIDDEN_SUBSHELL_RE.search(raw_tok) or _FORBIDDEN_SUBSHELL_RE.search(fold_tok):
+            raise ValueError(f"{scope_label}: forbidden shell/subshell metacharacter in argv[{idx}]")
+        if _FORBIDDEN_ENV_ASSIGN_RE.search(raw_tok) or _FORBIDDEN_ENV_ASSIGN_RE.search(fold_tok):
+            raise ValueError(f"{scope_label}: forbidden environment-override token in argv[{idx}]")
+
+    # 2. External URLs (http://, https://, ws://, wss://, ssh://, ftp://, git://, file://, //host, %3A%2F%2F)
+    if _FORBIDDEN_URL_RE.search(joined_cmd) or _FORBIDDEN_URL_RE.search(folded_cmd):
         raise ValueError(f"{scope_label}: forbidden external URL or remote scheme in command spec")
 
-    # 2. Network tools (curl, wget, ssh, scp, rsync)
+    # 3. Network tools (curl, wget, ssh, scp, rsync, nc, etc.)
     for base in basenames:
-        if base in FORBIDDEN_NETWORK_TOOLS:
+        base_no_ext = base[:-4] if base.endswith(".exe") else base
+        if base_no_ext in FORBIDDEN_NETWORK_TOOLS:
             raise ValueError(f"{scope_label}: forbidden network tool {base!r} in command spec")
-    if _FORBIDDEN_NETWORK_TOOL_RE.search(joined_cmd) or _FORBIDDEN_NETWORK_TOOL_RE.search(normalized_cmd):
+    if _FORBIDDEN_NETWORK_TOOL_RE.search(joined_cmd) or _FORBIDDEN_NETWORK_TOOL_RE.search(folded_cmd):
         raise ValueError(f"{scope_label}: forbidden network tool reference in command spec")
 
-    # 3. Package installs (npm install, pip install, etc.)
-    if _FORBIDDEN_PACKAGE_INSTALL_RE.search(joined_cmd) or _FORBIDDEN_PACKAGE_INSTALL_RE.search(normalized_cmd):
+    # 4. Package installs (npm install, pip install, uv/pipx, ensurepip, etc.)
+    if _FORBIDDEN_PACKAGE_INSTALL_RE.search(joined_cmd) or _FORBIDDEN_PACKAGE_INSTALL_RE.search(folded_cmd):
         raise ValueError(f"{scope_label}: forbidden package install operation in command spec")
     for idx, base in enumerate(basenames):
-        if base in ("pip", "pip3"):
+        if base in ("pip", "pip3") or base.startswith(("pip.", "pip3.")):
             if any(
-                unicodedata.normalize("NFKC", tok).lower() in ("install", "download", "wheel")
-                for tok in norm_argv[idx + 1 :]
+                tok.lower() in ("install", "download", "wheel")
+                for tok in folded_tokens[idx + 1 :]
             ):
                 raise ValueError(f"{scope_label}: forbidden pip package install in command spec")
-        elif base in ("npm", "pnpm", "yarn"):
+        elif base in ("npm", "pnpm", "yarn", "bun"):
             if any(
-                unicodedata.normalize("NFKC", tok).lower()
-                in ("install", "i", "ci", "add", "publish", "update")
-                for tok in norm_argv[idx + 1 :]
+                tok.lower() in ("install", "i", "ci", "add", "publish", "update", "upgrade")
+                for tok in folded_tokens[idx + 1 :]
             ):
                 raise ValueError(f"{scope_label}: forbidden {base} package install in command spec")
 
-    # 4. Mutating / destructive git subcommands (push, checkout, reset, clean, commit, etc.)
+    # 5. Mutating / destructive / network git subcommands (arbitrary flag count & plumbing)
     if any(base == "git" for base in basenames):
-        for tok in norm_argv:
-            tok_low = unicodedata.normalize("NFKC", tok).lower()
-            if tok_low in _DESTRUCTIVE_GIT_SUBCOMMANDS:
-                raise ValueError(
-                    f"{scope_label}: forbidden destructive git operation {tok!r}"
-                )
-    if _FORBIDDEN_GIT_MUTATION_RE.search(joined_cmd) or _FORBIDDEN_GIT_MUTATION_RE.search(normalized_cmd):
+        for tok in folded_tokens:
+            if tok.lower() in _DESTRUCTIVE_GIT_SUBCOMMANDS:
+                raise ValueError(f"{scope_label}: forbidden destructive git operation {tok!r}")
+    if _has_destructive_git_sequence(joined_cmd) or _has_destructive_git_sequence(folded_cmd):
         raise ValueError(f"{scope_label}: forbidden destructive git operation in command spec")
 
-    # 5. Executable allowlist (strictly offline python3, node, test)
+    # 6. Executable allowlist (strictly offline lowercase python3, node, test)
     executable = norm_argv[0]
     if executable not in ALLOWED_EXECUTABLES:
         raise ValueError(
             f"{scope_label}: disallowed executable {executable!r} "
             f"(allowed: {sorted(ALLOWED_EXECUTABLES)})"
         )
+
+    # 7. Runtime flag & module hardening (block inline eval/code flags & network/installer modules)
+    if executable == "python3":
+        expect_module = False
+        for idx, tok in enumerate(folded_tokens[1:], start=1):
+            tok_low = tok.lower()
+            if tok == "--":
+                break
+            if expect_module:
+                mod_root = tok_low.split(".", 1)[0]
+                if mod_root in FORBIDDEN_PYTHON_MODULES:
+                    raise ValueError(
+                        f"{scope_label}: forbidden python3 -m module {norm_argv[idx]!r}"
+                    )
+                expect_module = False
+                continue
+            if tok == "-":
+                raise ValueError(f"{scope_label}: forbidden python3 stdin execution '-'")
+            if tok_low == "-m":
+                expect_module = True
+                continue
+            if tok_low.startswith("-m") and len(tok_low) > 2:
+                mod_root = tok_low[2:].split(".", 1)[0]
+                if mod_root in FORBIDDEN_PYTHON_MODULES:
+                    raise ValueError(
+                        f"{scope_label}: forbidden attached python3 module flag {norm_argv[idx]!r}"
+                    )
+                continue
+            if tok_low == "-c" or tok_low.startswith("-c"):
+                raise ValueError(f"{scope_label}: forbidden inline python3 -c execution")
+            if tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+                short_flags = tok_low[1:]
+                if "c" in short_flags:
+                    raise ValueError(
+                        f"{scope_label}: forbidden combined python3 inline-code flag {norm_argv[idx]!r}"
+                    )
+                if "m" in short_flags:
+                    m_pos = short_flags.index("m")
+                    attached_mod = short_flags[m_pos + 1 :]
+                    if attached_mod:
+                        if attached_mod.split(".", 1)[0] in FORBIDDEN_PYTHON_MODULES:
+                            raise ValueError(
+                                f"{scope_label}: forbidden python3 module flag {norm_argv[idx]!r}"
+                            )
+                    else:
+                        expect_module = True
+            if not tok.startswith("-"):
+                break
+        if expect_module:
+            raise ValueError(f"{scope_label}: python3 -m requires a module name")
+    elif executable == "node":
+        for idx, tok in enumerate(folded_tokens[1:], start=1):
+            tok_low = tok.lower()
+            if tok == "--":
+                break
+            if tok == "-":
+                raise ValueError(f"{scope_label}: forbidden node stdin execution '-'")
+            flag_head = tok_low.split("=", 1)[0]
+            if flag_head in FORBIDDEN_NODE_FLAGS:
+                raise ValueError(f"{scope_label}: forbidden node flag {norm_argv[idx]!r}")
+            if not tok.startswith("-"):
+                break
 
     return norm_argv
 
@@ -661,35 +903,46 @@ def validate_verification_matrix(
 # ---------------------------------------------------------------------------
 
 
-def _split_safe_output_components(target_path: Path, label: str) -> Tuple[bool, Tuple[str, ...], str]:
+def _split_safe_output_components(
+    target_path: Union[Path, str],
+    label: str,
+) -> Tuple[bool, Tuple[str, ...], str, Path]:
+    if not isinstance(target_path, (Path, str)):
+        raise ValueError(f"Output path for {label} must be a path or string")
     raw = str(target_path)
     if not raw or not raw.strip():
         raise ValueError(f"Output path for {label} must not be empty")
-    if "\x00" in raw:
-        raise ValueError(f"Output path for {label} contains NUL byte")
+    if "\x00" in raw or "\n" in raw or "\r" in raw:
+        raise ValueError(f"Output path for {label} contains forbidden control byte")
     if raw.endswith("/") or (os.sep and raw.endswith(os.sep)):
-        raise ValueError(f"Refusing directory path for {label}: {target_path}")
+        raise ValueError(f"Refusing directory path for {label}: {raw}")
+    if raw in (".", "..") or raw.endswith(("/.", "/..")):
+        raise ValueError(f"Refusing directory/traversal leaf for {label}: {raw}")
 
-    parts = target_path.parts
+    path_obj = Path(raw)
+    parts = path_obj.parts
     if not parts:
-        raise ValueError(f"Output path for {label} has no path components: {target_path}")
+        raise ValueError(f"Output path for {label} has no path components: {raw}")
 
-    is_abs = target_path.is_absolute()
+    is_abs = path_obj.is_absolute()
     rel_parts = parts[1:] if is_abs else parts
     if not rel_parts:
-        raise ValueError(f"Refusing root/empty path for {label}: {target_path}")
+        raise ValueError(f"Refusing root/empty path for {label}: {raw}")
 
     target_name = rel_parts[-1]
     if target_name in ("", ".", ".."):
-        raise ValueError(f"Refusing directory/traversal leaf for {label}: {target_path}")
+        raise ValueError(f"Refusing directory/traversal leaf for {label}: {raw}")
 
-    return is_abs, rel_parts[:-1], target_name
+    return is_abs, rel_parts[:-1], target_name, path_obj
 
 
-def assert_no_symlink_in_target_or_parent(target_path: Path, label: str = "--out-json") -> None:
+def assert_no_symlink_in_target_or_parent(
+    target_path: Union[Path, str],
+    label: str = "--out-json",
+) -> None:
     """Reject symlinks (live or dangling), ancestor symlink escapes, and non-regular files."""
-    is_abs, parent_parts, target_name = _split_safe_output_components(target_path, label)
-    cur = Path(target_path.anchor) if is_abs else Path(".")
+    is_abs, parent_parts, target_name, path_obj = _split_safe_output_components(target_path, label)
+    cur = Path(path_obj.anchor) if is_abs else Path(".")
 
     missing_ancestor_seen = False
     for idx, part in enumerate(parent_parts):
@@ -756,7 +1009,11 @@ def _assert_dir_fd_target_safe(parent_fd: int, target_name: str, target_path: Pa
         raise ValueError(f"Refusing non-regular file for {label}: {target_path}")
 
 
-def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-json") -> None:
+def safe_atomic_write_text(
+    target_path: Union[Path, str],
+    content: str,
+    label: str = "--out-json",
+) -> None:
     """Atomically write UTF-8 text via ``O_DIRECTORY | O_NOFOLLOW`` traversal + temp + ``os.replace``.
 
     Guarantees:
@@ -771,9 +1028,9 @@ def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-
       - Any error cleans up the temp file so no partial/orphan file remains.
     """
     assert_no_symlink_in_target_or_parent(target_path, label)
-    is_abs, parent_parts, target_name = _split_safe_output_components(target_path, label)
+    is_abs, parent_parts, target_name, path_obj = _split_safe_output_components(target_path, label)
 
-    base_dir = target_path.anchor if is_abs else "."
+    base_dir = path_obj.anchor if is_abs else "."
     open_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     nofollow_dir_flags = open_dir_flags | getattr(os, "O_NOFOLLOW", 0)
 
@@ -825,7 +1082,7 @@ def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-
             os.close(cur_fd)
             cur_fd = next_fd
 
-        _assert_dir_fd_target_safe(cur_fd, target_name, target_path, label)
+        _assert_dir_fd_target_safe(cur_fd, target_name, path_obj, label)
 
         tmp_flags = (
             os.O_WRONLY
@@ -833,8 +1090,9 @@ def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-
             | os.O_EXCL
             | getattr(os, "O_NOFOLLOW", 0)
         )
+        tmp_prefix = target_name[:120]
         for _ in range(16):
-            candidate = f".{target_name}.tmp.{secrets.token_hex(8)}"
+            candidate = f".{tmp_prefix}.tmp.{secrets.token_hex(8)}"
             try:
                 tmp_fd = os.open(candidate, tmp_flags, 0o600, dir_fd=cur_fd)
                 tmp_name = candidate
@@ -860,9 +1118,13 @@ def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-
             os.fsync(fh.fileno())
             os.fchmod(fh.fileno(), 0o644)
 
-        _assert_dir_fd_target_safe(cur_fd, target_name, target_path, label)
+        _assert_dir_fd_target_safe(cur_fd, target_name, path_obj, label)
         os.replace(tmp_name, target_name, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
         replaced = True
+        try:
+            os.fsync(cur_fd)
+        except OSError:
+            pass
     finally:
         if tmp_fd >= 0:
             os.close(tmp_fd)
@@ -876,18 +1138,22 @@ def safe_atomic_write_text(target_path: Path, content: str, label: str = "--out-
 
 
 def safe_read_bytes_no_symlink(
-    target_path: Path,
+    target_path: Union[Path, str],
     label: str = "--verify-json",
     max_bytes: int = MAX_VERIFY_JSON_BYTES,
 ) -> bytes:
     """Read a regular file strictly refusing symlinks, parent symlink escapes, directories, and oversized files."""
     assert_no_symlink_in_target_or_parent(target_path, label)
-    is_abs, parent_parts, target_name = _split_safe_output_components(target_path, label)
+    is_abs, parent_parts, target_name, path_obj = _split_safe_output_components(target_path, label)
 
-    base_dir = target_path.anchor if is_abs else "."
+    base_dir = path_obj.anchor if is_abs else "."
     open_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     nofollow_dir_flags = open_dir_flags | getattr(os, "O_NOFOLLOW", 0)
-    nofollow_file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    nofollow_file_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
 
     cur_fd = -1
     file_fd = -1
@@ -919,7 +1185,7 @@ def safe_read_bytes_no_symlink(
             os.close(cur_fd)
             cur_fd = next_fd
 
-        _assert_dir_fd_target_safe(cur_fd, target_name, target_path, label)
+        _assert_dir_fd_target_safe(cur_fd, target_name, path_obj, label)
 
         try:
             file_fd = os.open(target_name, nofollow_file_flags, dir_fd=cur_fd)
@@ -969,9 +1235,31 @@ def safe_read_bytes_no_symlink(
 # ---------------------------------------------------------------------------
 
 
+def _assert_finite_json_values(obj: Any, path: str = "$") -> None:
+    """Recursively reject non-finite floats (NaN, Infinity, -Infinity)."""
+    if isinstance(obj, float):
+        if not math.isfinite(obj):
+            raise ValueError(f"Non-finite float value {obj!r} at {path} is forbidden")
+        return
+    if isinstance(obj, Mapping):
+        for key, val in obj.items():
+            _assert_finite_json_values(val, f"{path}.{key}")
+        return
+    if isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            _assert_finite_json_values(item, f"{path}[{idx}]")
+
+
 def canonical_json_bytes(obj: Any) -> bytes:
-    """Serialize ``obj`` into canonical deterministic UTF-8 JSON bytes."""
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    """Serialize ``obj`` into canonical deterministic RFC 8259 UTF-8 JSON bytes (forbids NaN/Infinity)."""
+    _assert_finite_json_values(obj)
+    return json.dumps(
+        obj,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
 
 
 def compute_integrity_sha256(payload: Mapping[str, Any]) -> str:
@@ -1006,7 +1294,7 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
 
     Returns ``(verification_report, exit_code)`` where ``exit_code == 0`` if
     every required field is valid and the digest matches, or ``1`` if tampered,
-    corrupt, or missing required fields.
+    corrupt, non-finite, or missing required fields.
     """
     errors: List[str] = []
     if not isinstance(payload, Mapping):
@@ -1024,9 +1312,17 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
             1,
         )
 
+    try:
+        _assert_finite_json_values(payload)
+    except ValueError as exc:
+        errors.append(str(exc))
+
     missing_top = sorted(REQUIRED_SUMMARY_TOP_FIELDS - set(payload.keys()))
     if missing_top:
         errors.append(f"missing required top-level field(s): {', '.join(missing_top)}")
+    extra_top = sorted(set(payload.keys()) - REQUIRED_SUMMARY_TOP_FIELDS)
+    if extra_top:
+        errors.append(f"unexpected top-level field(s): {', '.join(extra_top)}")
 
     schema_version = payload.get("schema_version")
     if "schema_version" in payload:
@@ -1069,34 +1365,190 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
 
     warnings = payload.get("warnings")
     if "warnings" in payload:
-        if not isinstance(warnings, list) or not all(isinstance(w, Mapping) for w in warnings):
+        if not isinstance(warnings, list):
             errors.append("field 'warnings' must be a list of objects")
+        else:
+            for w_idx, warning in enumerate(warnings):
+                if not isinstance(warning, Mapping):
+                    errors.append(f"warnings[{w_idx}] must be an object")
+                    continue
+                missing_w = sorted(REQUIRED_WARNING_FIELDS - set(warning.keys()))
+                if missing_w:
+                    errors.append(
+                        f"warnings[{w_idx}] missing required field(s): {', '.join(missing_w)}"
+                    )
+                for w_key in sorted(REQUIRED_WARNING_FIELDS):
+                    if w_key in warning and (
+                        not isinstance(warning[w_key], str) or not warning[w_key].strip()
+                    ):
+                        errors.append(f"warnings[{w_idx}].{w_key} must be a non-empty string")
+
+    computed_checks_total = 0
+    computed_checks_passed = 0
+    computed_checks_failed = 0
+    computed_checks_skipped = 0
+    computed_checks_dry_run = 0
+    bundles_structurally_countable = True
 
     bundles = payload.get("bundles")
     if "bundles" in payload:
         if not isinstance(bundles, list) or len(bundles) == 0:
             errors.append("field 'bundles' must be a non-empty list")
+            bundles_structurally_countable = False
         else:
+            seen_bundle_ids: set[str] = set()
+            seen_branches: set[str] = set()
+            seen_orders: set[int] = set()
             for idx, bundle in enumerate(bundles):
                 if not isinstance(bundle, Mapping):
                     errors.append(f"bundles[{idx}] must be an object")
+                    bundles_structurally_countable = False
                     continue
+                missing_b = sorted(REQUIRED_BUNDLE_FIELDS - set(bundle.keys()))
+                if missing_b:
+                    errors.append(
+                        f"bundles[{idx}] missing required field(s): {', '.join(missing_b)}"
+                    )
                 b_id = bundle.get("bundle_id")
                 if not isinstance(b_id, str) or not _VALID_ID_RE.fullmatch(b_id):
                     errors.append(f"bundles[{idx}].bundle_id is missing or invalid")
+                elif b_id in seen_bundle_ids:
+                    errors.append(f"bundles[{idx}].bundle_id is duplicated: {b_id!r}")
+                else:
+                    seen_bundle_ids.add(b_id)
+
+                b_branch = bundle.get("branch")
                 try:
-                    validate_branch_name(bundle.get("branch"), label=f"bundles[{idx}].branch")
+                    validate_branch_name(b_branch, label=f"bundles[{idx}].branch")
+                    if b_branch in seen_branches:
+                        errors.append(f"bundles[{idx}].branch is duplicated: {b_branch!r}")
+                    else:
+                        seen_branches.add(b_branch)
                 except ValueError as exc:
                     errors.append(str(exc))
+
                 m_order = bundle.get("merge_order")
                 if not isinstance(m_order, int) or isinstance(m_order, bool) or m_order < 1:
                     errors.append(f"bundles[{idx}].merge_order must be a positive integer")
+                elif m_order in seen_orders:
+                    errors.append(f"bundles[{idx}].merge_order is duplicated: {m_order}")
+                else:
+                    seen_orders.add(m_order)
+
+                b_domain = bundle.get("domain")
+                if "domain" in bundle and (
+                    not isinstance(b_domain, str) or not _VALID_ID_RE.fullmatch(b_domain)
+                ):
+                    errors.append(f"bundles[{idx}].domain is invalid: {b_domain!r}")
+
+                b_sha = bundle.get("verified_head_sha")
+                if "verified_head_sha" in bundle and b_sha is not None:
+                    if not isinstance(b_sha, str) or not _VALID_SHA_RE.fullmatch(b_sha):
+                        errors.append(f"bundles[{idx}].verified_head_sha is invalid: {b_sha!r}")
+
+                b_label = bundle.get("label")
+                if "label" in bundle and (not isinstance(b_label, str) or not b_label.strip()):
+                    errors.append(f"bundles[{idx}].label must be a non-empty string")
+
+                b_checked_out = bundle.get("checked_out")
+                if "checked_out" in bundle and b_checked_out is not None and not isinstance(b_checked_out, bool):
+                    errors.append(f"bundles[{idx}].checked_out must be null or a boolean")
+
                 b_status = bundle.get("status")
                 if not isinstance(b_status, str) or b_status not in ALLOWED_BUNDLE_STATUSES:
                     errors.append(f"bundles[{idx}].status is invalid: {b_status!r}")
+
                 b_checks = bundle.get("checks")
-                if not isinstance(b_checks, list) or not all(isinstance(c, Mapping) for c in b_checks):
-                    errors.append(f"bundles[{idx}].checks must be a list of objects")
+                b_passed = 0
+                b_failed = 0
+                b_skipped = 0
+                b_dry_run = 0
+                if not isinstance(b_checks, list) or len(b_checks) == 0:
+                    errors.append(f"bundles[{idx}].checks must be a non-empty list of objects")
+                    bundles_structurally_countable = False
+                else:
+                    for c_idx, check in enumerate(b_checks):
+                        if not isinstance(check, Mapping):
+                            errors.append(f"bundles[{idx}].checks[{c_idx}] must be an object")
+                            bundles_structurally_countable = False
+                            continue
+                        missing_c = sorted(REQUIRED_CHECK_FIELDS - set(check.keys()))
+                        if missing_c:
+                            errors.append(
+                                f"bundles[{idx}].checks[{c_idx}] missing required field(s): {', '.join(missing_c)}"
+                            )
+                        c_id = check.get("id")
+                        if "id" in check and (not isinstance(c_id, str) or not _VALID_ID_RE.fullmatch(c_id)):
+                            errors.append(f"bundles[{idx}].checks[{c_idx}].id is invalid")
+                        c_scope = check.get("scope")
+                        if "scope" in check and (
+                            not isinstance(c_scope, str) or c_scope not in ALLOWED_SCOPES
+                        ):
+                            errors.append(f"bundles[{idx}].checks[{c_idx}].scope is invalid")
+                        c_required = check.get("required")
+                        if "required" in check and not isinstance(c_required, bool):
+                            errors.append(f"bundles[{idx}].checks[{c_idx}].required must be a boolean")
+                        c_status = check.get("status")
+                        if "status" in check:
+                            if not isinstance(c_status, str) or c_status not in ALLOWED_CHECK_STATUSES:
+                                errors.append(
+                                    f"bundles[{idx}].checks[{c_idx}].status is invalid: {c_status!r}"
+                                )
+                            else:
+                                computed_checks_total += 1
+                                if c_status == "pass":
+                                    b_passed += 1
+                                    computed_checks_passed += 1
+                                elif c_status == "fail":
+                                    b_failed += 1
+                                    computed_checks_failed += 1
+                                elif c_status == "skipped":
+                                    b_skipped += 1
+                                    computed_checks_skipped += 1
+                                elif c_status == "dry_run":
+                                    b_dry_run += 1
+                                    computed_checks_dry_run += 1
+                        if "argv" in check:
+                            try:
+                                norm_argv = _validate_command_argv(
+                                    check.get("argv"),
+                                    scope_label=f"bundles[{idx}].checks[{c_idx}]",
+                                )
+                                if "command" in check and check.get("command") != " ".join(norm_argv):
+                                    errors.append(
+                                        f"bundles[{idx}].checks[{c_idx}].command does not match argv"
+                                    )
+                            except ValueError as exc:
+                                errors.append(str(exc))
+
+                b_counts = bundle.get("counts")
+                if "counts" in bundle:
+                    if not isinstance(b_counts, Mapping):
+                        errors.append(f"bundles[{idx}].counts must be an object")
+                    else:
+                        missing_bc = sorted(REQUIRED_BUNDLE_COUNT_FIELDS - set(b_counts.keys()))
+                        if missing_bc:
+                            errors.append(
+                                f"bundles[{idx}].counts missing required field(s): {', '.join(missing_bc)}"
+                            )
+                        for cf in sorted(REQUIRED_BUNDLE_COUNT_FIELDS):
+                            if cf in b_counts:
+                                cv = b_counts[cf]
+                                if not isinstance(cv, int) or isinstance(cv, bool) or cv < 0:
+                                    errors.append(
+                                        f"bundles[{idx}].counts.{cf} must be a non-negative integer"
+                                    )
+                        if isinstance(b_checks, list) and not missing_bc:
+                            if (
+                                b_counts["total"] != len(b_checks)
+                                or b_counts["passed"] != b_passed
+                                or b_counts["failed"] != b_failed
+                                or b_counts["skipped"] != b_skipped
+                                or b_counts["dry_run"] != b_dry_run
+                            ):
+                                errors.append(
+                                    f"bundles[{idx}].counts does not match actual check statuses"
+                                )
 
     summary = payload.get("summary")
     selected_bundles: Optional[int] = None
@@ -1107,6 +1559,9 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
             missing_counts = sorted(REQUIRED_SUMMARY_COUNT_FIELDS - set(summary.keys()))
             if missing_counts:
                 errors.append(f"missing required summary field(s): {', '.join(missing_counts)}")
+            extra_counts = sorted(set(summary.keys()) - REQUIRED_SUMMARY_COUNT_FIELDS)
+            if extra_counts:
+                errors.append(f"unexpected summary field(s): {', '.join(extra_counts)}")
             for count_field in sorted(REQUIRED_SUMMARY_COUNT_FIELDS):
                 if count_field in summary:
                     val = summary[count_field]
@@ -1129,13 +1584,46 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
                 errors.append(
                     f"summary.warnings_count ({summary['warnings_count']}) does not match len(warnings) ({len(warnings)})"
                 )
+            if bundles_structurally_countable and not missing_counts:
+                if (
+                    summary["checks_total"] != computed_checks_total
+                    or summary["checks_passed"] != computed_checks_passed
+                    or summary["checks_failed"] != computed_checks_failed
+                    or summary["checks_skipped"] != computed_checks_skipped
+                    or summary["checks_dry_run"] != computed_checks_dry_run
+                ):
+                    errors.append("summary check counts do not match aggregate bundle check statuses")
+                expected_overall = (
+                    "FAIL"
+                    if computed_checks_failed > 0
+                    else (
+                        ("FAIL" if strict_flag else "WARN")
+                        if isinstance(warnings, list) and len(warnings) > 0
+                        else "PASS"
+                    )
+                )
+                expected_exit = 1 if expected_overall == "FAIL" else 0
+                if isinstance(strict_flag, bool) and overall_status in ALLOWED_OVERALL_STATUSES:
+                    if overall_status != expected_overall:
+                        errors.append(
+                            f"overall_status ({overall_status!r}) inconsistent with check/warning counts (expected {expected_overall!r})"
+                        )
+                    if summary["exit_code"] != expected_exit:
+                        errors.append(
+                            f"summary.exit_code ({summary['exit_code']}) inconsistent with overall_status ({expected_exit})"
+                        )
 
-    expected_sha = compute_integrity_sha256(payload)
+    expected_sha: Optional[str] = None
+    try:
+        expected_sha = compute_integrity_sha256(payload)
+    except (TypeError, ValueError) as exc:
+        errors.append(f"cannot compute canonical integrity_sha256: {exc}")
+
     claimed_sha = payload.get("integrity_sha256")
     if not isinstance(claimed_sha, str) or not _VALID_SHA256_HEX_RE.fullmatch(claimed_sha):
         if "integrity_sha256" in payload:
             errors.append("field 'integrity_sha256' must be a 64-char lowercase hex SHA-256 digest")
-    elif not hmac.compare_digest(claimed_sha, expected_sha):
+    elif expected_sha is not None and not hmac.compare_digest(claimed_sha, expected_sha):
         errors.append(
             f"integrity_sha256 mismatch (claimed={claimed_sha}, computed={expected_sha})"
         )
@@ -1156,7 +1644,7 @@ def verify_json_summary(payload: Any) -> Tuple[Dict[str, Any], int]:
     )
 
 
-def verify_json_file(target_path: Path) -> Tuple[Dict[str, Any], int]:
+def verify_json_file(target_path: Union[Path, str]) -> Tuple[Dict[str, Any], int]:
     """Safely read and verify a previously emitted JSON summary file.
 
     Raises ``ValueError`` on symlink refusal, parent symlink escapes, missing
@@ -1245,17 +1733,35 @@ def default_command_runner(
 ) -> Tuple[int, Optional[str]]:
     """Run an allowlisted offline command without shell; return (returncode, failure_reason)."""
     norm_argv = _validate_command_argv(argv, scope_label="runtime")
-    depth = int(os.environ.get(_RECURSION_ENV_VAR, "0") or "0")
-    if depth >= MAX_RECURSION_DEPTH:
+    raw_depth = os.environ.get(_RECURSION_ENV_VAR, "0")
+    try:
+        depth = int(raw_depth or "0")
+    except ValueError:
+        return 1, "invalid_recursion_depth"
+    if depth < 0 or depth >= MAX_RECURSION_DEPTH:
         return 1, "recursion_depth_exceeded"
 
-    env = dict(os.environ)
+    stripped_env_keys = frozenset(
+        {
+            "no_proxy",
+            "node_options",
+            "pythonstartup",
+            "git_ssh",
+            "git_ssh_command",
+            "pip_index_url",
+            "pip_extra_index_url",
+            "npm_config_registry",
+        }
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.lower().endswith("_proxy") and k.lower() not in stripped_env_keys
+    }
     env[_RECURSION_ENV_VAR] = str(depth + 1)
     env["GOALWORLD_OFFLINE"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["NO_COLOR"] = "1"
-    for proxy_var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy"):
-        env.pop(proxy_var, None)
 
     exec_argv = _resolve_exec_argv(norm_argv)
     try:
@@ -1570,16 +2076,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 2
 
-        verify_path = Path(args.verify_json)
+        verify_raw = args.verify_json
         try:
-            report, verify_rc = verify_json_file(verify_path)
+            report, verify_rc = verify_json_file(verify_raw)
         except (OSError, ValueError) as exc:
             sys.stderr.write(f"[verify_all_bundles] ERROR: {exc}\n")
             return 2
 
         if verify_rc == 0:
             sys.stdout.write(
-                f"[verify_all_bundles] VERIFY_OK — path={verify_path} "
+                f"[verify_all_bundles] VERIFY_OK — path={verify_raw} "
                 f"schema_version={report['schema_version']} mode={report['mode']} "
                 f"overall_status={report['overall_status']} "
                 f"bundles={report['selected_bundles']} "
@@ -1595,14 +2101,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stderr.write("[verify_all_bundles] ERROR: --timeout must be between 1 and 3600 seconds\n")
         return 2
 
-    out_json_path: Optional[Path] = None
+    out_json_raw: Optional[str] = None
     if args.out_json is not None:
         if not args.out_json.strip():
             sys.stderr.write("[verify_all_bundles] ERROR: --out-json path must not be empty\n")
             return 2
-        out_json_path = Path(args.out_json)
+        out_json_raw = args.out_json
         try:
-            assert_no_symlink_in_target_or_parent(out_json_path, "--out-json")
+            assert_no_symlink_in_target_or_parent(out_json_raw, "--out-json")
         except ValueError as exc:
             sys.stderr.write(f"[verify_all_bundles] ERROR: {exc}\n")
             return 2
@@ -1618,10 +2124,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stderr.write(f"[verify_all_bundles] ERROR: {exc}\n")
         return 2
 
-    json_text = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-    if out_json_path is not None:
+    json_text = (
+        json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
+    )
+    if out_json_raw is not None:
         try:
-            safe_atomic_write_text(out_json_path, json_text, "--out-json")
+            safe_atomic_write_text(out_json_raw, json_text, "--out-json")
         except (OSError, ValueError) as exc:
             sys.stderr.write(f"[verify_all_bundles] ERROR: {exc}\n")
             return 2
