@@ -10,6 +10,9 @@
 // must stay reachable (whitelist drift = user-facing 404s), and unknown paths
 // must return a genuine HTTP 404 with the static 404 page instead of the old
 // soft-200 home shell (which made every typo/stale link a duplicate of `/`).
+// Also guards the share/structured-data surface: per-route og:image cards
+// (public/og/*.jpg, 1200x630) and the per-route JSON-LD graph (honest copy
+// only — the invention guard forbids date/commercial keys).
 //
 // Usage: node scripts/check-route-meta.mjs   (needs dist/ from `npm run build`)
 import { readFileSync, existsSync } from 'node:fs';
@@ -157,6 +160,138 @@ for (const r of meta.routes) {
   check(body === refBody.slice(refBody.indexOf('<body')), `shell body == SPA bootstrap (${r.path})`);
 }
 
+// ── 6b. Per-route share cards (public/og/*.jpg + og:image wiring) ───────
+// A shared link must unfurl with its own art: every route's og:image /
+// twitter:image point at its own 1200x630 card, alt text is present and
+// English, and the committed card matches the route table.
+function jpegSize(buf) {
+  // Minimal JPEG SOF parser (SOF0-SOF15 minus DHT/JPG/DAC markers).
+  let pos = 2;
+  while (pos + 9 < buf.length) {
+    if (buf[pos] !== 0xff) {
+      pos += 1;
+      continue;
+    }
+    const marker = buf[pos + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { height: buf.readUInt16BE(pos + 5), width: buf.readUInt16BE(pos + 7) };
+    }
+    pos += 2 + buf.readUInt16BE(pos + 2);
+  }
+  return null;
+}
+
+for (const r of meta.routes) {
+  const canonical = r.path === '/' ? `${meta.siteUrl}/` : `${meta.siteUrl}${r.path}`;
+  check(/^\/og\/[a-z]+\.jpg$/.test(r.ogImage || ''), `ogImage path shape (${r.path}: ${r.ogImage})`);
+  check(typeof r.ogImageAlt === 'string' && r.ogImageAlt.length > 0, `ogImageAlt set (${r.path})`);
+  check(!spanishChars.test(r.ogImageAlt || ''), `ogImageAlt English-only (${r.path})`);
+  const ogSrc = path.join(webappRoot, 'public', r.ogImage || '');
+  const ogDist = path.join(distDir, r.ogImage || '');
+  if (existsSync(ogSrc)) {
+    const buf = readFileSync(ogSrc);
+    const size = jpegSize(buf);
+    check(!!size && size.width === 1200 && size.height === 630, `og card is 1200x630 (${r.ogImage}: ${size ? `${size.width}x${size.height}` : 'unreadable'})`);
+    check(buf.length < 300_000, `og card < 300 KB (${r.ogImage}: ${buf.length} B)`);
+  } else {
+    check(false, `og card committed at public${r.ogImage}`);
+  }
+  check(existsSync(ogDist), `og card copied to dist${r.ogImage}`);
+  const file = r.path === '/' ? path.join(distDir, 'index.html') : path.join(distDir, `${r.path.replace(/^\//, '')}.html`);
+  const html = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  check(html.includes(`<meta property="og:image" content="${meta.siteUrl}${r.ogImage}" />`), `shell og:image (${r.path})`);
+  check(html.includes(`<meta property="og:image:alt" content="${r.ogImageAlt}" />`), `shell og:image:alt (${r.path})`);
+  check(html.includes(`<meta name="twitter:image" content="${meta.siteUrl}${r.ogImage}" />`), `shell twitter:image (${r.path})`);
+  check(html.includes(`<meta name="twitter:image:alt" content="${r.ogImageAlt}" />`), `shell twitter:image:alt (${r.path})`);
+  check(html.includes('<meta property="og:image:width" content="1200" />'), `shell og:image:width (${r.path})`);
+  check(html.includes('<meta property="og:image:height" content="630" />'), `shell og:image:height (${r.path})`);
+  check(!html.includes('goalworld.fun/assets/img/og-image.jpg'), `shell no longer points at the shared home card (${r.path})`);
+}
+const homeMeta = meta.routes.find((x) => x.path === '/');
+check(indexSource.includes(`<meta property="og:image" content="${meta.siteUrl}${homeMeta.ogImage}" />`), 'index.html source og:image == table home card');
+
+// ── 6c. JSON-LD structured data ─────────────────────────────────────────
+// Every shell carries one honest schema.org graph (WebSite + the route's page
+// node; /reader adds the Book). Invention guard: no date or commercial keys
+// may appear in any graph — dates, prices and store claims are not verified.
+const FORBIDDEN_KEYS = ['datePublished', 'dateCreated', 'dateModified', 'startDate', 'endDate', 'productionCompany', 'numberOfPages', 'offers', 'price', 'isbn'];
+function collectKeys(obj, out) {
+  if (Array.isArray(obj)) {
+    for (const v of obj) collectKeys(v, out);
+  } else if (obj && typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      out.push(k);
+      collectKeys(v, out);
+    }
+  }
+}
+function collectStrings(obj, out) {
+  if (typeof obj === 'string') {
+    out.push(obj);
+  } else if (Array.isArray(obj)) {
+    for (const v of obj) collectStrings(v, out);
+  } else if (obj && typeof obj === 'object') {
+    for (const v of Object.values(obj)) collectStrings(v, out);
+  }
+}
+
+let booksSeen = 0;
+for (const r of meta.routes) {
+  const canonical = r.path === '/' ? `${meta.siteUrl}/` : `${meta.siteUrl}${r.path}`;
+  const file = r.path === '/' ? path.join(distDir, 'index.html') : path.join(distDir, `${r.path.replace(/^\//, '')}.html`);
+  const html = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const openTag = '<script type="application/ld+json">';
+  const openCount = html.split(openTag).length - 1;
+  const closeTag = '</' + 'script>';
+  check(openCount === 1, `exactly one JSON-LD block (${r.path}: ${openCount})`);
+  let graph = null;
+  try {
+    const raw = html.split(openTag)[1].split(closeTag)[0];
+    const parsed = JSON.parse(raw);
+    check(parsed['@context'] === 'https://schema.org', `JSON-LD @context (${r.path})`);
+    graph = parsed['@graph'];
+    check(Array.isArray(graph), `JSON-LD @graph is an array (${r.path})`);
+  } catch (e) {
+    check(false, `JSON-LD parses (${r.path}: ${e.message})`);
+  }
+  if (!Array.isArray(graph)) continue;
+
+  const website = graph.find((n) => n['@type'] === 'WebSite');
+  check(!!website && website['@id'] === `${meta.siteUrl}/#website`, `WebSite node @id (${r.path})`);
+  check(!!website && website.url === `${meta.siteUrl}/`, `WebSite node url (${r.path})`);
+  const page = graph.find((n) => n['@id'] === `${canonical}#webpage`);
+  check(!!page, `page node @id (${r.path})`);
+  if (page) {
+    check(page['@type'] === (r.schemaType || 'WebPage'), `page node @type (${r.path}: ${page['@type']})`);
+    check(page.url === canonical && page.name === r.title && page.description === r.description, `page node copy == route table (${r.path})`);
+    check(page.inLanguage === 'en', `page node inLanguage (${r.path})`);
+    check(page.isPartOf && page.isPartOf['@id'] === `${meta.siteUrl}/#website`, `page node isPartOf website (${r.path})`);
+    check(page.primaryImageOfPage === `${meta.siteUrl}${r.ogImage}`, `page node primaryImageOfPage (${r.path})`);
+  }
+  const book = graph.find((n) => n['@type'] === 'Book');
+  if (r.path === '/reader') {
+    check(!!book && book['@id'] === `${canonical}#book`, 'Book node on /reader');
+    if (book) {
+      booksSeen += 1;
+      check(book.name === 'Fractured Code', 'Book name is Fractured Code');
+      check(book.author && book.author.name === 'Nico Pez', 'Book author is the pen name Nico Pez');
+      check(book.isPartOfSeries && book.isPartOfSeries.name === 'The Neural Wars', 'Book series is The Neural Wars');
+      check(page && page.mainEntity && page.mainEntity['@id'] === book['@id'], '/reader page mainEntity links the Book');
+    }
+  } else {
+    check(!book, `no Book node outside /reader (${r.path})`);
+  }
+
+  const keys = [];
+  collectKeys(graph, keys);
+  const bad = keys.filter((k) => FORBIDDEN_KEYS.includes(k) || /^date/i.test(k));
+  check(bad.length === 0, `no invented date/commercial keys (${r.path}${bad.length ? `: ${bad.join(',')}` : ''})`);
+  const strings = [];
+  collectStrings(graph, strings);
+  check(!spanishChars.test(strings.join(' ')), `JSON-LD copy English-only (${r.path})`);
+}
+check(booksSeen === 1, `exactly one Book node across the site (${booksSeen})`);
+
 // ── 7. Runtime: production-equivalent routing serves the right shell ────
 const server = createDistServer();
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -208,6 +343,12 @@ for (const r of meta.routes) {
     const { status, body } = await fetchPath(p);
     check(status === 200 && body.includes('<div id="root">'), `GET ${p} -> SPA shell (whitelist rewrite)`);
   }
+}
+// Share cards must serve as real JPEGs (unfetchers/scraper bots 404 on HTML).
+for (const r of meta.routes) {
+  const res = await fetch(base + r.ogImage);
+  const ct = res.headers.get('content-type') || '';
+  check(res.status === 200 && ct.includes('image/jpeg'), `GET ${r.ogImage} -> 200 image/jpeg (${res.status} ${ct})`);
 }
 server.close();
 

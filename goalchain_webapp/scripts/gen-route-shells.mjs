@@ -118,7 +118,76 @@ function buildShell(entry) {
       entry.path,
     );
   }
+
+  // Per-route share card (public/og/<route>.jpg, 1200x630) + alt text, so a
+  // shared /reader or /presskit link unfurls with its own art instead of the
+  // generic home card.
+  html = replaceTag(
+    html,
+    '<meta property="og:image" content="[^"]*"\\s*/>',
+    `<meta property="og:image" content="${meta.siteUrl}${entry.ogImage}" />\n    <meta property="og:image:alt" content="${entry.ogImageAlt}" />`,
+    'og:image',
+    entry.path,
+  );
+  html = replaceTag(
+    html,
+    '<meta name="twitter:image" content="[^"]*"\\s*/>',
+    `<meta name="twitter:image" content="${meta.siteUrl}${entry.ogImage}" />\n    <meta name="twitter:image:alt" content="${entry.ogImageAlt}" />`,
+    'twitter:image',
+    entry.path,
+  );
+
+  // JSON-LD structured data (WebSite + this route's page node). Copy lives in
+  // routeMeta.json — honest fields only, never invented dates or figures.
+  html = replaceTag(
+    html,
+    '</head>',
+    `    ${jsonLdTag(entry)}\n  </head>`,
+    '</head>',
+    entry.path,
+  );
   return html;
+}
+
+function jsonLdTag(entry) {
+  const canonical =
+    entry.path === '/' ? `${meta.siteUrl}/` : `${meta.siteUrl}${entry.path}`;
+  const graph = [
+    {
+      '@type': 'WebSite',
+      '@id': `${meta.siteUrl}/#website`,
+      name: 'GoalWorld Play',
+      url: `${meta.siteUrl}/`,
+      inLanguage: 'en',
+      publisher: {
+        '@type': 'Organization',
+        name: 'GoalWorld',
+        url: 'https://goalworld.fun',
+      },
+    },
+    {
+      '@type': entry.schemaType || 'WebPage',
+      '@id': `${canonical}#webpage`,
+      url: canonical,
+      name: entry.title,
+      description: entry.description,
+      inLanguage: 'en',
+      isPartOf: { '@id': `${meta.siteUrl}/#website` },
+      primaryImageOfPage: `${meta.siteUrl}${entry.ogImage}`,
+    },
+  ];
+  if (entry.mainEntity) {
+    graph.push({
+      '@id': `${canonical}#book`,
+      ...entry.mainEntity,
+      url: canonical,
+      image: `${meta.siteUrl}${entry.ogImage}`,
+    });
+    graph[1].mainEntity = { '@id': `${canonical}#book` };
+  }
+  const jsonLd = { '@context': 'https://schema.org', '@graph': graph };
+  // Escape `<` so the JSON can never terminate the script element early.
+  return `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>`;
 }
 
 const written = [];
@@ -154,6 +223,15 @@ for (const entry of meta.routes) {
   }
   if (!html.includes(`<title>${entry.title}</title>`)) {
     fail(`title missing for ${entry.path}`);
+  }
+  if (!html.includes(`content="${meta.siteUrl}${entry.ogImage}"`)) {
+    fail(`og:image missing for ${entry.path}`);
+  }
+  if (!html.includes(`content="${entry.ogImageAlt}"`)) {
+    fail(`og:image:alt missing for ${entry.path}`);
+  }
+  if (!html.includes('<script type="application/ld+json">')) {
+    fail(`JSON-LD missing for ${entry.path}`);
   }
 }
 

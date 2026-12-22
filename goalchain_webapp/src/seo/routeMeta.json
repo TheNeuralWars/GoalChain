@@ -5,37 +5,73 @@
     {
       "path": "/",
       "title": "GoalWorld Play — Football Manager on Solana Devnet",
-      "description": "Build your club, pick your squad and predict matchday results in GoalWorld Play — a playable football-manager demo on Solana Devnet. No real funds."
+      "description": "Build your club, pick your squad and predict matchday results in GoalWorld Play — a playable football-manager demo on Solana Devnet. No real funds.",
+      "ogImage": "/og/home.jpg",
+      "ogImageAlt": "Neo-Citania skyline at night with the GoalWorld Play wordmark",
+      "schemaType": "WebPage"
     },
     {
       "path": "/estadio",
       "title": "Stadium Portal — fixtures & matchday predictions | GoalWorld Play",
-      "description": "Fixtures, live AI commentary and matchday predictions — the GoalWorld Play football demo on Solana Devnet. No real funds."
+      "description": "Fixtures, live AI commentary and matchday predictions — the GoalWorld Play football demo on Solana Devnet. No real funds.",
+      "ogImage": "/og/estadio.jpg",
+      "ogImageAlt": "A floodlit night stadium with the GoalWorld Play wordmark",
+      "schemaType": "WebPage"
     },
     {
       "path": "/club",
       "title": "My Club & Manager — squad and roster | GoalWorld Play",
-      "description": "Register your Genesis Manager, manage your squad and player cards — the GoalWorld Play football-manager demo on Solana Devnet. No real funds."
+      "description": "Register your Genesis Manager, manage your squad and player cards — the GoalWorld Play football-manager demo on Solana Devnet. No real funds.",
+      "ogImage": "/og/club.jpg",
+      "ogImageAlt": "A Genesis Squad player card beside the GoalWorld Play wordmark",
+      "schemaType": "WebPage"
     },
     {
       "path": "/coleccion",
       "title": "Genesis Squad gallery — player cards | GoalWorld Play",
-      "description": "Browse your Genesis Squad player-card gallery — the GoalWorld Play football-manager demo on Solana Devnet. No real funds."
+      "description": "Browse your Genesis Squad player-card gallery — the GoalWorld Play football-manager demo on Solana Devnet. No real funds.",
+      "ogImage": "/og/coleccion.jpg",
+      "ogImageAlt": "Two Genesis Squad player cards beside the GoalWorld Play wordmark",
+      "schemaType": "CollectionPage"
     },
     {
       "path": "/dashboard",
       "title": "Manager dashboard — squad & fixtures | GoalWorld Play",
-      "description": "Manage your Genesis Squad and follow fixtures and matchday results — the GoalWorld Play demo on Solana Devnet. No real funds."
+      "description": "Manage your Genesis Squad and follow fixtures and matchday results — the GoalWorld Play demo on Solana Devnet. No real funds.",
+      "ogImage": "/og/dashboard.jpg",
+      "ogImageAlt": "The Kuiper Monolith in deep space with the GoalWorld Play wordmark",
+      "schemaType": "WebPage"
     },
     {
       "path": "/reader",
       "title": "Read Fractured Code free — The Neural Wars | GoalWorld Play",
-      "description": "Read Fractured Code — Book 1 of The Neural Wars — free in your browser. A biopunk techno-thriller about grief, memory and control."
+      "description": "Read Fractured Code — Book 1 of The Neural Wars — free in your browser. A biopunk techno-thriller about grief, memory and control.",
+      "ogImage": "/og/reader.jpg",
+      "ogImageAlt": "The Fractured Code book cover beside the GoalWorld Play wordmark",
+      "schemaType": "WebPage",
+      "mainEntity": {
+        "@type": "Book",
+        "name": "Fractured Code",
+        "author": {
+          "@type": "Person",
+          "name": "Nico Pez"
+        },
+        "isPartOfSeries": {
+          "@type": "BookSeries",
+          "name": "The Neural Wars"
+        },
+        "description": "Fractured Code — Book 1 of The Neural Wars by Nico Pez. A biopunk techno-thriller about grief, memory and control.",
+        "inLanguage": "en",
+        "bookFormat": "https://schema.org/EBook"
+      }
     },
     {
       "path": "/presskit",
       "title": "Clipper & Creator Kit — logos, art & clips | GoalWorld Play",
-      "description": "Logos, character art, keyframes and video loops from The Neural Wars — download the clipper & creator kit on GoalWorld Play."
+      "description": "Logos, character art, keyframes and video loops from The Neural Wars — download the clipper & creator kit on GoalWorld Play.",
+      "ogImage": "/og/presskit.jpg",
+      "ogImageAlt": "Core Pulse keyframe art from The Neural Wars with the GoalWorld Play wordmark",
+      "schemaType": "CollectionPage"
     }
   ]
 }
