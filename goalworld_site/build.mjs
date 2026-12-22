@@ -34,7 +34,7 @@ const ORIGIN = "https://goalworld.fun";
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
 const NAV_KEYS = ["BOOK", "UNIVERSE", "READER", "DOSSIER", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
-const LITERARY_SLUGS = new Set(["book", "universe", "reader", "dossier", "press"]);
+const LITERARY_SLUGS = new Set(["book", "es/book", "universe", "reader", "dossier", "press"]);
 
 function parsePage(file) {
   const raw = readFileSync(file, "utf8");
@@ -68,7 +68,7 @@ function loadLiveRenderer() {
   return mod.exports;
 }
 
-const LITERARY_PULSE_SLUGS = new Set(["book", "universe", "press", "reader", "dossier", "cinema"]);
+const LITERARY_PULSE_SLUGS = new Set(["book", "es/book", "universe", "press", "reader", "dossier", "cinema"]);
 
 function prerenderLive(body, feed, R, slug = "") {
   let out = body.replace(/<span data-live-updated[^>]*>[^<]*<\/span>/g, `<span data-live-updated>${R.esc(feed.updated || "")}</span>`);
@@ -177,6 +177,7 @@ function extractFaqs(body) {
 
 function buildJsonLd(slug, canonical, meta, body) {
   if (slug === "404") return "";
+  const pageLang = meta.lang || "en";
   const graph = [
     {
       "@type": "WebPage",
@@ -184,10 +185,29 @@ function buildJsonLd(slug, canonical, meta, body) {
       url: canonical,
       name: meta.title,
       description: meta.description,
-      inLanguage: "en",
+      inLanguage: pageLang,
       isPartOf: { "@id": SITE_ID },
     },
   ];
+  if (slug === "es/book") {
+    graph.push({
+      "@type": "Book",
+      "@id": `${canonical}#book`,
+      url: canonical,
+      name: "Las Guerras Neuronales: Código Fracturado",
+      alternateName: "Código Fracturado",
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+      publisher: { "@id": ORG_ID },
+      isPartOf: { "@type": "BookSeries", name: "Las Guerras Neuronales", position: 1, url: `${ORIGIN}/about.html#books` },
+      position: 1,
+      bookEdition: "Edición Oficial (v7.1)",
+      bookFormat: "https://schema.org/EBook",
+      inLanguage: "es",
+      genre: ["Ciencia Ficción", "Biopunk", "Techno-Thriller"],
+      image: `${ORIGIN}/assets/img/cover-fractured-code.webp`,
+      description: meta.description,
+    });
+  }
   if (slug === "index") {
     graph.push({
       "@type": "WebSite",
@@ -334,10 +354,12 @@ function build() {
   const universeR = universeCanon ? loadUniverseRenderer() : null;
 
   const sitemap = [];
+  const builtCanonicalFiles = [];
   for (const { meta, body } of pages) {
     const slug = meta.slug;
     const isHome = slug === "index";
-    const isReaderSurface = slug === "book" || slug === "universe";
+    const pageLang = meta.lang || "en";
+    const ogLocale = meta.ogLocale || (pageLang === "es" ? "es_419" : "en_US");
     const canonical = isHome ? `${ORIGIN}/` : `${ORIGIN}/${slug}.html`;
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
@@ -351,6 +373,9 @@ function build() {
     if (slug === "book") {
       stickyCta =
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
+    } else if (slug === "es/book") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#waitlist">Lista de espera 2027</a><a class="btn btn-secondary" href="/reader.html">Leer Cap. 1 (EN)</a></div>';
     } else if (slug === "universe") {
       stickyCta =
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
@@ -367,9 +392,15 @@ function build() {
     const ogImageAlt =
       slug === "universe"
         ? "The Neural Wars Universe Atlas &amp; Timeline — GoalWorld Story &amp; Cinema Studio."
+        : slug === "es/book"
+        ? "Las Guerras Neuronales: Código Fracturado por Nico Pez — GoalWorld Story &amp; Cinema Studio."
         : isLiterary
         ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
         : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
+    const hreflangLinks =
+      slug === "book" || slug === "es/book"
+        ? `\n    <link rel="alternate" hreflang="en" href="${ORIGIN}/book.html" />\n    <link rel="alternate" hreflang="es" href="${ORIGIN}/es/book.html" />\n    <link rel="alternate" hreflang="x-default" href="${ORIGIN}/book.html" />`
+        : "";
     const extraHeadLinks = isLiterary
       ? ""
       : '\n    <link rel="ard" href="/.well-known/ard.json" type="application/ai-catalog+json" />\n    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" type="application/ai-catalog+json" />';
@@ -384,9 +415,12 @@ function build() {
       ? ""
       : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
     const html = fill(layout, {
+      LANG: pageLang,
+      OG_LOCALE: ogLocale,
       TITLE: meta.title,
       DESC: meta.description,
       CANONICAL: canonical,
+      HREFLANG_LINKS: hreflangLinks,
       OG_IMAGE_ALT: ogImageAlt,
       EXTRA_HEAD_LINKS: extraHeadLinks,
       PAGE_SCRIPTS: pageScripts,
@@ -400,14 +434,17 @@ function build() {
       ...nav,
     });
 
-    const outFile = join(DIST, `${slug}.html`);
+    const outRel = `${slug}.html`;
+    const outFile = join(DIST, outRel);
+    mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, html);
+    builtCanonicalFiles.push(outRel);
     if (!isHome && slug !== "404") {
       mkdirSync(join(DIST, slug), { recursive: true });
       writeFileSync(join(DIST, slug, "index.html"), html);
     }
     if (slug !== "404") sitemap.push({ loc: canonical, priority: isHome ? "1.0" : "0.7" });
-    console.log(`  page  ${slug}.html${!isHome && slug !== "404" ? ` + ${slug}/` : ""}  (${(html.length / 1024).toFixed(1)} KB)`);
+    console.log(`  page  ${outRel}${!isHome && slug !== "404" ? ` + ${slug}/` : ""}  (${(html.length / 1024).toFixed(1)} KB)`);
   }
 
   // static files
@@ -475,8 +512,8 @@ function build() {
     console.log("  press-kit.zip  SKIPPED (python3 unavailable) — individual files still served");
   }
 
-  // sanity: no unresolved placeholders
-  for (const f of readdirSync(DIST)) {
+  // sanity: no unresolved placeholders (covers both top-level and nested canonical pages)
+  for (const f of builtCanonicalFiles) {
     if (!f.endsWith(".html")) continue;
     const html = readFileSync(join(DIST, f), "utf8");
     const left = html.match(/\{\{[A-Z_]+\}\}/g);

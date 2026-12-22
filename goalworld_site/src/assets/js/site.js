@@ -208,6 +208,12 @@
     return "";
   }
 
+  function sanitizeLang(raw) {
+    if (typeof raw !== "string") return "en";
+    var clean = raw.trim().toLowerCase().split(/[-_]/)[0];
+    return clean === "es" ? "es" : "en";
+  }
+
   function resolvePageSlug(pathname, explicitSlug) {
     var explicit = sanitizeRef(explicitSlug || "");
     if (explicit) return explicit;
@@ -215,9 +221,11 @@
     var cleanPath = pathname.split("?")[0].split("#")[0];
     cleanPath = cleanPath.replace(/\/index\.html?$/i, "").replace(/\/+$/, "");
     if (!cleanPath || cleanPath === "/") return "home";
-    var parts = cleanPath.split("/");
-    var seg = parts[parts.length - 1].replace(/\.html?$/i, "");
-    var slug = sanitizeRef(seg);
+    var parts = cleanPath.split("/").filter(Boolean);
+    if (!parts.length) return "home";
+    var last = parts[parts.length - 1].replace(/\.html?$/i, "");
+    var combined = parts.length >= 2 && parts[0].toLowerCase() === "es" ? "es-" + last : last;
+    var slug = sanitizeRef(combined);
     return slug || "home";
   }
 
@@ -232,6 +240,7 @@
   var api = {
     REF_RE: REF_RE,
     sanitizeRef: sanitizeRef,
+    sanitizeLang: sanitizeLang,
     extractRef: extractRef,
     resolvePageSlug: resolvePageSlug,
     resolveSource: resolveSource
@@ -338,11 +347,25 @@
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     if (!emailEl) return;
+    var attr = window.GWAttribution;
+    var rawLang =
+      form.getAttribute("data-waitlist-lang") ||
+      (document.documentElement && document.documentElement.lang) ||
+      "en";
+    var resolvedLang = attr && typeof attr.sanitizeLang === "function"
+      ? attr.sanitizeLang(rawLang)
+      : (String(rawLang || "").trim().toLowerCase().split(/[-_]/)[0] === "es" ? "es" : "en");
+    var isEs = resolvedLang === "es";
+
     var email = emailEl.value.trim();
     var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     if (!emailRe.test(email)) {
       emailEl.setAttribute("aria-invalid", "true");
-      setStatus("status-error", ["Please enter a valid email address before submitting."]);
+      setStatus("status-error", [
+        isEs
+          ? "Por favor, ingresa un correo electrónico válido antes de enviar."
+          : "Please enter a valid email address before submitting."
+      ]);
       emailEl.focus();
       return;
     }
@@ -354,19 +377,31 @@
     // Honest pending state while Kit Free endpoint is awaiting configuration
     if (!/^https:\/\/.+/.test(endpoint)) {
       var bookStrong = document.createElement("strong");
-      bookStrong.textContent = "goalworld.fun/book";
+      bookStrong.textContent = isEs ? "goalworld.fun/es/book" : "goalworld.fun/book";
       var xLink = makeLink("https://x.com/nicopez", "@nicopez on X", true);
-      var msg = [
-        "Waitlist signup is being finalized — your email was not submitted or stored yet. ",
-        wantsArc
-          ? "First-100 Advance Reader Copy (ARC) invitations will open as soon as the direct reader list goes live. "
-          : "Our direct Kit Free reader list is in final setup. ",
-        "Bookmark ",
-        bookStrong,
-        " or follow ",
-        xLink,
-        " so you do not miss the 2027 launch announcement."
-      ];
+      var msg = isEs
+        ? [
+            "La lista de espera está en preparación final — tu correo todavía no fue enviado ni almacenado. ",
+            wantsArc
+              ? "Las invitaciones ARC para los primeros 100 lectores se abrirán al activarse la lista directa. "
+              : "Nuestra lista directa de lectores está terminando su configuración. ",
+            "Guarda ",
+            bookStrong,
+            " o sigue a ",
+            xLink,
+            " para no perderte el lanzamiento 2027."
+          ]
+        : [
+            "Waitlist signup is being finalized — your email was not submitted or stored yet. ",
+            wantsArc
+              ? "First-100 Advance Reader Copy (ARC) invitations will open as soon as the direct reader list goes live. "
+              : "Our direct Kit Free reader list is in final setup. ",
+            "Bookmark ",
+            bookStrong,
+            " or follow ",
+            xLink,
+            " so you do not miss the 2027 launch announcement."
+          ];
       setStatus("status-pending", msg);
       return;
     }
@@ -375,7 +410,7 @@
     var origLabel = submitBtn ? submitBtn.textContent : "";
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Submitting…";
+      submitBtn.textContent = isEs ? "Enviando…" : "Submitting…";
     }
 
     var defaultSource = (
@@ -384,7 +419,6 @@
       "book-page"
     ).trim() || "book-page";
     var explicitSlug = form.getAttribute("data-page-slug") || "";
-    var attr = window.GWAttribution;
     var resolvedSource = attr
       ? attr.resolveSource(
           window.location ? window.location.search : "",
@@ -402,12 +436,20 @@
       body.append("fields[source]", resolvedSource);
     }
     body.append("fields[funnel]", "fc-v71-2027");
-    body.append("fields[lang]", "en");
+    if (resolvedLang === "en") {
+      body.append("fields[lang]", "en");
+    } else {
+      body.append("fields[lang]", resolvedLang);
+    }
     body.append("fields[arc_interest]", wantsArc ? "yes" : "no");
 
-    var okMsg = wantsArc
-      ? "Almost there — check your email to confirm your subscription. You are on the 2027 waitlist with ARC interest noted once you click the confirmation link."
-      : "Almost there — check your email to confirm your subscription. Click the confirmation link to join the 2027 waitlist.";
+    var okMsg = isEs
+      ? (wantsArc
+          ? "Casi listo: revisa tu bandeja de entrada y haz clic en el enlace de confirmación (doble opt-in). Quedarás en la lista de espera 2027 con interés ARC registrado."
+          : "Casi listo: revisa tu bandeja de entrada y haz clic en el enlace de confirmación (doble opt-in) para sumarte a la lista de espera 2027.")
+      : (wantsArc
+          ? "Almost there — check your email to confirm your subscription. You are on the 2027 waitlist with ARC interest noted once you click the confirmation link."
+          : "Almost there — check your email to confirm your subscription. Click the confirmation link to join the 2027 waitlist.");
     function done() {
       form.reset();
       setStatus("status-success", [okMsg]);
@@ -432,11 +474,17 @@
       })
       .catch(function () {
         var xFallback = makeLink("https://x.com/nicopez", "@nicopez on X", true);
-        setStatus("status-error", [
-          "We could not reach the waitlist service right now. Please try again shortly or follow ",
-          xFallback,
-          " for updates."
-        ]);
+        setStatus("status-error", isEs
+          ? [
+              "No pudimos conectar con el servicio de lista de espera en este momento. Intenta nuevamente en unos minutos o sigue a ",
+              xFallback,
+              " para novedades."
+            ]
+          : [
+              "We could not reach the waitlist service right now. Please try again shortly or follow ",
+              xFallback,
+              " for updates."
+            ]);
       })
       .finally(function () {
         if (submitBtn) {
