@@ -164,14 +164,16 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "goalworld-site": {
         "kind": "consolidated_bundle",
         "merge_order": 1,
-        "head_sha": "c9dab953",
+        "head_sha": "352d03ea",
         "pr_title": "feat(site): consolidate GoalWorld Site, Living Canon v7.1 & EN/ES Reader Wave (2026-12-22)",
         "merge_rationale": (
             "Merge #1 — establishes the locked Canon v7.1 source of truth "
             "(`canon/v7.1/canon_facts.json`), strict Living Canon Compiler, "
-            "EN/ES literary surfaces including Bilingual EN/ES Canon v7.1 Glossary & Universe "
-            "Timeline (`universe-glossary.json`, `universe-glossary.js`, semantic `<dl>`/`<ol>`, "
-            "no-JS fallback, print CSS, XSS/prototype-pollution guards) on `/universe` and "
+            "EN/ES literary surfaces including cross-account peer-review hardened Bilingual "
+            "EN/ES Canon v7.1 Glossary & Universe Timeline (`universe-glossary.json`, "
+            "`universe-glossary.js`, semantic `<dl>`/`<ol>`, XSS/HTML/script-closing escaping, "
+            "prototype-pollution & URL filter fallback, strict EN/ES key & order parity, "
+            "Canon v7.1 drift, ARIA 1.2/no-JS fallback/print CSS) on `/universe` and "
             "`/es/universe`, cross-account peer-review hardened Accessible bilingual EN/ES "
             "Canon-Safe Reader & Press FAQ (`book-faq.json`, native `<details>`/`<summary>`, "
             "print/a11y CSS) + hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 "
@@ -191,10 +193,12 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "summary": (
             "Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain "
-            "into a single verified PR (`c9dab953`) spanning 18 built pages and 12 literary surfaces: "
-            "Bilingual EN/ES Canon v7.1 Glossary & Universe Timeline (`universe-glossary.json`, "
-            "`universe-glossary.js`, semantic `<dl>`/`<ol>`, no-JS fallback, print CSS, "
-            "XSS/prototype-pollution guards) on `/universe` and `/es/universe`, "
+            "into a single verified PR (`352d03ea`) spanning 18 built pages and 12 literary surfaces: "
+            "cross-account peer-review hardened Bilingual EN/ES Canon v7.1 Glossary & Universe "
+            "Timeline (`universe-glossary.json`, `universe-glossary.js`, `build.mjs`, `site.css`, "
+            "`print-dossier.css`: semantic `<dl>`/`<ol>`, XSS/HTML/script-closing escaping, "
+            "prototype-pollution & URL filter fallback, strict EN/ES key & order parity, "
+            "Canon v7.1 drift, ARIA 1.2/no-JS fallback/print CSS) on `/universe` and `/es/universe`, "
             "cross-account peer-review hardened Accessible bilingual EN/ES Canon-Safe Reader & "
             "Press FAQ (`book-faq.json`, native `<details>`/`<summary>`, print/a11y CSS) + "
             "hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 guards on `/book` and "
@@ -222,7 +226,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "allowlist & XSS-safe deck escaping), Studio Pulse gate, strict Bilingual EN/ES "
             "SEO/hreflang/sitemap/JSON-LD parity + Press-Kit/Intent-Queue EN/ES/Kit 10366763 integrity "
             "suites, bilingual editorial parity verification, and unified strict site CI "
-            "(258 site unit tests across 4/4 strict CI gates PASS, 0 errors, 0 warnings + 13 editorial parity tests = 271 verified tests)."
+            "(262 site unit tests across 4/4 strict CI gates PASS, 0 errors, 0 warnings + 13 editorial parity tests = 275 verified tests)."
         ),
         "included_branches": (
             "feat/book-funnel-brand-sep-20261221",
@@ -244,7 +248,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 "scope": "build",
             },
             {
-                "label": "Run full GoalWorld Site & Canon unittest suite (258 tests, 4/4 strict CI gates PASS)",
+                "label": "Run full GoalWorld Site & Canon unittest suite (262 tests, 4/4 strict CI gates PASS)",
                 "command": "python3 -m unittest discover -s goalworld_site/tools/tests -v",
                 "scope": "unit_tests",
             },
@@ -255,7 +259,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 271,
+            "total": 275,
             "runner": (
                 "python3 -m unittest discover -s goalworld_site/tools/tests -v && "
                 "python3 -m unittest discover -s scripts/editorial_suite/tests -v"
@@ -279,12 +283,12 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "goalworld_site/tools/tests/test_studio_pulse_gate.py", "count": 16},
                 {"file": "goalworld_site/tools/tests/test_universe_and_health.py", "count": 13},
                 {"file": "goalworld_site/tools/tests/test_universe_canon_explorer.py", "count": 9},
-                {"file": "goalworld_site/tools/tests/test_universe_glossary_and_timeline.py", "count": 6},
+                {"file": "goalworld_site/tools/tests/test_universe_glossary_and_timeline.py", "count": 10},
                 {"file": "scripts/editorial_suite/tests/test_bilingual_parity.py", "count": 13},
             ),
         },
         "checklist": (
-            "Verified head `c9dab953`: 258 site unit tests (4/4 strict CI gates PASS, 0 errors, 0 warnings) + 13 editorial parity tests (`271` total, including Bilingual EN/ES Canon v7.1 Glossary & Universe Timeline [`universe-glossary.json`, `universe-glossary.js`, semantic `<dl>`/`<ol>`, no-JS fallback, print CSS, XSS/prototype-pollution guards on `/universe` and `/es/universe` in `test_universe_glossary_and_timeline.py` [6 tests]], cross-account peer-review hardened Accessible bilingual EN/ES Canon-Safe Reader & Press FAQ [`book-faq.json`, native `<details>`/`<summary>`, print/a11y CSS] + hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 guards on `/book` and `/es/book` built deterministically via `build.mjs` in `test_book_faq_and_jsonld.py` [9 tests], cross-account peer-review hardened Deterministic bilingual EN/ES Press-Room Machine-Readable JSON Exports [`press-pack-en.json` / `press-pack-es.json`, full array schema parity & timezone determinism] & print-ready dossier stylesheet [`print-dossier.css`, `@media print`] linked across `/press`, `/dossier`, `/book`, and `/es/book` with strict Canon v7.1 guards in `test_press_pack_export_and_print_css.py` [9 tests], cross-account peer-review hardened Bilingual EN/ES Honest '2027' Launch Milestone Roadmap & `book-quotes.js` XSS/prototype-pollution/hash deep-link/ARIA guards in `book-quotes.js` / `book.html` / `es-book.html` / `site.css` / `build.mjs` / `test_book_roadmap_and_quotes.py` [6 tests], plus cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
+            "Verified head `352d03ea`: 262 site unit tests (4/4 strict CI gates PASS, 0 errors, 0 warnings) + 13 editorial parity tests (`275` total, including cross-account peer-review hardened Bilingual EN/ES Canon v7.1 Glossary & Universe Timeline [`universe-glossary.json`, `universe-glossary.js`, `build.mjs`, `site.css`, `print-dossier.css`: semantic `<dl>`/`<ol>`, XSS/HTML/script-closing escaping, prototype-pollution & URL filter fallback, strict EN/ES key & order parity, Canon v7.1 drift, ARIA 1.2/no-JS fallback/print CSS on `/universe` and `/es/universe` in `test_universe_glossary_and_timeline.py` [10 tests, including 4 peer-review regression tests]], cross-account peer-review hardened Accessible bilingual EN/ES Canon-Safe Reader & Press FAQ [`book-faq.json`, native `<details>`/`<summary>`, print/a11y CSS] + hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 guards on `/book` and `/es/book` built deterministically via `build.mjs` in `test_book_faq_and_jsonld.py` [9 tests], cross-account peer-review hardened Deterministic bilingual EN/ES Press-Room Machine-Readable JSON Exports [`press-pack-en.json` / `press-pack-es.json`, full array schema parity & timezone determinism] & print-ready dossier stylesheet [`print-dossier.css`, `@media print`] linked across `/press`, `/dossier`, `/book`, and `/es/book` with strict Canon v7.1 guards in `test_press_pack_export_and_print_css.py` [9 tests], cross-account peer-review hardened Bilingual EN/ES Honest '2027' Launch Milestone Roadmap & `book-quotes.js` XSS/prototype-pollution/hash deep-link/ARIA guards in `book-quotes.js` / `book.html` / `es-book.html` / `site.css` / `build.mjs` / `test_book_roadmap_and_quotes.py` [6 tests], plus cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
             "Canon v7.1 locked facts verified: 15 chapters + epilogue, $0.99 launch week / $3.99 regular, Neo-Citania, 432 Hz / 528 Hz resonance.",
             "Public release window strictly `2027` only (zero exact day/month/quarter launch dates, zero unverified retailer/store names, waitlist-only Kit form 10366763).",
             "Character relationship invariant verified: Kora Vega is Mileo Chen's partner / pareja (zero Book 1 ending spoilers).",
@@ -296,7 +300,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "film-pipeline": {
         "kind": "consolidated_bundle",
         "merge_order": 2,
-        "head_sha": "97ba37e7",
+        "head_sha": "4308167e",
         "pr_title": "feat(film): consolidate Neural Wars Film Pipeline, Continuity QC & Pre-QC Review Board (2026-12-22)",
         "merge_rationale": (
             "Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual "
@@ -317,16 +321,18 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Voice-Authenticity Metadata Packs (LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across "
             "`x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing "
             "guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, "
-            "`O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), and the deterministic "
-            "`preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet exporter "
-            "(`tools/neural_wars_pipeline/storyboard_pack.py`) for 9:16 vertical reels and 16:9 trailer "
-            "cuts (beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, "
-            "Canon v7.1, `'Made with AI'` label, `human_nico`/`captions_only` zero-AI-voice guard, "
-            "and strict input safety)."
+            "`O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), and the cross-account "
+            "peer-review hardened `preqc storyboard-pack` CLI validator & JSON/Markdown director "
+            "beat-sheet exporter (`tools/neural_wars_pipeline/storyboard_pack.py`) for 9:16 vertical "
+            "reels and 16:9 trailer cuts (timing/NaN/Inf/bool-as-int, non-monotonic beat indices/"
+            "timecodes, aspect-ratio/pacing edge cases, transition/continuity cues, Canon v7.1, "
+            "explicit `'Made with AI'` label, hardened zero-AI-voice `human_nico`/`captions_only` "
+            "anti-spoofing/homoglyph guard, strict JSON depth/NUL/path safety, deterministic "
+            "JSON/Markdown, and fail-closed exit codes)."
         ),
         "summary": (
-            "Consolidates The Neural Wars visual production and offline QC pipeline (`97ba37e7`, "
-            "189 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
+            "Consolidates The Neural Wars visual production and offline QC pipeline (`4308167e`, "
+            "194 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
             "Asset-to-Reel 9:16 vertical shortform factory with 12 verified reel recipes (`FC-R01..FC-R12`) "
             "and pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, "
             "hardened `preqc review-sheet` HTML visual-drift review board (WCAG toolbar, palette swatches, "
@@ -363,12 +369,14 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` "
             "disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON "
             "depth/NUL/path safety), "
-            "the deterministic `preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet "
-            "exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into `visual_drift_preqc.py` "
-            "& `__main__.py`, `test_storyboard_pack.py` [7 tests]) for 9:16 vertical reels and 16:9 trailer "
-            "cuts (beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, "
-            "Canon v7.1, explicit `'Made with AI'` disclosure, `human_nico`/`captions_only` zero-AI-voice "
-            "guard, and strict input safety), "
+            "the cross-account peer-review hardened `preqc storyboard-pack` CLI validator & JSON/Markdown "
+            "director beat-sheet exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into "
+            "`visual_drift_preqc.py` & `__main__.py`, `test_storyboard_pack.py` [12 tests, including 5 "
+            "peer-review regression tests]) for 9:16 vertical reels and 16:9 trailer cuts (timing/NaN/Inf/"
+            "bool-as-int, non-monotonic beat indices/timecodes, aspect-ratio/pacing edge cases, transition/"
+            "continuity cues, Canon v7.1, explicit `'Made with AI'` disclosure, hardened zero-AI-voice "
+            "`human_nico`/`captions_only` anti-spoofing/homoglyph guard, strict JSON depth/NUL/path safety, "
+            "deterministic JSON/Markdown, and fail-closed exit codes), "
             "plus the Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite."
         ),
         "included_branches": (
@@ -379,7 +387,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Run full Neural Wars Film Pipeline unittest suite (189 tests)",
+                "label": "Run full Neural Wars Film Pipeline unittest suite (194 tests)",
                 "command": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
                 "scope": "unit_tests",
             },
@@ -393,7 +401,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 189,
+            "total": 194,
             "runner": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
             "suites": (
                 {"file": "tools/neural_wars_pipeline/tests/test_audio_spec.py", "count": 15},
@@ -404,13 +412,13 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "tools/neural_wars_pipeline/tests/test_qc_reviewer.py", "count": 6},
                 {"file": "tools/neural_wars_pipeline/tests/test_reel_canon_and_disclosure_gate.py", "count": 13},
                 {"file": "tools/neural_wars_pipeline/tests/test_shortform_assembler.py", "count": 20},
-                {"file": "tools/neural_wars_pipeline/tests/test_storyboard_pack.py", "count": 7},
+                {"file": "tools/neural_wars_pipeline/tests/test_storyboard_pack.py", "count": 12},
                 {"file": "tools/neural_wars_pipeline/tests/test_trailer_pack.py", "count": 11},
                 {"file": "tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py", "count": 39},
             ),
         },
         "checklist": (
-            "Verified head `97ba37e7`: 189 film-pipeline unit tests green; includes deterministic `preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_storyboard_pack.py` [7 tests] for 9:16 vertical reels and 16:9 trailer cuts: beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, Canon v7.1, explicit `'Made with AI'` label, `human_nico`/`captions_only` zero-AI-voice guard, strict input safety), cross-account peer-review hardened `preqc audio-spec` CLI (`tools/neural_wars_pipeline/audio_spec.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_audio_spec.py` [15 tests, including 6 peer-review regression tests] validating Audio Mix & Voice-Authenticity Metadata Packs: LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across `x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), cross-account peer-review hardened `preqc caption-sync` CLI (`caption_sync.py`, wired in `visual_drift_preqc.py` & `__main__.py`, `test_caption_sync.py` [13 tests] validating & normalizing bilingual EN/ES SRT/VTT tracks: monotonic timestamps, CPS/line-length, mandatory `'Made with AI'` end-card with Spanish-negation evasion defense, zero AI voiceover, Canon v7.1 homoglyph/Me-mark/ZWSP lint, `O_NONBLOCK` dir/FIFO/symlink safety), cross-account peer-review hardened `preqc trailer-pack` deterministic Teaser/Trailer Cut Readiness & Shot-Continuity Matrix CLI (`trailer_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_trailer_pack.py` [11 tests] enforcing 7 fail-closed gates: beat pacing/runtime, aspect/FPS uniformity, shot continuity, `'Made with AI'` end-card & captions with Spanish-negation evasion defense, zero-AI-voice with Armenian/Cyrillic homoglyph/Me-mark/ZWSP folding, Canon v7.1 lint, `O_NONBLOCK` dir/FIFO/symlink & strict finite JSON safety), cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/Me-mark/Spanish-negation/ZWSP/Braille filler folding, `O_NONBLOCK` dir opens & FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs, symlink/traversal refusal & 4 regression tests), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
+            "Verified head `4308167e`: 194 film-pipeline unit tests green; includes cross-account peer-review hardened `preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_storyboard_pack.py` [12 tests, including 5 peer-review regression tests] for 9:16 vertical reels and 16:9 trailer cuts: timing/NaN/Inf/bool-as-int, non-monotonic beat indices/timecodes, aspect-ratio/pacing edge cases, transition/continuity cues, Canon v7.1, explicit `'Made with AI'` label, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing/homoglyph guard, strict JSON depth/NUL/path safety, deterministic JSON/Markdown, and fail-closed exit codes), cross-account peer-review hardened `preqc audio-spec` CLI (`tools/neural_wars_pipeline/audio_spec.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_audio_spec.py` [15 tests, including 6 peer-review regression tests] validating Audio Mix & Voice-Authenticity Metadata Packs: LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across `x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), cross-account peer-review hardened `preqc caption-sync` CLI (`caption_sync.py`, wired in `visual_drift_preqc.py` & `__main__.py`, `test_caption_sync.py` [13 tests] validating & normalizing bilingual EN/ES SRT/VTT tracks: monotonic timestamps, CPS/line-length, mandatory `'Made with AI'` end-card with Spanish-negation evasion defense, zero AI voiceover, Canon v7.1 homoglyph/Me-mark/ZWSP lint, `O_NONBLOCK` dir/FIFO/symlink safety), cross-account peer-review hardened `preqc trailer-pack` deterministic Teaser/Trailer Cut Readiness & Shot-Continuity Matrix CLI (`trailer_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_trailer_pack.py` [11 tests] enforcing 7 fail-closed gates: beat pacing/runtime, aspect/FPS uniformity, shot continuity, `'Made with AI'` end-card & captions with Spanish-negation evasion defense, zero-AI-voice with Armenian/Cyrillic homoglyph/Me-mark/ZWSP folding, Canon v7.1 lint, `O_NONBLOCK` dir/FIFO/symlink & strict finite JSON safety), cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/Me-mark/Spanish-negation/ZWSP/Braille filler folding, `O_NONBLOCK` dir opens & FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs, symlink/traversal refusal & 4 regression tests), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
             "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, director packs, festival bundles, trailer packs, bilingual EN/ES SRT/VTT caption tracks, audio-spec metadata packs, and storyboard packs.",
             "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels, festival dossiers, trailer packs, caption-sync tracks, audio-spec packs, storyboard packs, and tooling).",
             "Canon v7.1 visual invariants enforced: Neo-Citania palette, Mileo Chen, Kora Vega (Mileo Chen's partner / pareja), Sierra Catalano, 432 Hz -> 528 Hz visual resonance, release window `2027` only.",
@@ -657,7 +665,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Python 3 stdlib only; zero external network calls, zero destructive git ops, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py` + `verify_all_bundles.py`, 59 ops unit tests green).",
             "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal, trailing-slash/FIFO rejection, and atomic temp+replace writes verified on `--out-md`, `--out-json`, `--verify-json`, and `--bundle-status`.",
             "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term, secret, and offline-command guards; strict finite RFC 8259 JSON (`allow_nan=False`) and fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
-            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`c9dab953`, `97ba37e7`, `fedc3b90`) + standalone ops branch (`4/4` branches, 664 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
+            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`352d03ea`, `4308167e`, `fedc3b90`) + standalone ops branch (`4/4` branches, 673 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",
