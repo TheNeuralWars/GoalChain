@@ -1,0 +1,93 @@
+# Peer-Mesh Autonomous QA Relay & Sunday 15-Minute Decision Packet (`2026-12-22`)
+
+**Branch:** `feat/agy-peer-qa-relay-20261222`
+**Origin:** Rank #6 (`Peer-Mesh Autonomous QA Relay & Sunday 15-Minute Decision Packet`) from `AGY_3ACCOUNT_SPRINT_20261221.md`
+**CLI:** `ops/hermes/peer_qa_relay.py`
+**Tests:** `ops/hermes/tests/test_peer_qa_relay.py`
+**Dependencies:** None (offline Python 3 standard library only; zero network calls, zero spend)
+**Status:** `REVIEW: approved`
+
+---
+
+## Overview
+
+`ops/hermes/peer_qa_relay.py` replaces repetitive inbox polling and unbounded decision backlogs with a deterministic, offline Peer-Mesh QA Relay and **Sunday 15-Minute Decision Packet** compiler:
+
+1. **Pending Artifact Discovery:** Recursively scans `--inbox <dir>` for Markdown files whose YAML frontmatter contains `review: pending` or `REVIEW: pending` (case-insensitive). Skips non-pending artifacts, plain Markdown without frontmatter, hidden dotfiles/directories, and symlinks (preventing directory-escape reads), and enforces a 2 MiB per-file safety limit.
+2. **Non-Author Peer Routing (`reviewer != author`):**
+   - Normalizes agent identities across casing and aliases (e.g., `Grok Bot` / `grok_bot` -> `grokbot`, `Hermes` / `hermes-vps` -> `hermes`).
+   - **Cleanly rejects self-review** (`PEER-SELF-REVIEW`) whenever the assigned reviewer resolves to the artifact's author, and fails closed when `author` metadata is missing (`PEER-MISSING-AUTHOR`).
+   - Supports multi-peer broadcast pools (e.g., `reviewer: grokbot | hermes | muse`) by filtering out the author and selecting the first eligible peer, and deterministically auto-routes unassigned artifacts via domain peer pools (`literary`, `film`, `goalchain`, `social`, `ops`, `general`).
+3. **Deterministic Preflight Gates (Blocks `REVIEW: approved` on Failure):**
+   - **Secret-Pattern Detection & Redaction (All Domains):** Detects and redacts GitHub tokens, `sk-` / `xai-` API keys, AWS access keys, Google API keys, Slack/Discord/Telegram tokens, JWTs, Bearer tokens, PEM private key blocks, URL-embedded credentials, and credential assignments across frontmatter and body. Benign template placeholders (`YOUR_API_KEY`, `REDACTED`, `<placeholder>`) do not false-positive. Every finding snippet, stderr message, Markdown packet, and JSON payload runs through defense-in-depth redaction so raw secrets never appear in logs or outputs.
+   - **Canon v7.1 Drift & Brand Separation (`domain=literary`):** Dynamically loads `canon/v7.1/canon_facts.json` (failing closed with `PREFLIGHT-CANON-UNAVAILABLE` if absent) to block chapter-count drift (`15 chapters + epilogue`), pricing drift (`$0.99` launch week / `$3.99` regular), exact launch dates (`2027` window only), unverified store/retailer names, unverified pre-order / "available now" claims, city/lore/relationship drift (`Neo-Citania`, Kora Vega as Mileo Chen's partner), synthetic AI voice claims, literary-to-crypto brand leaks, and Book 1 ending spoilers.
+   - **Solana Devnet / No-Investment Policy (`domain=goalchain`):** Enforces `brand_boundaries.goalchain_play` rules from `canon_facts.json` plus explicit Devnet checks — blocking investment, presale, mainnet-SOL, mainnet RPC/deploy, revenue-share, buyback, play-to-earn, yield/APY/APR, and financial-return language (while permitting explicit negated disclaimers such as `"zero investment, no mainnet SOL"`). Emits an advisory warning (`GOALCHAIN-MISSING-DEVNET-FRAMING`, escalated under `--strict`) if Solana/on-chain concepts appear without explicit `Devnet`, `Localnet`, or `sandbox` framing.
+4. **Sunday 15-Minute Decision Packet (`<= 5` Binary A/B Cap + Overflow Queue):**
+   - Promotes only preflight-passing, peer-routed items requiring Nico's human gate (`human_gate: true`, default). Blocked items are returned to peers (`recommended_review_state: changes_requested`) and excluded from Nico's gate; `human_gate: false` items route to a dedicated Peer-Only section without consuming Nico slots.
+   - Deterministically sorts eligible items by priority (`P0` -> `P3`), impact score (`10` -> `1`), oldest date first, and path.
+   - Strictly enforces the **<= 5 binary A/B items** cap (`--max-items` validates `1..5`; <= 3 min/item = <= 15 min budget) and explicitly queues items `#6+` into a visible **Overflow Queue (`QUEUED_NEXT_SUNDAY`)** table so nothing is silently dropped.
+
+---
+
+## CLI Usage & Exit Codes
+
+```bash
+# Scan an inbox and print the 1-page Sunday 15-Minute Decision Packet to stdout
+python3 ops/hermes/peer_qa_relay.py --inbox /path/to/inbox
+
+# Write the Markdown packet to a file and emit machine-readable redacted JSON on stdout
+python3 ops/hermes/peer_qa_relay.py \
+  --inbox /path/to/inbox \
+  --out artifacts/weekly/SUNDAY_DECISION_PACKET_20261227.md \
+  --json \
+  --strict
+
+# Override Canon v7.1 JSON path or pin deterministic date / tighter cap (1..5)
+python3 ops/hermes/peer_qa_relay.py \
+  --inbox /path/to/inbox \
+  --canon canon/v7.1/canon_facts.json \
+  --max-items 5 \
+  --date 2026-12-27 \
+  --strict
+```
+
+| Flag | Description |
+|---|---|
+| `--inbox <dir>` | Required directory of Markdown artifacts to scan for `review: pending` / `REVIEW: pending`. |
+| `--out <file>` | Optional output path for the rendered Markdown Decision Packet (creates parent directories as needed). |
+| `--canon <file>` | Optional override path to `canon/v7.1/canon_facts.json` (auto-discovered from repo root by default). |
+| `--max-items <1..5>` | Cap on binary A/B items in Nico's packet (hard-capped at `5`, default `5`). |
+| `--date <YYYY-MM-DD>` | Optional deterministic date stamp for packet headers. |
+| `--json` | Emit full redacted machine-readable JSON report to stdout. |
+| `--strict` | Escalate advisory warnings (e.g., missing explicit Devnet framing) to blocking failures (exit `1`). |
+
+| Exit Code | Meaning |
+|---|---|
+| `0` | **PASS** — 0 blocking failures (and 0 warnings under `--strict`), including graceful empty-inbox runs. |
+| `1` | **FAIL** — 1+ blocking routing/preflight failures (self-review, missing author, secret detected, Canon v7.1 drift, GoalChain policy breach), or 1+ warnings when `--strict` is set. |
+| `2` | **Usage / Path Error** — missing or non-directory `--inbox`, missing/corrupt `--canon`, directory `--out`, invalid `--max-items` (`<1` or `>5`), malformed `--date`, or invalid CLI flags. |
+
+---
+
+## Automated Test Verification (`2026-12-22`)
+
+Command executed:
+
+```bash
+python3 -m unittest discover -s ops/hermes/tests -v
+```
+
+- **Result:** `Ran 20 tests in 1.067s — OK` (**20/20 passing, 0 failures, 0 errors**)
+- **Test Breakdown (`ops/hermes/tests/test_peer_qa_relay.py`):**
+  - `TestPeerRoutingAndSelfReview` (**5 tests**): exact self-review rejection (`author == reviewer`), alias/case-normalized self-review rejection (`Grok Bot` vs `grok_bot`), missing-author fail-closed rejection, deterministic non-author auto-routing for unassigned reviewers, and multi-peer pool filtering (`grokbot | hermes | muse`).
+  - `TestFiveItemCapAndOverflowQueue` (**1 test**): 8 human-gate items across `P0..P3` and impacts `2..10` plus 1 `human_gate: false` peer-only item and 1 already-approved item — verifies exact top-5 selection & sort order, 3-item `QUEUED_NEXT_SUNDAY` overflow table, `<= 15 min` budget, and `--out` + `--json` parity.
+  - `TestDeterministicPreflightChecks` (**5 tests**): Canon v7.1 forbidden drift blocking (`domain=literary`), dynamic loading of `forbidden_store_rules` and `forbidden_exact_date_rules` from JSON, clean Canon v7.1 literary pass (`--strict`), GoalChain investment/presale/yield/revenue-share/mainnet-RPC blocking (`domain=goalchain`), and clean GoalChain Devnet pass + `--strict` missing-Devnet warning escalation.
+  - `TestSecretPatternRedaction` (**3 tests**): end-to-end detection, approval blocking, and complete redaction of 6 synthetic secret types (GitHub token, `sk-` key, AWS key, JWT, credential assignment with punctuation, URL credentials) across stdout/JSON/Markdown/stderr; PEM private-key block & Bearer redaction; zero false positives on benign placeholders.
+  - `TestEmptyInboxAndBadPaths` (**6 tests**): graceful exit `0` on empty inbox (`--strict`), graceful skip of non-pending/hidden files, literary fail-closed when `canon_facts.json` is unavailable, safe symlink ignoring inside `--inbox`, direct Markdown stdout rendering, and exit code `2` across 7 bad-path / invalid-argument cases.
+
+---
+
+## Review Gate
+
+- **Policy Compliance:** Offline, zero external dependencies, `$0` spend, zero files deleted, zero real secrets accessed, zero store names or exact launch dates, strictly scoped to feature branch `feat/agy-peer-qa-relay-20261222`.
+- **Verdict:** `REVIEW: approved`
