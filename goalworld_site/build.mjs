@@ -720,12 +720,20 @@ function loadUniverseRenderer() {
 }
 
 function safeJsonForScript(obj) {
-  return JSON.stringify(obj)
+  const raw = JSON.stringify(obj);
+  if (typeof raw !== "string") {
+    throw new Error("safeJsonForScript: cannot serialize value to JSON");
+  }
+  const escaped = raw
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
+  if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(escaped)) {
+    throw new Error("safeJsonForScript: unescaped HTML or script-breaking sequence detected");
+  }
+  return escaped;
 }
 
 function escapeHtml(value) {
@@ -737,8 +745,101 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+const BOOK_FAQ_ORIGIN = "https://goalworld.fun";
+const BOOK_FAQ_ALLOWED_LANGS = new Set(["en", "es"]);
 const BOOK_FAQ_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
-const BOOK_FAQ_FORBIDDEN_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFEFF\u0370-\u03FF\u0400-\u04FF]/;
+const BOOK_FAQ_CANONICAL_RE = /^https:\/\/goalworld\.fun\/[a-z0-9/._-]+\.html$/i;
+const BOOK_FAQ_FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const BOOK_FAQ_VOLATILE_KEYS = new Set(["generatedAt", "timestamp", "buildDate", "updated", "updatedAt"]);
+const BOOK_FAQ_TEMPLATE_TOKEN_RE = /\{\{[A-Z0-9_]+\}\}/;
+const BOOK_FAQ_FORBIDDEN_CHARS_RE =
+  /[\u0000-\u001F\u007F-\u009F\u00AD\u180E\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u0370-\u03FF\u0400-\u04FF\uFF01-\uFF5E]/;
+
+const CANON_HOMOGLYPH_MAP = Object.assign(Object.create(null), {
+  // Cyrillic uppercase
+  "\u0410": "A", "\u0412": "B", "\u0421": "C", "\u0415": "E", "\u041d": "H",
+  "\u0406": "I", "\u0408": "J", "\u041a": "K", "\u041c": "M", "\u041e": "O",
+  "\u0420": "P", "\u0405": "S", "\u0422": "T", "\u0425": "X", "\u0423": "Y",
+  // Cyrillic lowercase
+  "\u0430": "a", "\u0441": "c", "\u0435": "e", "\u0456": "i", "\u0458": "j",
+  "\u043a": "k", "\u043c": "m", "\u043e": "o", "\u0440": "p", "\u0455": "s",
+  "\u0442": "t", "\u0443": "y", "\u0445": "x",
+  // Greek uppercase & lowercase
+  "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+  "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+  "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+  "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bf": "o",
+  "\u03c1": "p", "\u03c5": "u", "\u03c7": "x",
+});
+
+function foldCanonPolicyText(raw) {
+  const normalized = String(raw)
+    .normalize("NFKC")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u180E\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF]/g, "");
+  let mapped = "";
+  for (const ch of normalized) {
+    mapped += Object.hasOwn(CANON_HOMOGLYPH_MAP, ch) ? CANON_HOMOGLYPH_MAP[ch] : ch;
+  }
+  return mapped.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+const BOOK_FAQ_FORBIDDEN_POLICY_RULES = [
+  { code: "store-amazon", re: /\bAmazon\b/i },
+  { code: "store-kindle", re: /\bKindle\b/i },
+  { code: "store-kdp", re: /\bKDP\b/i },
+  { code: "store-kobo", re: /\bKobo\b/i },
+  { code: "store-apple-books", re: /\bApple\s+Books\b|\biBooks\b/i },
+  { code: "store-barnes-noble", re: /\bBarnes\s*(?:&(?:amp;)?|and)\s*Noble\b|\bB\s*(?:&(?:amp;)?|and)\s*N\b/i },
+  { code: "store-audible", re: /\bAudible\b/i },
+  { code: "store-ingramspark", re: /\bIngramSpark\b/i },
+  { code: "store-draft2digital", re: /\bDraft2Digital\b/i },
+  { code: "store-gumroad", re: /\bGumroad\b/i },
+  { code: "store-google-play-books", re: /\bGoogle\s+Play\s+Books\b/i },
+  { code: "store-smashwords", re: /\bSmashwords\b/i },
+  { code: "store-bookshop", re: /\bBookshop(?:\.org)?\b/i },
+  { code: "store-nook", re: /\bNook\b/i },
+  { code: "store-waterstones", re: /\bWaterstones\b/i },
+  { code: "store-es-retail", re: /\b(?:Casa\s+del\s+Libro|Buscalibre|Mercado\s+Libre)\b/i },
+  { code: "claim-preorder", re: /\bpre[-\s]?orders?\b|\bpre[-\s]?ventas?\b|\bprerreservas?\b/i },
+  { code: "claim-available-now", re: /\bavailable\s+(?:now|today)\b|\bout\s+now\b|\bya\s+disponible\b|\bdisponible\s+(?:ya|ahora|hoy)\b/i },
+  {
+    code: "date-exact-2027",
+    re: /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:of\s+)?2027\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+2027\b|\b(?:\d{1,2}\s+de\s+)?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre|primavera|verano|otono|invierno)(?:\s+de(?:l)?)?\s+2027\b|\b(?:early|mid|late)[-\s]+2027\b|\b(?:principios|mediados|finales)\s+de\s+2027\b|\b2027[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?\b|\b(?:0?[1-9]|[12]\d|3[01])[-/](?:0?[1-9]|[12]\d|3[01])[-/]2027\b|\b(?:Q[1-4]|T[1-4]|H[12])\s*(?:of\s+|de\s+)?2027\b/i,
+  },
+  {
+    code: "date-stale-year",
+    re: /\b(?:releas(?:e|es|ing)|launch(?:es|ing)?|coming|publish(?:ed|ing)?|lanzamiento|estreno)[^.!?\n]{0,45}\b202[56]\b|\b202[56]\b[^.!?\n]{0,35}\b(?:release|launch|lanzamiento|estreno)\b/i,
+  },
+  {
+    code: "canon-kora-sister",
+    re: /\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}\b(?:sisters?|siblings?|hermanas?|hermanos?|hermanitas?|hermanastr[oa]s?)\b|\b(?:sisters?|siblings?|hermanas?|hermanos?|hermanitas?|hermanastr[oa]s?)\b[^.!?\n]{0,120}\bKora\b|\bMileo(?:\s+Chen)?['’]s\s+(?:(?:little|younger|older|big|twin)\s+)?(?:sister|sibling)\b|\bherman[ao](?:\s+(?:menor|mayor|pequen[ao]|gemel[ao]))?\s+de\s+Mileo\b|\bKora[\s\-_.]*Chen\b/i,
+  },
+  { code: "canon-neo-veridia", re: /\bNeo[\s\-_.]*Veridia\b/i },
+  { code: "canon-void-voice", re: /Voice\s+of\s+the\s+Void|Voz\s+del\s+Vacio/i },
+  { code: "canon-eli-roth", re: /\bEli\s+Roth\b/i },
+  {
+    code: "canon-wrong-chapters",
+    re: /\b(?:[2-9]|1[0-4]|1[6-9]|[2-9]\d|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|dieciseis|diecisiete|dieciocho|diecinueve|veinte)\s+(?:chapters?|capitulos?)\b/i,
+  },
+  { code: "canon-wrong-price", re: /[€£]\s?\d+(?:[.,]\d{1,2})?|\$\s?(?!0\.99\b|3\.99\b)\d+(?:[.,]\d{1,3})?/ },
+  {
+    code: "kit-non-allowlisted-form",
+    re: /app\.(?:kit|convertkit)\.com\/forms\/(?!10366763\b)\d+|\bkit\s+(?:form|formulario)\s*(?:#|id\s*)?(?!10366763\b)\d+\b|\bformulario\s+(?:de\s+)?kit\s*(?:#|id\s*)?(?!10366763\b)\d+\b/i,
+  },
+  {
+    code: "policy-ai-voice",
+    re: /\bAI\s+voices?\b|\bAI\s+voiceover\b|\bAI\s+narrat(?:or|ion)\b|\bsynthetic\s+voice(?:over)?\b|\bvoice\s+clon(?:e|ing)\b|\bElevenLabs\b|\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bnarracion\s+(?:de\s+|con\s+)?IA\b|\bclonacion\s+de\s+voz\b|\bTTS\b|text[-\s]to[-\s]speech|texto\s+a\s+voz/i,
+  },
+  { code: "policy-mainnet", re: /\bmainnet\b/i },
+  {
+    code: "policy-investment",
+    re: /\binvest(?:ment|ors?|ing)?\b|\binversion(?:es)?\b|\binversionistas?\b|\bfinancial\s+returns?\b|\bguaranteed\s+returns?\b|\brendimientos?\s+financieros?\b|\bretornos?\s+financieros?\b|\brevenue[-\s]?share\b|\bprofit\s+share\b|\breparto\s+de\s+ingresos\b|\bdividend\b|\byield\b|\bstaking\b|\bbuybacks?\b|\bplay[-\s]?to[-\s]?earn\b|\bROI\b|\bairdrops?\b|\bDeFi\b|\btokenomics\b/i,
+  },
+  {
+    code: "brand-literary-leak",
+    re: /\bGoal[\s\-_.]?Chain\b|\bSolana\b|\bcrypto(?:currenc(?:y|ies)|s)?\b|\bcripto(?:monedas?|activos?|divisas?|s)?\b|\btokens?\b|\bwallets?\b|\bbilleteras?\s+(?:digital(?:es)?|cripto|web\s*3|solana)\b|\bblockchain\b|\bweb\s*3\b|\bon[-\s]?chain\b|\bsmart\s+contracts?\b|\bNFTs?\b|\bMatchday\b|\bDevnet\b|\bmemecoins?\b|play\.goalworld\.fun/i,
+  },
+];
 
 function assertSafeFaqText(text, fieldPath) {
   if (typeof text !== "string" || !text.trim()) {
@@ -747,102 +848,345 @@ function assertSafeFaqText(text, fieldPath) {
   if (text !== text.trim()) {
     throw new Error(`book-faq.json: ${fieldPath} has leading or trailing whitespace`);
   }
+  if (/\s{2,}/.test(text)) {
+    throw new Error(`book-faq.json: ${fieldPath} contains consecutive whitespace`);
+  }
+  if (BOOK_FAQ_TEMPLATE_TOKEN_RE.test(text)) {
+    throw new Error(`book-faq.json: ${fieldPath} contains forbidden template placeholder syntax`);
+  }
   if (BOOK_FAQ_FORBIDDEN_CHARS_RE.test(text)) {
-    throw new Error(`book-faq.json: ${fieldPath} contains forbidden control, invisible, bidi, or homoglyph characters`);
+    throw new Error(`book-faq.json: ${fieldPath} contains forbidden control, invisible, bidi, fullwidth, or homoglyph characters`);
   }
 }
 
-function loadAndValidateBookFaq(filePath) {
-  if (!existsSync(filePath)) {
-    throw new Error(`missing required FAQ data source: ${filePath}`);
+function assertBookFaqTextClean(text, fieldPath) {
+  const folded = foldCanonPolicyText(text);
+  for (const { code, re } of BOOK_FAQ_FORBIDDEN_POLICY_RULES) {
+    const m = text.match(re) || folded.match(re);
+    if (m) {
+      throw new Error(`book-faq.json: ${fieldPath} violates Canon v7.1 policy [${code}] (${m[0]})`);
+    }
   }
-  const parsed = canonicalizeJson(JSON.parse(readFileSync(filePath, "utf8")));
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("book-faq.json: root must be a JSON object");
+}
+
+function assertExactPlainObjectKeys(obj, expectedKeys, pathLabel) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`book-faq.json: ${pathLabel} must be a plain JSON object`);
   }
-  if (parsed.schemaVersion !== "1.0.0") {
-    throw new Error(`book-faq.json: unsupported schemaVersion "${parsed.schemaVersion}" (expected "1.0.0")`);
+  const expectedSet = new Set(expectedKeys);
+  const actualKeys = Object.keys(obj);
+  for (const key of actualKeys) {
+    if (BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(key)) {
+      throw new Error(`book-faq.json: ${pathLabel} contains forbidden prototype key "${key}"`);
+    }
+    if (BOOK_FAQ_VOLATILE_KEYS.has(key)) {
+      throw new Error(`book-faq.json: ${pathLabel} contains forbidden volatile timestamp key "${key}"`);
+    }
+    if (!expectedSet.has(key)) {
+      throw new Error(`book-faq.json: ${pathLabel} contains stray/unknown field "${key}"`);
+    }
   }
-  if (String(parsed.canonVersion) !== "7.1") {
-    throw new Error(`book-faq.json: expected canonVersion "7.1" (got "${parsed.canonVersion}")`);
+  for (const reqKey of expectedKeys) {
+    if (!Object.hasOwn(obj, reqKey)) {
+      throw new Error(`book-faq.json: ${pathLabel} missing required field "${reqKey}"`);
+    }
   }
-  if (!parsed.section || !parsed.section.en || !parsed.section.es) {
-    throw new Error("book-faq.json: missing section.en or section.es metadata");
+}
+
+function parseBookFaqJsonSafe(rawText) {
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    throw new Error("book-faq.json: source JSON must be a non-empty string");
   }
+  const parsed = JSON.parse(rawText, (key, value) => {
+    if (key && BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(key)) {
+      throw new Error(`book-faq.json: forbidden prototype key "${key}"`);
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const safeObj = Object.create(null);
+      for (const k of Object.keys(value)) {
+        if (BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(k)) {
+          throw new Error(`book-faq.json: forbidden prototype key "${k}"`);
+        }
+        safeObj[k] = value[k];
+      }
+      return safeObj;
+    }
+    return value;
+  });
+  return parsed;
+}
+
+function assertBookFaqCanonCompliance(faqData) {
   for (const lang of ["en", "es"]) {
-    assertSafeFaqText(parsed.section[lang].kicker, `section.${lang}.kicker`);
-    assertSafeFaqText(parsed.section[lang].heading, `section.${lang}.heading`);
-    assertSafeFaqText(parsed.section[lang].lead, `section.${lang}.lead`);
+    const sec = faqData.section[lang];
+    assertBookFaqTextClean(sec.kicker, `section.${lang}.kicker`);
+    assertBookFaqTextClean(sec.heading, `section.${lang}.heading`);
+    assertBookFaqTextClean(sec.lead, `section.${lang}.lead`);
   }
-  if (!parsed.categories || typeof parsed.categories !== "object" || Array.isArray(parsed.categories)) {
+  for (const catKey of Object.keys(faqData.categories)) {
+    assertBookFaqTextClean(faqData.categories[catKey].en, `categories.${catKey}.en`);
+    assertBookFaqTextClean(faqData.categories[catKey].es, `categories.${catKey}.es`);
+  }
+
+  const corpora = { en: [], es: [] };
+  for (let i = 0; i < faqData.items.length; i++) {
+    const item = faqData.items[i];
+    for (const lang of ["en", "es"]) {
+      const q = item[lang].question;
+      const a = item[lang].answer;
+      assertBookFaqTextClean(q, `items[${i}].${lang}.question`);
+      assertBookFaqTextClean(a, `items[${i}].${lang}.answer`);
+      corpora[lang].push(q, a);
+    }
+  }
+
+  const enBlob = corpora.en.join("\n");
+  const esBlob = corpora.es.join("\n");
+
+  const requiredEnMarkers = [
+    "15 chapters + epilogue",
+    "2027",
+    "$0.99",
+    "$3.99",
+    "Kora Vega",
+    "Mileo Chen",
+    "Made with AI",
+    "human_nico",
+    "captions_only",
+    "10366763",
+    "double opt-in",
+    "GoalWorld",
+    "/faq.html",
+  ];
+  for (const marker of requiredEnMarkers) {
+    if (!enBlob.includes(marker)) {
+      throw new Error(`book-faq.json: EN FAQ missing required Canon v7.1 marker "${marker}"`);
+    }
+  }
+  if (!/Kora\s+Vega(?!(?:[^.!?\n]{0,60}\b(?:not|never|no\s+longer)\b[^.!?\n]{0,30}\bpartner\b))[^.!?\n]{0,140}\bpartner\b|\bpartner\b[^.!?\n]{0,140}Kora\s+Vega/.test(enBlob)) {
+    throw new Error("book-faq.json: EN FAQ must explicitly affirm Kora Vega as Mileo Chen's partner");
+  }
+  if (!/\b(?:zero|no)\s+synthetic\s+narration\b/i.test(enBlob)) {
+    throw new Error("book-faq.json: EN FAQ must explicitly affirm zero synthetic narration");
+  }
+
+  const requiredEsMarkers = [
+    "15 capítulos + epílogo",
+    "2027",
+    "$0.99",
+    "$3.99",
+    "Kora Vega",
+    "Mileo Chen",
+    "Made with AI",
+    "human_nico",
+    "captions_only",
+    "10366763",
+    "doble opt-in",
+    "GoalWorld",
+    "/faq.html",
+  ];
+  for (const marker of requiredEsMarkers) {
+    if (!esBlob.includes(marker)) {
+      throw new Error(`book-faq.json: ES FAQ missing required Canon v7.1 marker "${marker}"`);
+    }
+  }
+  if (!/Kora\s+Vega(?!(?:[^.!?\n]{0,60}\b(?:no\s+es|nunca)\b[^.!?\n]{0,30}\bpareja\b))[^.!?\n]{0,140}\bpareja\b|\bpareja\b[^.!?\n]{0,140}Kora\s+Vega/.test(esBlob)) {
+    throw new Error("book-faq.json: ES FAQ must explicitly affirm Kora Vega as Mileo Chen's pareja");
+  }
+  if (!/\bsin\s+narraci[oó]n\s+sint[eé]tica\b/i.test(esBlob)) {
+    throw new Error("book-faq.json: ES FAQ must explicitly affirm sin narración sintética");
+  }
+}
+
+function validateBookFaqData(rawData) {
+  assertExactPlainObjectKeys(rawData, ["schemaVersion", "canonVersion", "section", "categories", "items"], "root");
+  if (rawData.schemaVersion !== "1.0.0") {
+    throw new Error(`book-faq.json: unsupported schemaVersion "${rawData.schemaVersion}" (expected "1.0.0")`);
+  }
+  if (typeof rawData.canonVersion !== "string" || rawData.canonVersion !== "7.1") {
+    throw new Error(`book-faq.json: expected string canonVersion "7.1" (got ${typeof rawData.canonVersion} "${rawData.canonVersion}")`);
+  }
+
+  assertExactPlainObjectKeys(rawData.section, ["en", "es"], "section");
+  const normalizedSection = Object.create(null);
+  for (const lang of ["en", "es"]) {
+    const langSec = rawData.section[lang];
+    assertExactPlainObjectKeys(langSec, ["kicker", "heading", "lead"], `section.${lang}`);
+    assertSafeFaqText(langSec.kicker, `section.${lang}.kicker`);
+    assertSafeFaqText(langSec.heading, `section.${lang}.heading`);
+    assertSafeFaqText(langSec.lead, `section.${lang}.lead`);
+    normalizedSection[lang] = Object.assign(Object.create(null), {
+      kicker: langSec.kicker,
+      heading: langSec.heading,
+      lead: langSec.lead,
+    });
+  }
+  for (const field of ["kicker", "heading", "lead"]) {
+    if (normalizedSection.en[field] === normalizedSection.es[field]) {
+      throw new Error(`book-faq.json: section.en.${field} and section.es.${field} must not be identical (untranslated drift)`);
+    }
+  }
+
+  if (!rawData.categories || typeof rawData.categories !== "object" || Array.isArray(rawData.categories)) {
     throw new Error("book-faq.json: missing categories map");
   }
-  for (const [catKey, catVal] of Object.entries(parsed.categories)) {
+  const catKeys = Object.keys(rawData.categories);
+  if (!catKeys.length) {
+    throw new Error("book-faq.json: categories map must not be empty");
+  }
+  const normalizedCategories = Object.create(null);
+  for (const catKey of catKeys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(catKey) || BOOK_FAQ_VOLATILE_KEYS.has(catKey)) {
+      throw new Error(`book-faq.json: forbidden category key "${catKey}"`);
+    }
     if (!BOOK_FAQ_ID_RE.test(catKey)) {
       throw new Error(`book-faq.json: invalid category key "${catKey}"`);
     }
-    if (!catVal || typeof catVal !== "object") {
-      throw new Error(`book-faq.json: invalid category entry "${catKey}"`);
-    }
+    const catVal = rawData.categories[catKey];
+    assertExactPlainObjectKeys(catVal, ["en", "es"], `categories.${catKey}`);
     assertSafeFaqText(catVal.en, `categories.${catKey}.en`);
     assertSafeFaqText(catVal.es, `categories.${catKey}.es`);
+    if (catVal.en === catVal.es) {
+      throw new Error(`book-faq.json: categories.${catKey}.en and .es must not be identical`);
+    }
+    normalizedCategories[catKey] = Object.assign(Object.create(null), {
+      en: catVal.en,
+      es: catVal.es,
+    });
   }
-  if (!Array.isArray(parsed.items) || parsed.items.length < 6 || parsed.items.length > 8) {
+
+  if (!Array.isArray(rawData.items) || rawData.items.length < 6 || rawData.items.length > 8) {
     throw new Error(
-      `book-faq.json: items must contain 6-8 entries (got ${Array.isArray(parsed.items) ? parsed.items.length : typeof parsed.items})`
+      `book-faq.json: items must contain 6-8 entries (got ${Array.isArray(rawData.items) ? rawData.items.length : typeof rawData.items})`
     );
   }
   const seenIds = new Set();
-  for (let i = 0; i < parsed.items.length; i++) {
-    const item = parsed.items[i];
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new Error(`book-faq.json: items[${i}] must be an object`);
-    }
-    if (typeof item.id !== "string" || !BOOK_FAQ_ID_RE.test(item.id)) {
+  const normalizedItems = [];
+  for (let i = 0; i < rawData.items.length; i++) {
+    const item = rawData.items[i];
+    assertExactPlainObjectKeys(item, ["id", "category", "en", "es"], `items[${i}]`);
+    if (typeof item.id !== "string" || !BOOK_FAQ_ID_RE.test(item.id) || BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(item.id)) {
       throw new Error(`book-faq.json: items[${i}].id invalid ("${item.id}")`);
     }
     if (seenIds.has(item.id)) {
       throw new Error(`book-faq.json: duplicate item id "${item.id}"`);
     }
     seenIds.add(item.id);
-    if (typeof item.category !== "string" || !Object.prototype.hasOwnProperty.call(parsed.categories, item.category)) {
+    if (typeof item.category !== "string" || !Object.hasOwn(normalizedCategories, item.category)) {
       throw new Error(`book-faq.json: items[${i}] references unknown category "${item.category}"`);
     }
+    const normItem = Object.assign(Object.create(null), {
+      id: item.id,
+      category: item.category,
+    });
     for (const lang of ["en", "es"]) {
-      if (!item[lang] || typeof item[lang] !== "object") {
-        throw new Error(`book-faq.json: items[${i}].${lang} missing`);
-      }
-      assertSafeFaqText(item[lang].question, `items[${i}].${lang}.question`);
-      assertSafeFaqText(item[lang].answer, `items[${i}].${lang}.answer`);
+      const langItem = item[lang];
+      assertExactPlainObjectKeys(langItem, ["question", "answer"], `items[${i}].${lang}`);
+      assertSafeFaqText(langItem.question, `items[${i}].${lang}.question`);
+      assertSafeFaqText(langItem.answer, `items[${i}].${lang}.answer`);
+      normItem[lang] = Object.assign(Object.create(null), {
+        question: langItem.question,
+        answer: langItem.answer,
+      });
     }
+    if (normItem.en.question === normItem.es.question) {
+      throw new Error(`book-faq.json: items[${i}] ("${item.id}") has identical EN/ES question (untranslated drift)`);
+    }
+    if (normItem.en.answer === normItem.es.answer) {
+      throw new Error(`book-faq.json: items[${i}] ("${item.id}") has identical EN/ES answer (untranslated drift)`);
+    }
+    normalizedItems.push(normItem);
   }
-  return parsed;
+
+  const normalized = Object.assign(Object.create(null), {
+    schemaVersion: rawData.schemaVersion,
+    canonVersion: rawData.canonVersion,
+    section: normalizedSection,
+    categories: normalizedCategories,
+    items: normalizedItems,
+  });
+  assertBookFaqCanonCompliance(normalized);
+  return normalized;
+}
+
+function loadAndValidateBookFaq(filePath) {
+  if (!existsSync(filePath)) {
+    throw new Error(`missing required FAQ data source: ${filePath}`);
+  }
+  const parsed = parseBookFaqJsonSafe(readFileSync(filePath, "utf8"));
+  return validateBookFaqData(parsed);
 }
 
 function buildBookFaqJsonLd(faqData, canonical, lang) {
-  const payload = {
+  if (!BOOK_FAQ_ALLOWED_LANGS.has(lang)) {
+    throw new Error(`buildBookFaqJsonLd: unsupported lang "${lang}"`);
+  }
+  if (typeof canonical !== "string" || !BOOK_FAQ_CANONICAL_RE.test(canonical)) {
+    throw new Error(`buildBookFaqJsonLd: invalid same-origin canonical URL "${canonical}"`);
+  }
+  if (!faqData || typeof faqData !== "object" || !Array.isArray(faqData.items) || !faqData.items.length) {
+    throw new Error("buildBookFaqJsonLd: faqData.items must be a non-empty array");
+  }
+  const mainEntity = faqData.items.map((item, idx) => {
+    if (!item || typeof item !== "object" || typeof item.id !== "string" || !BOOK_FAQ_ID_RE.test(item.id) || BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(item.id)) {
+      throw new Error(`buildBookFaqJsonLd: invalid item id at index ${idx}`);
+    }
+    if (!Object.hasOwn(item, lang) || !item[lang] || typeof item[lang] !== "object") {
+      throw new Error(`buildBookFaqJsonLd: missing "${lang}" entry for item "${item.id}"`);
+    }
+    const qText = item[lang].question;
+    const aText = item[lang].answer;
+    if (typeof qText !== "string" || typeof aText !== "string" || !qText.trim() || !aText.trim()) {
+      throw new Error(`buildBookFaqJsonLd: empty question/answer for "${item.id}" (${lang})`);
+    }
+    const acceptedAnswer = Object.assign(Object.create(null), {
+      "@type": "Answer",
+      text: aText,
+    });
+    return Object.assign(Object.create(null), {
+      "@type": "Question",
+      "@id": `${canonical}#faq-item-${item.id}`,
+      name: qText,
+      acceptedAnswer,
+    });
+  });
+  const payload = Object.assign(Object.create(null), {
     "@context": "https://schema.org",
     "@type": "FAQPage",
     "@id": `${canonical}#faqpage`,
     url: `${canonical}#faq`,
     inLanguage: lang,
-    mainEntity: faqData.items.map((item) => ({
-      "@type": "Question",
-      "@id": `${canonical}#faq-item-${item.id}`,
-      name: item[lang].question,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: item[lang].answer,
-      },
-    })),
-  };
+    mainEntity,
+  });
   return `<script type="application/ld+json">${safeJsonForScript(payload)}</script>`;
 }
 
 function renderBookFaqSection(faqData, lang) {
+  if (!BOOK_FAQ_ALLOWED_LANGS.has(lang)) {
+    throw new Error(`renderBookFaqSection: unsupported lang "${lang}"`);
+  }
+  if (
+    !faqData ||
+    typeof faqData !== "object" ||
+    !faqData.section ||
+    !Object.hasOwn(faqData.section, lang) ||
+    !Array.isArray(faqData.items) ||
+    !faqData.items.length
+  ) {
+    throw new Error(`renderBookFaqSection: malformed faqData for lang "${lang}"`);
+  }
   const sec = faqData.section[lang];
   const itemsHtml = faqData.items
     .map((item, idx) => {
+      if (!item || typeof item !== "object" || typeof item.id !== "string" || !BOOK_FAQ_ID_RE.test(item.id) || BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(item.id)) {
+        throw new Error(`renderBookFaqSection: invalid item id at index ${idx}`);
+      }
+      if (typeof item.category !== "string" || !BOOK_FAQ_ID_RE.test(item.category) || BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(item.category)) {
+        throw new Error(`renderBookFaqSection: invalid category for "${item.id}"`);
+      }
+      if (!Object.hasOwn(item, lang) || !item[lang] || typeof item[lang] !== "object") {
+        throw new Error(`renderBookFaqSection: missing "${lang}" entry for "${item.id}"`);
+      }
       const escId = escapeHtml(item.id);
       const escCat = escapeHtml(item.category);
       const openAttr = idx === 0 ? " open" : "";
@@ -859,6 +1203,10 @@ function renderBookFaqSection(faqData, lang) {
     })
     .join("\n");
 
+  const footerLabel =
+    lang === "es"
+      ? "Enlaces relacionados de lectura y prensa"
+      : "Related reading and press links";
   const footerLinks =
     lang === "es"
       ? [
@@ -885,7 +1233,7 @@ function renderBookFaqSection(faqData, lang) {
     `    <div class="book-faq-list">`,
     itemsHtml,
     `    </div>`,
-    `    <div class="btn-row book-faq-footer">`,
+    `    <div class="btn-row book-faq-footer" role="group" aria-label="${escapeHtml(footerLabel)}">`,
     footerLinks,
     `    </div>`,
     `  </div>`,
@@ -894,8 +1242,12 @@ function renderBookFaqSection(faqData, lang) {
 }
 
 function prerenderBookFaq(body, faqData, canonical, lang, slug) {
-  if (!body.includes("{{BOOK_FAQ_SECTION}}") || !body.includes("{{BOOK_FAQ_JSONLD}}")) {
-    throw new Error(`${slug}: missing required {{BOOK_FAQ_SECTION}} or {{BOOK_FAQ_JSONLD}} placeholder`);
+  const sectionCount = (body.match(/\{\{BOOK_FAQ_SECTION\}\}/g) || []).length;
+  const jsonLdCount = (body.match(/\{\{BOOK_FAQ_JSONLD\}\}/g) || []).length;
+  if (sectionCount !== 1 || jsonLdCount !== 1) {
+    throw new Error(
+      `${slug}: expected exactly 1 {{BOOK_FAQ_SECTION}} and 1 {{BOOK_FAQ_JSONLD}} placeholder (found section=${sectionCount}, jsonld=${jsonLdCount})`
+    );
   }
   return fill(body, {
     BOOK_FAQ_JSONLD: buildBookFaqJsonLd(faqData, canonical, lang),
@@ -903,16 +1255,71 @@ function prerenderBookFaq(body, faqData, canonical, lang, slug) {
   });
 }
 
+const ENTITY_MAP = Object.assign(Object.create(null), {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0",
+  mdash: "\u2014", ndash: "\u2013", hellip: "\u2026",
+  rarr: "\u2192", larr: "\u2190", middot: "\u00b7", copy: "\u00a9",
+  ldquo: "\u201c", rdquo: "\u201d", lsquo: "\u2018", rsquo: "\u2019",
+});
+
+function decodeEntities(s) {
+  return String(s).replace(/&#x([0-9a-f]+);|&#(\d+);|&([a-z]+);/gi, (all, hex, dec, name) => {
+    if (hex !== undefined) {
+      const cp = parseInt(hex, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : all;
+    }
+    if (dec !== undefined) {
+      const cp = Number(dec);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : all;
+    }
+    const lower = name.toLowerCase();
+    return Object.hasOwn(ENTITY_MAP, lower) ? ENTITY_MAP[lower] : all;
+  });
+}
+
+function plainText(html) {
+  return decodeEntities(String(html).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
 function extractBookFaqs(html) {
+  const secMatches = [...String(html).matchAll(/<section\b[^>]*\bid="faq"[^>]*>([\s\S]*?)<\/section>/g)];
+  if (secMatches.length !== 1) {
+    throw new Error(`extractBookFaqs: expected exactly 1 <section id="faq"> (found ${secMatches.length})`);
+  }
+  const sectionHtml = secMatches[0][1];
+  const totalDetails = (sectionHtml.match(/<details\b/gi) || []).length;
   const out = [];
-  const re = /<details[^>]*class="[^"]*\bbook-faq-item\b[^"]*"[^>]*data-faq-id="([^"]+)"[^>]*>\s*<summary[^>]*>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g;
+  const re =
+    /<details\b([^>]*)>\s*<summary\s+class="book-faq-summary">([\s\S]*?)<\/summary>\s*<div\s+class="book-faq-answer">\s*<p>([\s\S]*?)<\/p>\s*<\/div>\s*<\/details>/g;
   let m;
-  while ((m = re.exec(html))) {
+  while ((m = re.exec(sectionHtml))) {
+    const attrs = m[1];
+    const rawQ = m[2];
+    const rawA = m[3];
+    if (/[<>]/.test(rawQ)) {
+      throw new Error("extractBookFaqs: raw HTML angle bracket detected inside FAQ <summary>");
+    }
+    if (/[<>]/.test(rawA)) {
+      throw new Error("extractBookFaqs: raw HTML angle bracket detected inside FAQ answer <p>");
+    }
+    const cls = (attrs.match(/\bclass="([^"]+)"/) || [])[1] || "";
+    const clsTokens = new Set(cls.split(/\s+/).filter(Boolean));
+    if (!clsTokens.has("faq-item") || !clsTokens.has("book-faq-item")) {
+      throw new Error(`extractBookFaqs: FAQ <details> missing required faq-item/book-faq-item classes ("${cls}")`);
+    }
+    const faqId = (attrs.match(/\bdata-faq-id="([^"]+)"/) || [])[1] || "";
+    const domId = (attrs.match(/\bid="([^"]+)"/) || [])[1] || "";
+    if (!BOOK_FAQ_ID_RE.test(faqId) || domId !== `faq-item-${faqId}`) {
+      throw new Error(`extractBookFaqs: FAQ item id mismatch (id="${domId}", data-faq-id="${faqId}")`);
+    }
     out.push({
-      id: m[1],
-      q: plainText(m[2]),
-      a: plainText(m[3]),
+      id: faqId,
+      q: decodeEntities(rawQ),
+      a: decodeEntities(rawA),
     });
+  }
+  if (out.length !== totalDetails) {
+    throw new Error(`extractBookFaqs: matched ${out.length} strict FAQ items out of ${totalDetails} <details> elements`);
   }
   return out;
 }
@@ -938,24 +1345,6 @@ function prerenderUniverse(body, canon, U) {
 
 const SITE_ID = `${ORIGIN}/#website`;
 const ORG_ID = `${ORIGIN}/#organization`;
-
-const ENTITY_MAP = {
-  amp: "&", lt: "<", gt: ">", quot: '"', nbsp: "\u00a0",
-  mdash: "\u2014", ndash: "\u2013", hellip: "\u2026",
-  rarr: "\u2192", larr: "\u2190", middot: "\u00b7", copy: "\u00a9",
-  ldquo: "\u201c", rdquo: "\u201d", lsquo: "\u2018", rsquo: "\u2019",
-};
-
-function decodeEntities(s) {
-  return s
-    .replace(/&#x([0-9a-f]+);/gi, (all, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (all, d) => String.fromCodePoint(Number(d)))
-    .replace(/&([a-z]+);/gi, (all, name) => ENTITY_MAP[name] ?? all);
-}
-
-function plainText(html) {
-  return decodeEntities(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
-}
 
 function extractFaqs(body) {
   const faqs = [];
@@ -1432,10 +1821,21 @@ function build() {
       if (!/data-launch-roadmap="v7\.1"/.test(html)) {
         throw new Error(`book.html missing 2027 Launch Roadmap markup`);
       }
-      const bookFaqNode = graph.find((n) => n["@type"] === "FAQPage");
+      for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
+        if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+          throw new Error(`book.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
+        }
+      }
+      const bookFaqNodes = graph.filter((n) => n["@type"] === "FAQPage");
+      if (bookFaqNodes.length !== 1) {
+        throw new Error(`book.html expected exactly 1 FAQPage JSON-LD node (found ${bookFaqNodes.length})`);
+      }
+      const bookFaqNode = bookFaqNodes[0];
       const visibleBookFaqs = extractBookFaqs(html);
       if (
-        !bookFaqNode ||
+        bookFaqNode["@context"] !== "https://schema.org" ||
+        bookFaqNode["@id"] !== `${canonicalHref}#faqpage` ||
+        bookFaqNode.url !== `${canonicalHref}#faq` ||
         bookFaqNode.inLanguage !== "en" ||
         !Array.isArray(bookFaqNode.mainEntity) ||
         bookFaqNode.mainEntity.length !== bookFaq.items.length ||
@@ -1443,6 +1843,7 @@ function build() {
       ) {
         throw new Error(`book.html FAQPage JSON-LD or rendered FAQ count mismatch`);
       }
+      assertBookFaqTextClean(JSON.stringify(bookFaqNode), "dist/book.html:FAQPage-JSON-LD");
       for (let idx = 0; idx < bookFaq.items.length; idx++) {
         const srcItem = bookFaq.items[idx];
         const ldItem = bookFaqNode.mainEntity[idx];
@@ -1453,6 +1854,7 @@ function build() {
           visItem.a !== srcItem.en.answer ||
           !ldItem ||
           ldItem["@type"] !== "Question" ||
+          ldItem["@id"] !== `${canonicalHref}#faq-item-${srcItem.id}` ||
           ldItem.name !== srcItem.en.question ||
           !ldItem.acceptedAnswer ||
           ldItem.acceptedAnswer["@type"] !== "Answer" ||
@@ -1482,10 +1884,21 @@ function build() {
       if (!/data-launch-roadmap="v7\.1"/.test(html)) {
         throw new Error(`es/book.html missing 2027 Launch Roadmap markup`);
       }
-      const esFaqNode = graph.find((n) => n["@type"] === "FAQPage");
+      for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
+        if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+          throw new Error(`es/book.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
+        }
+      }
+      const esFaqNodes = graph.filter((n) => n["@type"] === "FAQPage");
+      if (esFaqNodes.length !== 1) {
+        throw new Error(`es/book.html expected exactly 1 FAQPage JSON-LD node (found ${esFaqNodes.length})`);
+      }
+      const esFaqNode = esFaqNodes[0];
       const visibleEsFaqs = extractBookFaqs(html);
       if (
-        !esFaqNode ||
+        esFaqNode["@context"] !== "https://schema.org" ||
+        esFaqNode["@id"] !== `${canonicalHref}#faqpage` ||
+        esFaqNode.url !== `${canonicalHref}#faq` ||
         esFaqNode.inLanguage !== "es" ||
         !Array.isArray(esFaqNode.mainEntity) ||
         esFaqNode.mainEntity.length !== bookFaq.items.length ||
@@ -1493,6 +1906,7 @@ function build() {
       ) {
         throw new Error(`es/book.html FAQPage JSON-LD or rendered FAQ count mismatch`);
       }
+      assertBookFaqTextClean(JSON.stringify(esFaqNode), "dist/es/book.html:FAQPage-JSON-LD");
       for (let idx = 0; idx < bookFaq.items.length; idx++) {
         const srcItem = bookFaq.items[idx];
         const ldItem = esFaqNode.mainEntity[idx];
@@ -1503,6 +1917,7 @@ function build() {
           visItem.a !== srcItem.es.answer ||
           !ldItem ||
           ldItem["@type"] !== "Question" ||
+          ldItem["@id"] !== `${canonicalHref}#faq-item-${srcItem.id}` ||
           ldItem.name !== srcItem.es.question ||
           !ldItem.acceptedAnswer ||
           ldItem.acceptedAnswer["@type"] !== "Answer" ||
@@ -1571,6 +1986,13 @@ function build() {
       const itemCount = (html.match(/class="faq-item"/g) || []).length;
       if (!faqPage || !Array.isArray(faqPage.mainEntity) || faqPage.mainEntity.length !== itemCount) {
         throw new Error(`FAQPage mainEntity (${faqPage && faqPage.mainEntity && faqPage.mainEntity.length}) != visible faq-item count (${itemCount})`);
+      }
+      const faqVisible = plainText(html);
+      if (!/Solana\s+Devnet/i.test(faqVisible)) {
+        throw new Error("faq.html must explicitly specify Solana Devnet for experimental game demos");
+      }
+      if (/\bmainnet\b|\brevenue[-\s]?share\b|\bguaranteed\s+returns?\b/i.test(foldCanonPolicyText(faqVisible))) {
+        throw new Error("faq.html violates Solana Devnet-only / zero-investment policy");
       }
     }
   }
@@ -1702,12 +2124,7 @@ function build() {
   }
 
   // banned-claims contract: fail build if output contains unverified/banned claims
-  const foldPolicyText = (raw) =>
-    String(raw)
-      .normalize("NFKC")
-      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u00AD\uFEFF]/g, "")
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "");
+  const foldPolicyText = (raw) => foldCanonPolicyText(raw);
   const BANNED_ALLOWLIST = [/\bno\s+yield\b/gi];
   const BANNED_CLAIMS = [
     { label: "pre-order", re: /\bpre[-\s]?orders?\b/i },
@@ -1717,8 +2134,8 @@ function build() {
     { label: "Amazon", re: /\bAmazon\b/i },
     { label: "Kindle", re: /\bKindle\b/i },
     { label: "KDP", re: /\bKDP\b/i },
-    { label: "Barnes & Noble", re: /\bBarnes\s*(?:&(?:amp;)?|and)\s*Noble\b/i },
-    { label: "Apple Books", re: /\bApple\s+Books\b/i },
+    { label: "Barnes & Noble", re: /\bBarnes\s*(?:&(?:amp;)?|and)\s*Noble\b|\bB\s*(?:&(?:amp;)?|and)\s*N\b/i },
+    { label: "Apple Books / iBooks", re: /\bApple\s+Books\b|\biBooks\b/i },
     { label: "Gumroad", re: /\bGumroad\b/i },
     { label: "Kobo", re: /\bKobo\b/i },
     { label: "Audible", re: /\bAudible\b/i },
@@ -1728,9 +2145,11 @@ function build() {
     { label: "Smashwords", re: /\bSmashwords\b/i },
     { label: "Bookshop.org", re: /\bBookshop(?:\.org)?\b/i },
     { label: "Nook", re: /\bNook\b/i },
+    { label: "Waterstones", re: /\bWaterstones\b/i },
     { label: "Spanish retail store", re: /\b(?:Casa\s+del\s+Libro|Buscalibre|Mercado\s+Libre)\b/i },
-    { label: "AI voice / TTS", re: /\bAI\s+voices?\b|\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bTTS\b/i },
-    { label: "exact 2027 launch date", re: /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?2027\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+2027\b|\b(?:\d{1,2}\s+de\s+)?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)(?:\s+de|\s+del)?\s+2027\b|\b2027-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?\b|\b(?:Q|T)[1-4]\s*(?:of\s+|de\s+)?2027\b/i },
+    { label: "AI voice / TTS", re: /\bAI\s+voices?\b|\bAI\s+voiceover\b|\bvoice\s+clon(?:e|ing)\b|\bElevenLabs\b|\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bTTS\b|text[-\s]to[-\s]speech|texto\s+a\s+voz/i },
+    { label: "mainnet", re: /\bmainnet\b/i },
+    { label: "exact 2027 launch date", re: /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:of\s+)?2027\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+2027\b|\b(?:\d{1,2}\s+de\s+)?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre|primavera|verano|otono|invierno)(?:\s+de|\s+del)?\s+2027\b|\b2027[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?\b|\b(?:0?[1-9]|[12]\d|3[01])[-/](?:0?[1-9]|[12]\d|3[01])[-/]2027\b|\b(?:Q[1-4]|T[1-4]|H[12])\s*(?:of\s+|de\s+)?2027\b/i },
     { label: "yield", re: /\byield\b/i },
     { label: "staking", re: /\bstaking\b/i },
     { label: "NFT market", re: /NFT\s+market/i },

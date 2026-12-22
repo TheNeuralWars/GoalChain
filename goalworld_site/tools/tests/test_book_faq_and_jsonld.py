@@ -226,8 +226,22 @@ def validate_faq_dataset(data: Mapping[str, Any]) -> list[dict[str, str]]:
 
     if data.get("schemaVersion") != "1.0.0":
         violations.append({"code": "schema-version", "label": "schemaVersion", "reason": f"Unexpected schemaVersion: {data.get('schemaVersion')!r}"})
-    if str(data.get("canonVersion")) != "7.1":
+    if not isinstance(data.get("canonVersion"), str) or data.get("canonVersion") != "7.1":
         violations.append({"code": "canon-version", "label": "canonVersion", "reason": f"Unexpected canonVersion: {data.get('canonVersion')!r}"})
+
+    expected_root_keys = {"schemaVersion", "canonVersion", "section", "categories", "items"}
+    for extra in sorted(set(data.keys()) - expected_root_keys):
+        violations.append({"code": "stray-key", "label": f"root.{extra}", "reason": f"Stray root field: {extra!r}"})
+
+    section = data.get("section")
+    if isinstance(section, Mapping):
+        for extra in sorted(set(section.keys()) - {"en", "es"}):
+            violations.append({"code": "stray-key", "label": f"section.{extra}", "reason": f"Stray section key: {extra!r}"})
+        for lang in ("en", "es"):
+            sblk = section.get(lang)
+            if isinstance(sblk, Mapping):
+                for extra in sorted(set(sblk.keys()) - {"kicker", "heading", "lead"}):
+                    violations.append({"code": "stray-key", "label": f"section.{lang}.{extra}", "reason": f"Stray section.{lang} key: {extra!r}"})
 
     items = data.get("items")
     if not isinstance(items, list) or not (6 <= len(items) <= 8):
@@ -235,11 +249,18 @@ def validate_faq_dataset(data: Mapping[str, Any]) -> list[dict[str, str]]:
         return violations
 
     categories = data.get("categories") if isinstance(data.get("categories"), Mapping) else {}
+    for cat_key, cat_val in categories.items():
+        if isinstance(cat_val, Mapping):
+            for extra in sorted(set(cat_val.keys()) - {"en", "es"}):
+                violations.append({"code": "stray-key", "label": f"categories.{cat_key}.{extra}", "reason": f"Stray category key: {extra!r}"})
+
     seen_ids: set[str] = set()
     for idx, item in enumerate(items):
         if not isinstance(item, Mapping):
             violations.append({"code": "item-type", "label": f"items[{idx}]", "reason": "Item must be object"})
             continue
+        for extra in sorted(set(item.keys()) - {"id", "category", "en", "es"}):
+            violations.append({"code": "stray-key", "label": f"items[{idx}].{extra}", "reason": f"Stray item key: {extra!r}"})
         item_id = item.get("id")
         if not isinstance(item_id, str) or not SLUG_ID_RE.match(item_id):
             violations.append({"code": "item-id", "label": f"items[{idx}].id", "reason": f"Invalid slug id: {item_id!r}"})
@@ -257,6 +278,8 @@ def validate_faq_dataset(data: Mapping[str, Any]) -> list[dict[str, str]]:
             if not isinstance(block, Mapping):
                 violations.append({"code": "missing-lang", "label": f"items[{idx}].{lang}", "reason": f"Missing {lang} block"})
                 continue
+            for extra in sorted(set(block.keys()) - {"question", "answer"}):
+                violations.append({"code": "stray-key", "label": f"items[{idx}].{lang}.{extra}", "reason": f"Stray lang key: {extra!r}"})
             for field in ("question", "answer"):
                 val = block.get(field)
                 if not isinstance(val, str) or not val.strip():
@@ -709,7 +732,7 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
             codes = {h["code"] for h in hits}
             self.assertIn(expected_code, codes, f"Probe {label!r} failed to trigger {expected_code!r}; got {hits}")
 
-        # Dataset mutation probes (duplicate id, volatile key, prototype key)
+        # Dataset mutation probes (duplicate id, volatile key, stray key, prototype key)
         dup_data = copy.deepcopy(self.faq_data)
         dup_data["items"][1]["id"] = dup_data["items"][0]["id"]
         self.assertIn("duplicate-id", {v["code"] for v in validate_faq_dataset(dup_data)})
@@ -717,6 +740,14 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
         vol_data = copy.deepcopy(self.faq_data)
         vol_data["generatedAt"] = "2026-12-22T00:00:00Z"
         self.assertIn("volatile-key", {v["code"] for v in validate_faq_dataset(vol_data)})
+
+        stray_data = copy.deepcopy(self.faq_data)
+        stray_data["items"][0]["en"]["unexpected"] = "drift"
+        self.assertIn("stray-key", {v["code"] for v in validate_faq_dataset(stray_data)})
+
+        proto_data = copy.deepcopy(self.faq_data)
+        proto_data["__proto__"] = {"polluted": True}
+        self.assertIn("forbidden-proto-key", {v["code"] for v in validate_faq_dataset(proto_data)})
 
     def test_06_security_xss_script_breakout_and_build_determinism(self) -> None:
         # 1. Verify raw JSON-LD <script> blocks in built dist/book/index.html & dist/es/book/index.html
@@ -742,15 +773,16 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
         const end = src.indexOf("function prerenderUniverse(");
         assert.ok(start > 0 && end > start, "could not locate FAQ helper block in build.mjs");
         const helperCode = src.slice(start, end);
-        const fn = new Function("existsSync", "readFileSync", "canonicalizeJson", "fill", "plainText", helperCode + `
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const fn = new Function("existsSync", "readFileSync", "fill", helperCode + `
           return {{ safeJsonForScript, escapeHtml, buildBookFaqJsonLd, renderBookFaqSection, assertSafeFaqText }};
         `);
-        const helpers = fn(() => false, () => "", (x) => x, (t) => t, (s) => s);
+        const helpers = fn(() => false, () => "", fillImpl);
 
-        const hostile = '</script><script>alert("xss")</script>&\\'\\u2028\\u2029';
+        const hostile = '</ScRiPt><!--comment--><script>alert("xss")</script>&\\'\\u2028\\u2029';
         const esc = helpers.escapeHtml(hostile);
         assert.ok(!esc.includes("<") && !esc.includes(">") && !esc.includes('"') && !esc.includes("'"));
-        assert.ok(esc.includes("&lt;/script&gt;") && esc.includes("&amp;") && esc.includes("&quot;") && esc.includes("&#39;"));
+        assert.ok(esc.includes("&lt;/ScRiPt&gt;") && esc.includes("&amp;") && esc.includes("&quot;") && esc.includes("&#39;"));
 
         const fakeFaq = {{
           section: {{ en: {{ kicker: hostile, heading: hostile, lead: hostile }} }},
@@ -759,6 +791,7 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
         const ldTag = helpers.buildBookFaqJsonLd(fakeFaq, "https://goalworld.fun/book.html", "en");
         const ldInner = ldTag.replace(/^<script type="application\\/ld\\+json">/, "").replace(/<\\/script>$/, "");
         assert.ok(!ldInner.toLowerCase().includes("</script"), "JSON-LD allowed </script breakout");
+        assert.ok(!ldInner.includes("<!--") && !ldInner.includes("-->"), "JSON-LD allowed HTML comment sequence");
         for (const ch of ["<", ">", "&", "\\u2028", "\\u2029"]) {{
           assert.ok(!ldInner.includes(ch), "JSON-LD leaked unescaped char: " + JSON.stringify(ch));
         }}
@@ -769,10 +802,10 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
 
         const htmlSection = helpers.renderBookFaqSection(fakeFaq, "en");
         assert.ok(!htmlSection.includes("<script>alert"), "HTML renderer leaked raw <script>");
-        assert.ok(htmlSection.includes("&lt;/script&gt;&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"));
+        assert.ok(htmlSection.includes("&lt;/ScRiPt&gt;&lt;!--comment--&gt;&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;"));
 
-        // Verify assertSafeFaqText rejects ZWSP, Cyrillic homoglyph, and control char
-        for (const bad of ["A\\u200bmazon", "\\u0410mazon", "nul\\x00byte", "bidi\\u202etest"]) {{
+        // Verify assertSafeFaqText rejects ZWSP, Cyrillic homoglyph, fullwidth, control char, double space, and placeholders
+        for (const bad of ["A\\u200bmazon", "\\u0410mazon", "nul\\x00byte", "bidi\\u202etest", "line\\nbreak", "two  spaces", "bad {{{{TOKEN}}}}", "\\uff21mazon"]) {{
           assert.throws(() => helpers.assertSafeFaqText(bad, "probe"));
         }}
         console.log("FAQ_SECURITY_PROBES_OK");
@@ -845,15 +878,274 @@ class TestBookFaqAndJsonLd(unittest.TestCase):
         for marker in (
             ".book-faq-item",
             ".book-faq-summary",
+            ".book-faq-summary::marker",
+            ".book-faq-summary::after",
+            "flex-shrink: 0;",
             ".book-faq-summary:focus-visible",
+            "outline: 3px solid var(--green);",
+            "@media (forced-colors: active)",
+            ".book-faq-item[open] > :not(summary)",
             "min-height: 44px;",
             "scroll-margin-top: 7.75rem;",
         ):
             self.assertIn(marker, site_css, f"site.css missing FAQ style rule: {marker!r}")
 
         self.assertEqual(print_css.count("{"), print_css.count("}"), "Unbalanced braces in print-dossier.css")
-        self.assertIn("details.book-faq-item::details-content", print_css)
-        self.assertIn("details.book-faq-item > :not(summary)", print_css)
+        for print_marker in (
+            "details.book-faq-item::details-content",
+            "details.book-faq-item > :not(summary)",
+            "block-size: auto !important;",
+            "height: auto !important;",
+            ".book-faq-list,",
+            ".book-faq-summary::marker",
+            "min-height: 0 !important;",
+            ".book-faq-item,",
+        ):
+            self.assertIn(print_marker, print_css, f"print-dossier.css missing print FAQ rule: {print_marker!r}")
+
+        # Verify localized accessible footer link group landmarks on EN & ES built HTML
+        self.assertIn('class="btn-row book-faq-footer" role="group" aria-label="Related reading and press links"', self.en_html)
+        self.assertIn('class="btn-row book-faq-footer" role="group" aria-label="Enlaces relacionados de lectura y prensa"', self.es_html)
+
+    def test_08_build_mjs_schema_parity_prototype_and_entity_hardening(self) -> None:
+        """Regression test exercising build.mjs validators, renderers, entity decoder, and HTML extractor."""
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        faq_json_path = self.src_faq_path
+        en_html_path = self.en_canon_path
+
+        node_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("function prerenderUniverse(");
+        assert.ok(start > 0 && end > start, "missing FAQ helper block in build.mjs");
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const fn = new Function("existsSync", "readFileSync", "fill", helperCode + `
+          return {{
+            safeJsonForScript,
+            escapeHtml,
+            foldCanonPolicyText,
+            assertSafeFaqText,
+            parseBookFaqJsonSafe,
+            validateBookFaqData,
+            assertBookFaqCanonCompliance,
+            loadAndValidateBookFaq,
+            buildBookFaqJsonLd,
+            renderBookFaqSection,
+            prerenderBookFaq,
+            decodeEntities,
+            plainText,
+            extractBookFaqs,
+          }};
+        `);
+        const H = fn(fs.existsSync, fs.readFileSync, fillImpl);
+
+        // 1. Real book-faq.json loads into null-prototype canonical objects
+        const valid = H.loadAndValidateBookFaq({faq_json_path!r});
+        assert.equal(Object.getPrototypeOf(valid), null);
+        assert.equal(Object.getPrototypeOf(valid.section), null);
+        assert.equal(Object.getPrototypeOf(valid.categories), null);
+        assert.equal(Object.getPrototypeOf(valid.items[0]), null);
+        assert.equal(Object.getPrototypeOf(valid.items[0].en), null);
+
+        // 2. safeJsonForScript rejects undefined and neutralizes all script/comment breakouts
+        assert.throws(() => H.safeJsonForScript(undefined));
+        const escaped = H.safeJsonForScript({{ s: "</ScRiPt><!--x-->&\\u2028\\u2029" }});
+        assert.ok(!/[<>&\\u2028\\u2029]|<\\/script|<!--|-->/i.test(escaped));
+
+        // 3. Prototype pollution defense in parseBookFaqJsonSafe & validateBookFaqData
+        assert.throws(() => H.parseBookFaqJsonSafe('{{"__proto__":{{"polluted":true}}}}'), /prototype/i);
+        assert.throws(() => H.parseBookFaqJsonSafe('{{"constructor":{{"polluted":true}}}}'), /prototype/i);
+        assert.throws(() => H.parseBookFaqJsonSafe('{{"a":{{"prototype":1}}}}'), /prototype/i);
+        assert.equal(({{}}).polluted, undefined);
+
+        const cloneValid = () => JSON.parse(fs.readFileSync({faq_json_path!r}, "utf8"));
+
+        // 4. Stray / unknown fields, volatile keys, non-string canonVersion, duplicate IDs, untranslated drift
+        const badSchemaMutations = [
+          ["root-stray", (d) => {{ d.extraField = "nope"; }}],
+          ["root-volatile", (d) => {{ d.generatedAt = "2026-12-22T00:00:00Z"; }}],
+          ["canon-number", (d) => {{ d.canonVersion = 7.1; }}],
+          ["section-stray", (d) => {{ d.section.fr = d.section.en; }}],
+          ["section-en-stray", (d) => {{ d.section.en.subtitle = "extra"; }}],
+          ["section-untranslated", (d) => {{ d.section.es.heading = d.section.en.heading; }}],
+          ["category-stray", (d) => {{ d.categories.edition.fr = "Edition"; }}],
+          ["category-empty", (d) => {{ d.categories = {{}}; }}],
+          ["category-untranslated", (d) => {{ d.categories.pricing.es = d.categories.pricing.en; }}],
+          ["item-stray", (d) => {{ d.items[0].priority = 1; }}],
+          ["item-en-stray", (d) => {{ d.items[0].en.hint = "extra"; }}],
+          ["item-es-missing", (d) => {{ delete d.items[0].es; }}],
+          ["item-duplicate-id", (d) => {{ d.items[1].id = d.items[0].id; }}],
+          ["item-proto-id", (d) => {{ d.items[0].id = "constructor"; }}],
+          ["item-unknown-category", (d) => {{ d.items[0].category = "nonexistent"; }}],
+          ["item-too-few", (d) => {{ d.items = d.items.slice(0, 5); }}],
+          ["item-too-many", (d) => {{ d.items.push({{ ...d.items[0], id: "ninth-item" }}); }}],
+          ["item-untranslated-q", (d) => {{ d.items[0].es.question = d.items[0].en.question; }}],
+          ["item-untranslated-a", (d) => {{ d.items[0].es.answer = d.items[0].en.answer; }}],
+          ["item-c1-control", (d) => {{ d.items[0].en.answer += "\\u0085"; }}],
+          ["item-template-token", (d) => {{ d.items[0].en.answer += " {{{{TITLE}}}}"; }}],
+        ];
+        for (const [name, mutate] of badSchemaMutations) {{
+          const data = cloneValid();
+          mutate(data);
+          assert.throws(() => H.validateBookFaqData(data), "validateBookFaqData failed to reject " + name);
+        }}
+
+        // 5. buildBookFaqJsonLd & renderBookFaqSection lang/canonical/id validation
+        for (const badLang of ["fr", "toString", "__proto__", "constructor", ""]) {{
+          assert.throws(() => H.buildBookFaqJsonLd(valid, "https://goalworld.fun/book.html", badLang));
+          assert.throws(() => H.renderBookFaqSection(valid, badLang));
+        }}
+        for (const badUrl of ["https://evil.example/book.html", "http://goalworld.fun/book.html", "javascript:alert(1)", "https://goalworld.fun/book.html#x"]) {{
+          assert.throws(() => H.buildBookFaqJsonLd(valid, badUrl, "en"));
+        }}
+
+        // 6. prerenderBookFaq fails closed on missing or duplicate placeholders
+        assert.throws(() => H.prerenderBookFaq("{{{{BOOK_FAQ_SECTION}}}}", valid, "https://goalworld.fun/book.html", "en", "book"));
+        assert.throws(() => H.prerenderBookFaq("{{{{BOOK_FAQ_JSONLD}}}}{{{{BOOK_FAQ_SECTION}}}}{{{{BOOK_FAQ_SECTION}}}}", valid, "https://goalworld.fun/book.html", "en", "book"));
+        assert.throws(() => H.prerenderBookFaq("{{{{BOOK_FAQ_JSONLD}}}}{{{{BOOK_FAQ_JSONLD}}}}{{{{BOOK_FAQ_SECTION}}}}", valid, "https://goalworld.fun/book.html", "en", "book"));
+
+        // 7. decodeEntities prototype safety, code-point bounds, and no double-decoding
+        assert.equal(H.decodeEntities("&toString;&constructor;&hasOwnProperty;"), "&toString;&constructor;&hasOwnProperty;");
+        assert.equal(H.decodeEntities("&#999999999;&#x110000;"), "&#999999999;&#x110000;");
+        assert.equal(H.decodeEntities("&#38;lt;&amp;quot;"), "&lt;&quot;");
+        assert.equal(H.decodeEntities("&lt;a &amp; b&gt; &#39;ok&#39;"), "<a & b> 'ok'");
+
+        // 8. extractBookFaqs validates real built HTML and rejects raw HTML injection / drift
+        const builtEn = fs.readFileSync({en_html_path!r}, "utf8");
+        const extracted = H.extractBookFaqs(builtEn);
+        assert.equal(extracted.length, valid.items.length);
+        assert.throws(
+          () => H.extractBookFaqs('<section id="faq"><details class="faq-item book-faq-item" id="faq-item-ab" data-faq-id="ab"><summary class="book-faq-summary"><b>raw</b></summary><div class="book-faq-answer"><p>ok</p></div></details></section>'),
+          /raw HTML/i
+        );
+        assert.throws(
+          () => H.extractBookFaqs('<section id="faq"><details class="faq-item book-faq-item" id="faq-item-ab" data-faq-id="ab"><summary class="book-faq-summary">ok</summary><div class="book-faq-answer"><p><script>alert(1)</script></p></div></details></section>'),
+          /raw HTML/i
+        );
+        assert.throws(
+          () => H.extractBookFaqs('<section id="faq"><details class="faq-item book-faq-item" id="faq-item-wrong" data-faq-id="ab"><summary class="book-faq-summary">ok</summary><div class="book-faq-answer"><p>ok</p></div></details></section>'),
+          /id mismatch/i
+        );
+        assert.throws(
+          () => H.extractBookFaqs('<section id="faq"><details class="faq-item book-faq-item" id="faq-item-ab" data-faq-id="ab"><summary class="book-faq-summary">ok</summary><div class="book-faq-answer"><p>ok</p></div></details><details><summary>rogue</summary><p>x</p></details></section>'),
+          /matched 1 strict FAQ items out of 2/i
+        );
+        console.log("BUILD_MJS_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", node_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Node build.mjs hardening probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("BUILD_MJS_HARDENING_OK", proc.stdout)
+
+    def test_09_build_mjs_canon_v7_1_drift_guards_fail_closed(self) -> None:
+        """Verify build.mjs itself rejects every Canon v7.1, store, date, voice, Kit, investment, brand & obfuscation drift."""
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        faq_json_path = self.src_faq_path
+
+        node_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("function prerenderUniverse(");
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const fn = new Function("existsSync", "readFileSync", "fill", helperCode + `
+          return {{ validateBookFaqData, assertBookFaqTextClean, foldCanonPolicyText }};
+        `);
+        const H = fn(fs.existsSync, fs.readFileSync, fillImpl);
+        const cloneValid = () => JSON.parse(fs.readFileSync({faq_json_path!r}, "utf8"));
+
+        // Negative drift mutations appended into EN or ES answers must fail validateBookFaqData
+        const driftProbes = [
+          ["store-amazon", "en", "Available on Amazon soon."],
+          ["store-kindle", "en", "Read on Kindle."],
+          ["store-kdp", "en", "Distributed via KDP."],
+          ["store-kobo", "en", "Listed on Kobo."],
+          ["store-apple-books", "en", "Listed on Apple Books."],
+          ["store-ibooks", "en", "Listed on iBooks."],
+          ["store-bn", "en", "Listed at B&N."],
+          ["store-waterstones", "en", "Listed at Waterstones."],
+          ["store-es-retail", "es", "Disponible en Casa del Libro."],
+          ["claim-preorder", "en", "Open for pre-order now."],
+          ["date-month-day", "en", "Launches February 8, 2027."],
+          ["date-es-day", "es", "Estreno el 8 de febrero de 2027."],
+          ["date-iso", "en", "Target 2027-02-08."],
+          ["date-slash", "en", "Target 02/08/2027."],
+          ["date-quarter", "en", "Target Q2 2027."],
+          ["date-season", "en", "Target Spring 2027."],
+          ["date-early", "en", "Target early 2027."],
+          ["date-es-finales", "es", "Estreno a finales de 2027."],
+          ["date-stale-2026", "en", "Releasing in 2026."],
+          ["kora-sister-en", "en", "Kora Vega is Mileo's sister."],
+          ["kora-hermana-es", "es", "Kora Vega es la hermana de Mileo."],
+          ["kora-chen", "en", "Kora Chen joins Mileo."],
+          ["neo-veridia", "en", "Set in Neo-Veridia."],
+          ["eli-roth", "en", "Engineered by Eli Roth."],
+          ["wrong-chapters-en", "en", "Contains 14 chapters total."],
+          ["wrong-chapters-word", "en", "Contains sixteen chapters."],
+          ["wrong-chapters-es", "es", "Incluye 16 capítulos."],
+          ["wrong-price-usd", "en", "Special $4.99 offer."],
+          ["wrong-price-eur", "es", "Precio de €3.99."],
+          ["kit-wrong-form-en", "en", "Join via Kit form 99999999."],
+          ["kit-wrong-url", "en", "Submit to https://app.kit.com/forms/99999999/subscriptions."],
+          ["kit-wrong-form-es", "es", "Formulario de Kit 99999999."],
+          ["ai-voice-en", "en", "Includes AI voiceover narration."],
+          ["ai-voice-synth", "en", "Features synthetic voice tracks."],
+          ["ai-voice-clone", "en", "Uses voice cloning tools."],
+          ["ai-voice-es", "es", "Incluye voces de IA."],
+          ["ai-tts-es", "es", "Audio texto a voz."],
+          ["mainnet", "en", "Live on mainnet."],
+          ["investment-en", "en", "Great investment with financial returns."],
+          ["revenue-share", "en", "Includes revenue-share rewards."],
+          ["investment-es", "es", "Promete retornos financieros e inversión."],
+          ["brand-solana", "en", "Built on Solana Devnet."],
+          ["brand-goalchain", "es", "Conectado a GoalChain y criptomonedas."],
+          ["obf-zwsp", "en", "Coming to A\\u200bmazon."],
+          ["obf-cyrillic", "en", "Coming to \\u0410mazon."],
+          ["obf-greek", "en", "Coming to \\u039aobo."],
+          ["obf-fullwidth", "en", "Coming to \\uff21\\uff4d\\uff41\\uff5a\\uff4f\\uff4e."],
+        ];
+        for (const [label, lang, snippet] of driftProbes) {{
+          const data = cloneValid();
+          data.items[0][lang].answer = data.items[0][lang].answer + " " + snippet;
+          assert.throws(() => H.validateBookFaqData(data), "build.mjs validateBookFaqData failed to reject " + label);
+        }}
+
+        // Direct NFKC/homoglyph/ZWSP folding tests on assertBookFaqTextClean
+        for (const [label, obf] of [
+          ["zwsp-amazon", "Listed on A\\u200bmazon"],
+          ["cyrillic-amazon", "Listed on \\u0410mazon"],
+          ["cyrillic-mainnet", "Running on m\\u0430innet"],
+          ["greek-kobo", "Listed on \\u039aobo"],
+          ["fullwidth-kindle", "Read on \\uff2b\\uff49\\uff4e\\uff44\\uff4c\\uff45"],
+        ]) {{
+          assert.throws(() => H.assertBookFaqTextClean(obf, label), "assertBookFaqTextClean failed to reject " + label);
+        }}
+
+        // Positive Canon v7.1 anchor removal must fail closed
+        const positiveRemovals = [
+          ["missing-15-chapters-en", (d) => {{ d.items[0].en.answer = d.items[0].en.answer.replace("15 chapters + epilogue", "a full novel"); }}],
+          ["missing-15-chapters-es", (d) => {{ d.items[0].es.answer = d.items[0].es.answer.replace("15 capítulos + epílogo", "una novela completa"); }}],
+          ["missing-price-099-en", (d) => {{ d.items[2].en.answer = d.items[2].en.answer.replace("$0.99", "launch discount"); }}],
+          ["missing-kora-partner-en", (d) => {{ d.items[3].en.answer = d.items[3].en.answer.replace("partner", "ally"); }}],
+          ["missing-kora-pareja-es", (d) => {{ d.items[3].es.answer = d.items[3].es.answer.replace("pareja", "aliada"); }}],
+          ["missing-made-with-ai-en", (d) => {{ d.items.forEach((it) => {{ it.en.answer = it.en.answer.replaceAll("Made with AI", "AI-assisted"); }}); }}],
+          ["missing-human-nico-es", (d) => {{ d.items[4].es.answer = d.items[4].es.answer.replace("human_nico", "voz"); }}],
+          ["missing-kit-10366763-en", (d) => {{ d.items[5].en.answer = d.items[5].en.answer.replace("10366763", "official"); }}],
+        ];
+        for (const [label, mutate] of positiveRemovals) {{
+          const data = cloneValid();
+          mutate(data);
+          assert.throws(() => H.validateBookFaqData(data), "build.mjs validateBookFaqData failed to catch " + label);
+        }}
+        console.log("BUILD_MJS_CANON_GUARDS_OK");
+        """
+        proc = subprocess.run(["node", "-e", node_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Node build.mjs Canon guards probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("BUILD_MJS_CANON_GUARDS_OK", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -4287,6 +4287,9 @@ a.lang-pill:hover {
   .book-faq-item {
     transition: none;
   }
+  .book-faq-item[open] > :not(summary) {
+    animation: none;
+  }
   .canon-quote-pill:hover,
   .launch-milestone:hover {
     transform: none;
@@ -4342,10 +4345,19 @@ a.lang-pill:hover {
   line-height: 1.38;
 }
 
+.book-faq-summary::marker {
+  content: "";
+  display: none;
+}
+
+.book-faq-summary::after {
+  flex-shrink: 0;
+}
+
 .book-faq-summary:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 3px solid var(--green);
   outline-offset: 4px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .book-faq-answer {
@@ -4360,6 +4372,16 @@ a.lang-pill:hover {
 
 .book-faq-footer {
   margin-top: 1.65rem;
+}
+
+@media (forced-colors: active) {
+  .book-faq-item {
+    border: 1px solid CanvasText;
+  }
+  .book-faq-summary:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
 }
 
 @media (max-width: 620px) {

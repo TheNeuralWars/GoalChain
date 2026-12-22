@@ -203,6 +203,12 @@
   details.book-faq-item::details-content {
     content-visibility: visible !important;
     display: block !important;
+    block-size: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    opacity: 1 !important;
+    visibility: visible !important;
   }
 
   details.faq-item > :not(summary),
@@ -211,12 +217,35 @@
     display: block !important;
     visibility: visible !important;
     opacity: 1 !important;
+    padding: 0 !important;
   }
 
+  .faq-item summary,
+  .book-faq-summary {
+    display: block !important;
+    min-height: 0 !important;
+    padding: 0 0 4pt !important;
+    font-size: 10.5pt !important;
+    font-weight: 700 !important;
+    list-style: none !important;
+  }
+
+  .faq-item summary::marker,
+  .book-faq-summary::marker {
+    content: "" !important;
+    display: none !important;
+  }
+
+  .faq-item summary::-webkit-details-marker,
+  .book-faq-summary::-webkit-details-marker,
   .faq-item summary::after,
   .book-faq-summary::after,
   .book-faq-footer {
     display: none !important;
+  }
+
+  .book-faq-answer p {
+    margin: 0 !important;
   }
 
   .reveal {
@@ -315,6 +344,7 @@
   .dossier-grid,
   .quote-grid,
   .launch-roadmap-list,
+  .book-faq-list,
   .trust-grid,
   .brand-sep-grid,
   .sample-meta-bar,
@@ -345,6 +375,7 @@
   .disclosure-list li,
   .dl,
   .faq-item,
+  .book-faq-item,
   figure,
   table,
   tr,
@@ -362,6 +393,7 @@
   .launch-milestone,
   .callout,
   .faq-item,
+  .book-faq-item,
   .dl {
     border: 0.75pt solid #888888 !important;
     border-radius: 3pt !important;
