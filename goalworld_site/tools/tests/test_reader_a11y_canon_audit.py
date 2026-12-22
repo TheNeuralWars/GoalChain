@@ -62,6 +62,70 @@ class TestWcagContrastMath(unittest.TestCase):
         self.assertGreater(ratio, 5.6)
         self.assertLess(ratio, 5.8)
 
+    def test_hsl_hsla_important_and_malformed_color_rejection(self):
+        # HSL/HSLA in CSS Color 3 (comma) and CSS Color 4 (space / slash) + angle units
+        green = audit.parse_css_color("hsl(120, 100%, 50%)")
+        self.assertIsNotNone(green)
+        self.assertAlmostEqual(0.0, green[0], places=1)
+        self.assertAlmostEqual(255.0, green[1], places=1)
+        self.assertAlmostEqual(0.0, green[2], places=1)
+        self.assertAlmostEqual(1.0, green[3], places=3)
+
+        cyan_half = audit.parse_css_color("hsla(0.5turn 100% 50% / 50%)")
+        self.assertIsNotNone(cyan_half)
+        self.assertAlmostEqual(0.0, cyan_half[0], places=1)
+        self.assertAlmostEqual(255.0, cyan_half[1], places=1)
+        self.assertAlmostEqual(255.0, cyan_half[2], places=1)
+        self.assertAlmostEqual(0.5, cyan_half[3], places=3)
+
+        # rad & grad hue units + trailing !important stripping
+        self.assertIsNotNone(audit.parse_css_color("hsl(200grad 100% 50%) !important"))
+        self.assertIsNotNone(audit.parse_css_color("hsl(3.14159rad 100% 50%)"))
+        self.assertEqual((255.0, 255.0, 255.0, 1.0), audit.parse_css_color("#ffffff !important"))
+        self.assertEqual((255.0, 0.0, 0.0, 0.5), audit.parse_css_color("rgb(255 0 0 / 50%) !important"))
+
+        # Malformed mixed comma/slash syntax, extra slashes, empty tokens, non-finite numbers
+        for bad in (
+            "rgb(255, 0, 0 / 0.5)",
+            "rgb(255 0 0 / 0.5 / 0.5)",
+            "rgb(255, , 0)",
+            "rgb(nan, 0, 0)",
+            "rgba(0, 0, 0, inf)",
+            "hsl(badunit, 50%, 50%)",
+        ):
+            self.assertIsNone(audit.parse_css_color(bad), f"Expected None for malformed color: {bad}")
+
+    def test_css_comments_declarations_nested_vars_and_units(self):
+        # Comment stripper preserves /* */ inside quoted strings and drops unclosed EOF comments
+        css = 'body { content: "/* keep */"; /* drop */ color: #fff; } /* unclosed eof'
+        stripped = audit.strip_css_comments(css)
+        self.assertIn('"/* keep */"', stripped)
+        self.assertNotIn("drop", stripped)
+        self.assertNotIn("unclosed", stripped)
+
+        # Declaration splitter respects semicolons inside quotes and url(...) parens
+        decls = audit.parse_declarations(
+            'background-image: url("data:image/svg+xml;utf8,<svg/>"); content: "a;b"; --r-ink: #fff !important;'
+        )
+        self.assertEqual('url("data:image/svg+xml;utf8,<svg/>")', decls["background-image"])
+        self.assertEqual('"a;b"', decls["content"])
+        self.assertEqual("#fff !important", decls["--r-ink"])
+
+        # Nested var() with functional color fallback, !important stripping, cycle breaking, word boundary
+        scopes = [{"--a": "var(--b)", "--b": "var(--a, #123456)", "--ok": "#abcdef !important"}]
+        self.assertEqual(
+            "rgba(244, 244, 246, 0.94)",
+            audit.resolve_css_var("var(--missing, var(--also-missing, rgba(244, 244, 246, 0.94)))", scopes),
+        )
+        self.assertEqual("#123456", audit.resolve_css_var("var(--a)", scopes))
+        self.assertEqual("#abcdef", audit.resolve_css_var("var(--ok) !important", scopes))
+        self.assertEqual("foo-var(--ok)", audit.resolve_css_var("foo-var(--ok)", scopes))
+
+        # parse_number_with_unit handles !important and rejects non-finite values
+        self.assertAlmostEqual(1.8, audit.parse_number_with_unit("1.8 !important"), places=3)
+        self.assertAlmostEqual(66.0, audit.parse_number_with_unit("66ch !important", "ch"), places=3)
+        self.assertIsNone(audit.parse_number_with_unit("nan"))
+
 
 class TestReaderA11yCanonAudit(unittest.TestCase):
     @classmethod
@@ -363,6 +427,132 @@ class TestReaderA11yCanonAudit(unittest.TestCase):
             check=False,
         )
         self.assertEqual(2, proc.returncode)
+
+    # ---- Negative regressions: Hardening (Parser, A11y, CSS HSL/Nested Var, Canon v7.1) ----
+
+    def test_regression_parser_inert_dom_hidden_subtrees_and_accessible_names(self):
+        html_doc = """<!doctype html>
+        <html lang="en"><head>
+          <title>Reader Audit Fixture</title>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta name="twitter:title" content="Twitter Meta Title Token">
+          <meta property="og:image:alt" content="OG Image Alt Token">
+          <script type="application/ld+json">{"@type":"Book","name":"Fractured Code"}</script>
+        </head><body>
+          <a class="skip-link" href="#main">Skip</a>
+          <header><nav aria-label="Primary"><a href="/">Home</a></nav></header>
+          <main id="main">
+            <h1>Title</h1>
+            <template><div id="main">Inert template Solana leak</div></template>
+            <noscript><p id="main">Inert noscript GoalChain leak</p></noscript>
+            <button id="icon-only"><span aria-hidden="true">X</span></button>
+            <button id="img-btn"><img src="/x.png" alt="Close reader"></button>
+            <label><input id="empty-wrap" type="text"></label>
+            <label>Email address <input id="good-wrap" type="email"></label>
+            <div hidden><button id="hidden-btn">Hidden action</button></div>
+            <div aria-hidden="true"><button id="aria-hidden-btn">Aria hidden</button></div>
+            <div role="region" id="no-content-name">Inner prose only</div>
+            <span id="dup">First label</span><span id="dup">Second label</span>
+            <button id="ref-btn" aria-labelledby="dup"></button>
+          </main>
+          <footer>Unclosed tail"""
+        p = audit.PageAuditParser()
+        p.feed(html_doc)
+        p.close()
+
+        # Inert <template>/<noscript> ignored; twitter:title & og:image:alt included; JSON-LD captured
+        self.assertNotIn("Solana", p.visible_text)
+        self.assertNotIn("GoalChain", p.visible_text)
+        self.assertIn("Twitter Meta Title Token", p.visible_text)
+        self.assertIn("OG Image Alt Token", p.visible_text)
+        self.assertEqual(1, len(p.jsonld_texts))
+        self.assertIn("Fractured Code", p.jsonld_texts[0])
+        # Duplicate #main only existed inside <template>/<noscript> -> must NOT appear as duplicate ID
+        self.assertEqual(1, p.all_ids.count("main"))
+
+        by_id = {el.attrs.get("id"): el for el in p.elements if el.attrs.get("id")}
+        # aria-hidden icon text excluded; non-decorative <img alt> included
+        self.assertEqual("", audit.accessible_name(by_id["icon-only"], p))
+        self.assertEqual("Close reader", audit.accessible_name(by_id["img-btn"], p))
+        # Empty wrapping <label> no longer returns fake "wrapped-label"
+        self.assertEqual("", audit.accessible_name(by_id["empty-wrap"], p))
+        self.assertEqual("Email address", audit.accessible_name(by_id["good-wrap"], p))
+        # allow_content=False suppresses inner text; aria-labelledby resolves first matching ID
+        self.assertEqual("", audit.accessible_name(by_id["no-content-name"], p, allow_content=False))
+        self.assertEqual("First label", audit.accessible_name(by_id["ref-btn"], p, allow_content=False))
+        # hidden / aria-hidden subtrees are not keyboard focusable
+        self.assertFalse(audit.is_keyboard_focusable(by_id["hidden-btn"]))
+        self.assertFalse(audit.is_keyboard_focusable(by_id["aria-hidden-btn"]))
+        # Unclosed <footer> finalized by close()
+        footers = [el for el in p.elements if el.tag == "footer"]
+        self.assertEqual("Unclosed tail", footers[0].text)
+
+        # End-to-end: hiding reader controls via aria-hidden fails focusability, and empty <label> fails a11y-input-label
+        findings = audit.audit_reader_a11y("fixture.html", p, require_reader_controls=False)
+        fids = {f.check_id for f in findings}
+        self.assertIn("a11y-button-name", fids)
+        self.assertIn("a11y-input-label", fids)
+
+    def test_regression_expanded_canon_v71_dates_kora_negation_stores_and_brand_leaks(self):
+        # Verify negated Kora partner regex directly
+        self.assertIsNone(audit.KORA_PARTNER_RX.search("Kora Vega is not his partner in the resistance."))
+        self.assertIsNone(audit.KORA_PARTNER_RX.search("Kora Vega is no longer his partner."))
+        self.assertIsNone(audit.KORA_PARTNER_RX.search("Never partner with Kora Vega."))
+        self.assertIsNotNone(audit.KORA_PARTNER_RX.search("Kora Vega, his partner in the resistance."))
+
+        with self._clone_dist() as td:
+            dist = os.path.join(td, "dist")
+            self._mutate_file(
+                dist,
+                "book.html",
+                lambda s: s.replace("partner", "not partner").replace(
+                    "</body>",
+                    (
+                        "<p>Q1 2027 release on 08.02.2027 in Neo\u2013Veridia. "
+                        "Available now on Audible, Google Play Books, Bookshop.org; pre-ordering open. "
+                        "Powered by on-chain smart contracts, cryptocurrency staking, airdrop, memecoin. "
+                        "Kora Vega fled the sector. Later she was called his sister.</p></body>"
+                    ),
+                ),
+            )
+            code, out, _ = run_cli_inproc([dist, "--strict", "--json"])
+            self.assertEqual(1, code)
+            ids = self._finding_ids(json.loads(out))
+            for expected in (
+                "canon-kora-partner",
+                "canon-kora-sister",
+                "canon-exact-date-forbidden",
+                "canon-neo-veridia-forbidden",
+                "canon-store-available-now",
+                "canon-store-audible",
+                "canon-store-google-play-books",
+                "canon-store-bookshop",
+                "canon-store-preorder",
+                "canon-brand-onchain",
+                "canon-brand-smart-contract",
+                "canon-brand-crypto",
+                "canon-brand-staking",
+                "canon-brand-airdrop",
+                "canon-brand-memecoin",
+            ):
+                self.assertIn(expected, ids, f"Missing expected hardened finding: {expected}")
+
+    def test_regression_css_hsl_important_and_nested_var_contrast(self):
+        with self._clone_dist() as td:
+            dist = os.path.join(td, "dist")
+            # Replace Sepia accent with low-contrast HSL via nested var() + !important
+            self._mutate_file(
+                dist,
+                "assets/css/site.css",
+                lambda s: s.replace(
+                    "--r-accent: #8a4b08;",
+                    "--r-accent: var(--unset-accent, var(--unset-2, hsl(40 70% 70%))) !important;",
+                ),
+            )
+            code, out, _ = run_cli_inproc([dist, "--strict", "--json"])
+            self.assertEqual(1, code)
+            ids = self._finding_ids(json.loads(out))
+            self.assertIn("contrast-aa-fail-sepia-accent_link", ids)
 
 
 if __name__ == "__main__":

@@ -39,14 +39,16 @@ from __future__ import annotations
 
 import argparse
 import collections
+import colorsys
 import dataclasses
 import html
 import json
+import math
 import os
 import re
 import sys
 from html.parser import HTMLParser
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DIST_DIR = os.path.join(os.path.dirname(HERE), "dist")
@@ -89,11 +91,14 @@ MAX_MEASURE_CH = 80.0
 
 KIT_FORM_ID = "10366763"
 KIT_ENDPOINT = f"https://app.kit.com/forms/{KIT_FORM_ID}/subscriptions"
+KIT_WRONG_FORM_RX = re.compile(rf"app\.kit\.com/forms/(?!{KIT_FORM_ID}\b)\d+", re.IGNORECASE)
+
+REQUIRED_READER_THEMES: Tuple[str, ...] = ("obsidian", "terminal", "sepia")
 
 BRAND_FORBIDDEN_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("brand-goalchain", r"\bGoalChain\b"),
     ("brand-solana", r"\bSolana\b"),
-    ("brand-crypto", r"\bcrypto\b"),
+    ("brand-crypto", r"\bcrypto(?:currenc(?:y|ies))?\b"),
     ("brand-token", r"\btokens?\b"),
     ("brand-blockchain", r"\bblockchain\b"),
     ("brand-web3", r"\bweb3\b"),
@@ -102,6 +107,11 @@ BRAND_FORBIDDEN_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("brand-devnet", r"\bDevnet\b"),
     ("brand-play-domain", r"play\.goalworld\.fun"),
     ("brand-nft", r"\bNFTs?\b"),
+    ("brand-onchain", r"\bon[\s\-\u2010-\u2015]?chain\b"),
+    ("brand-smart-contract", r"\bsmart\s+contracts?\b"),
+    ("brand-airdrop", r"\bairdrops?\b"),
+    ("brand-staking", r"\bstaking\b"),
+    ("brand-memecoin", r"\bmemecoins?\b"),
 )
 
 STORE_FORBIDDEN_PATTERNS: Tuple[Tuple[str, str], ...] = (
@@ -109,26 +119,55 @@ STORE_FORBIDDEN_PATTERNS: Tuple[Tuple[str, str], ...] = (
     ("store-kindle", r"\bKindle\b"),
     ("store-kobo", r"\bKobo\b"),
     ("store-apple-books", r"Apple\s+Books"),
+    ("store-google-play-books", r"Google\s+Play\s+Books"),
     ("store-gumroad", r"\bGumroad\b"),
     ("store-barnes-noble", r"Barnes\s*(?:&|and)\s*Noble"),
     ("store-kdp", r"\bKDP\b"),
-    ("store-preorder", r"\bpre-?order\b"),
+    ("store-audible", r"\bAudible\b"),
+    ("store-bookshop", r"\bBookshop(?:\.org)?\b"),
+    ("store-ingramspark", r"\bIngramSpark\b"),
+    ("store-draft2digital", r"\bDraft2Digital\b"),
+    ("store-smashwords", r"\bSmashwords\b"),
+    ("store-nook", r"\bNook\b"),
+    ("store-preorder", r"\bpre[\s\-\u2010-\u2015]?order(?:s|ing)?\b"),
+    ("store-available-now", r"\b(?:available|buy|order|out)\s+now\b"),
+)
+
+_MONTH_PAT = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|"
+    r"Aug(?:ust)?|Sept(?:ember)?|Sep|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
 )
 
 EXACT_DATE_2027_PATTERNS: Tuple[str, ...] = (
-    r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*2027)?\b",
-    r"\b\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+2027\b",
-    r"\b2027-\d{2}-\d{2}\b",
+    rf"\b{_MONTH_PAT}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s*2027)?\b",
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH_PAT}\s+2027\b",
+    rf"\b{_MONTH_PAT}\s+2027\b",
+    r"\bQ[1-4]\s*2027\b",
+    r"\b2027[-/.]\d{1,2}[-/.]\d{1,2}\b",
+    r"\b\d{1,2}[-/.]\d{1,2}[-/.]2027\b",
 )
 
 AI_VOICE_FORBIDDEN_RX = re.compile(r"\bAI voices?\b|\bTTS\b|text[- ]to[- ]speech", re.IGNORECASE)
-KORA_SISTER_RX = re.compile(r"Kora[^.]{0,80}\bsister\b|\bsister\b[^.]{0,80}Kora", re.IGNORECASE)
+KORA_SISTER_RX = re.compile(
+    r"Kora\s+Vega[\s\S]{0,120}\bsister\b|\bsister\b[\s\S]{0,120}Kora\s+Vega|"
+    r"Kora[^.?!]{0,100}\bsister\b|\bsister\b[^.?!]{0,100}Kora",
+    re.IGNORECASE,
+)
 KORA_PARTNER_RX = re.compile(
-    r"Kora\s+Vega[^.]{0,140}\bpartner\b|\bpartner\b[^.]{0,100}Kora\s+Vega",
+    r"Kora\s+Vega(?!(?:[^.?!]{0,80}\b(?:not|never|no\s+longer)\b[^.?!]{0,40}\bpartner\b))[^.?!]{0,140}\bpartner\b|"
+    r"(?<!\bnot\s)(?<!\bnever\s)\bpartner\b[^.?!]{0,100}Kora\s+Vega",
     re.IGNORECASE,
 )
 CHAPTERS_EPILOGUE_RX = re.compile(r"15\s+chapters\s*\+\s*epilogue", re.IGNORECASE)
-NEO_VERIDIA_RX = re.compile(r"Neo[- ]Veridia", re.IGNORECASE)
+CONFLICTING_CHAPTERS_RX = re.compile(r"\b(?!15\b)\d{1,2}\s+chapters\b", re.IGNORECASE)
+NEO_VERIDIA_RX = re.compile(r"Neo[\s\-\u2010-\u2015]?Veridia", re.IGNORECASE)
+VOICE_OF_VOID_RX = re.compile(r"Voice\s+of\s+the\s+Void", re.IGNORECASE)
+EXPANSION_BOAST_RX = re.compile(r"17\s?k\b[^.]{0,40}74\s?k|17,000[^.]{0,40}74,000", re.IGNORECASE)
+INVEST_FORBIDDEN_RX = re.compile(
+    r"play[- ]to[- ]earn|buyback|burn\s+mechanism|\binvest(?:ment|ors?)?\b|revenue[- ]share",
+    re.IGNORECASE,
+)
+INVEST_DISCLAIMER_RX = re.compile(r"(?:never|not|no|nor|nothing|without)\b[^.]{0,60}$", re.IGNORECASE)
 
 
 @dataclasses.dataclass
@@ -193,64 +232,170 @@ NAMED_COLORS: Dict[str, RGBA] = {
 }
 
 
+_IMPORTANT_RX = re.compile(r"\s*!important\s*$", re.IGNORECASE)
+
+
+def _strip_important(val: str) -> str:
+    return _IMPORTANT_RX.sub("", val.strip()).strip()
+
+
+def _parse_alpha_token(alpha_tok: str) -> Optional[float]:
+    tok = alpha_tok.strip()
+    if not tok:
+        return None
+    try:
+        if tok.endswith("%"):
+            a = float(tok[:-1]) / 100.0
+        else:
+            a = float(tok)
+    except ValueError:
+        return None
+    if not math.isfinite(a):
+        return None
+    return max(0.0, min(1.0, a))
+
+
+def _split_func_color_args(inner: str) -> Optional[Tuple[List[str], Optional[str]]]:
+    """Parse CSS Color 3 (comma) or CSS Color 4 (space / slash) functional color arguments."""
+    text = inner.strip()
+    if not text:
+        return None
+    if "/" in text:
+        if "," in text:
+            return None
+        rgb_part, alpha_part = text.split("/", 1)
+        if "/" in alpha_part:
+            return None
+        parts = rgb_part.split()
+        alpha_str = alpha_part.strip()
+        if not alpha_str or len(alpha_str.split()) != 1:
+            return None
+        return (parts, alpha_str) if len(parts) == 3 else None
+
+    if "," in text:
+        raw_parts = [p.strip() for p in text.split(",")]
+        if any(not p for p in raw_parts):
+            return None
+        if len(raw_parts) == 3:
+            return (raw_parts, None)
+        if len(raw_parts) == 4:
+            return (raw_parts[:3], raw_parts[3])
+        return None
+
+    parts = text.split()
+    if len(parts) == 3:
+        return (parts, None)
+    return None
+
+
+def _parse_hue_degrees(tok: str) -> Optional[float]:
+    t = tok.strip().lower()
+    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)?", t)
+    if not m:
+        return None
+    val = float(m.group(1))
+    if not math.isfinite(val):
+        return None
+    unit = m.group(2) or "deg"
+    if unit == "deg":
+        return val
+    if unit == "turn":
+        return val * 360.0
+    if unit == "rad":
+        return val * (180.0 / math.pi)
+    if unit == "grad":
+        return val * 0.9
+    return None
+
+
 def parse_css_color(raw: str) -> Optional[RGBA]:
-    """Parse hex (#rgb, #rgba, #rrggbb, #rrggbbaa), rgb(), rgba(), or basic named colors."""
-    val = raw.strip().lower()
+    """Parse hex (#rgb, #rgba, #rrggbb, #rrggbbaa), rgb()/rgba(), hsl()/hsla(), or basic named colors."""
+    val = _strip_important(raw).lower()
     if val in NAMED_COLORS:
         return NAMED_COLORS[val]
 
     if val.startswith("#"):
         h = val[1:]
         if len(h) == 3 and all(c in "0123456789abcdef" for c in h):
-            return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), 1.0)
+            return (float(int(h[0] * 2, 16)), float(int(h[1] * 2, 16)), float(int(h[2] * 2, 16)), 1.0)
         if len(h) == 4 and all(c in "0123456789abcdef" for c in h):
             return (
-                int(h[0] * 2, 16),
-                int(h[1] * 2, 16),
-                int(h[2] * 2, 16),
+                float(int(h[0] * 2, 16)),
+                float(int(h[1] * 2, 16)),
+                float(int(h[2] * 2, 16)),
                 int(h[3] * 2, 16) / 255.0,
             )
         if len(h) == 6 and all(c in "0123456789abcdef" for c in h):
-            return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 1.0)
+            return (float(int(h[0:2], 16)), float(int(h[2:4], 16)), float(int(h[4:6], 16)), 1.0)
         if len(h) == 8 and all(c in "0123456789abcdef" for c in h):
             return (
-                int(h[0:2], 16),
-                int(h[2:4], 16),
-                int(h[4:6], 16),
+                float(int(h[0:2], 16)),
+                float(int(h[2:4], 16)),
+                float(int(h[4:6], 16)),
                 int(h[6:8], 16) / 255.0,
             )
         return None
 
     m = re.fullmatch(r"rgba?\(\s*([^)]+?)\s*\)", val)
     if m:
-        inner = m.group(1).strip()
-        alpha_str: Optional[str] = None
-        if "/" in inner:
-            rgb_part, alpha_str = inner.split("/", 1)
-            parts = [p for p in re.split(r"[\s,]+", rgb_part.strip()) if p]
-        else:
-            parts = [p for p in re.split(r"[\s,]+", inner) if p]
-            if len(parts) == 4:
-                alpha_str = parts.pop()
-        if len(parts) != 3:
+        split = _split_func_color_args(m.group(1))
+        if split is None:
             return None
+        parts, alpha_str = split
 
         def _chan(tok: str) -> float:
             if tok.endswith("%"):
-                return max(0.0, min(255.0, float(tok[:-1]) * 2.55))
-            return max(0.0, min(255.0, float(tok)))
+                num = float(tok[:-1]) * 2.55
+            else:
+                num = float(tok)
+            if not math.isfinite(num):
+                raise ValueError("non-finite")
+            return max(0.0, min(255.0, num))
 
         try:
             r, g, b = _chan(parts[0]), _chan(parts[1]), _chan(parts[2])
-            if alpha_str is None:
-                a = 1.0
-            else:
-                alpha_tok = alpha_str.strip()
-                a = float(alpha_tok[:-1]) / 100.0 if alpha_tok.endswith("%") else float(alpha_tok)
-                a = max(0.0, min(1.0, a))
-            return (r, g, b, a)
         except ValueError:
             return None
+        if alpha_str is None:
+            a = 1.0
+        else:
+            parsed_a = _parse_alpha_token(alpha_str)
+            if parsed_a is None:
+                return None
+            a = parsed_a
+        return (r, g, b, a)
+
+    m_hsl = re.fullmatch(r"hsla?\(\s*([^)]+?)\s*\)", val)
+    if m_hsl:
+        split = _split_func_color_args(m_hsl.group(1))
+        if split is None:
+            return None
+        parts, alpha_str = split
+        hue_deg = _parse_hue_degrees(parts[0])
+        if hue_deg is None:
+            return None
+
+        def _pct_0_1(tok: str) -> float:
+            t = tok.strip()
+            num = float(t[:-1]) if t.endswith("%") else float(t)
+            if not math.isfinite(num):
+                raise ValueError("non-finite")
+            return max(0.0, min(1.0, num / 100.0))
+
+        try:
+            sat = _pct_0_1(parts[1])
+            lig = _pct_0_1(parts[2])
+        except ValueError:
+            return None
+        if alpha_str is None:
+            a = 1.0
+        else:
+            parsed_a = _parse_alpha_token(alpha_str)
+            if parsed_a is None:
+                return None
+            a = parsed_a
+        r_f, g_f, b_f = colorsys.hls_to_rgb((hue_deg % 360.0) / 360.0, lig, sat)
+        return (r_f * 255.0, g_f * 255.0, b_f * 255.0, a)
 
     return None
 
@@ -301,12 +446,81 @@ def contrast_ratio(fg: RGB, bg: RGB) -> float:
 
 
 def strip_css_comments(css: str) -> str:
-    return re.sub(r"/\*[\s\S]*?\*/", "", css)
+    """Strip CSS /* ... */ comments (including unclosed EOF comments) without corrupting quoted strings."""
+    out: List[str] = []
+    i = 0
+    n = len(css)
+    in_quote: Optional[str] = None
+    while i < n:
+        ch = css[i]
+        if in_quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(css[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+        else:
+            if ch in ("'", '"'):
+                in_quote = ch
+                out.append(ch)
+                i += 1
+            elif ch == "/" and i + 1 < n and css[i + 1] == "*":
+                end = css.find("*/", i + 2)
+                out.append(" ")
+                if end == -1:
+                    break
+                i = end + 2
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
+def _split_css_statements(body: str) -> List[str]:
+    """Split CSS declarations on top-level semicolons (ignoring ';' inside quotes or parens)."""
+    stmts: List[str] = []
+    buf: List[str] = []
+    paren_depth = 0
+    in_quote: Optional[str] = None
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if in_quote:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(body[i + 1])
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+        else:
+            if ch in ("'", '"'):
+                in_quote = ch
+                buf.append(ch)
+            elif ch == "(":
+                paren_depth += 1
+                buf.append(ch)
+            elif ch == ")":
+                paren_depth = max(0, paren_depth - 1)
+                buf.append(ch)
+            elif ch == ";" and paren_depth == 0:
+                stmts.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        i += 1
+    if buf:
+        stmts.append("".join(buf))
+    return stmts
 
 
 def parse_declarations(body: str) -> Dict[str, str]:
     decls: Dict[str, str] = {}
-    for stmt in body.split(";"):
+    for stmt in _split_css_statements(body):
         stmt = stmt.strip()
         if not stmt or ":" not in stmt:
             continue
@@ -378,31 +592,93 @@ def resolve_css_var(
     raw_value: str,
     scopes: Sequence[Dict[str, str]],
     depth: int = 0,
+    visited: FrozenSet[str] = frozenset(),
 ) -> str:
-    """Resolve var(--token, fallback) references across ordered declaration scopes."""
-    if depth > 8 or "var(" not in raw_value:
-        return raw_value.strip()
+    """Resolve nested var(--token, fallback) references across ordered declaration scopes."""
+    cleaned = _strip_important(raw_value)
+    if depth > 16 or "var(" not in cleaned.lower():
+        return cleaned
 
-    def _replace(match: re.Match[str]) -> str:
-        name = match.group(1).strip()
-        fallback = match.group(2).strip() if match.group(2) is not None else ""
-        for scope in scopes:
-            if name in scope:
-                return resolve_css_var(scope[name], scopes, depth + 1)
-        if fallback:
-            return resolve_css_var(fallback, scopes, depth + 1)
-        return match.group(0)
+    out: List[str] = []
+    i = 0
+    n = len(cleaned)
+    lower = cleaned.lower()
+    while i < n:
+        pos = lower.find("var(", i)
+        if pos == -1:
+            out.append(cleaned[i:])
+            break
+        if pos > 0 and (cleaned[pos - 1].isalnum() or cleaned[pos - 1] in ("_", "-")):
+            out.append(cleaned[i : pos + 4])
+            i = pos + 4
+            continue
+        out.append(cleaned[i:pos])
+        j = pos + 4
+        paren_depth = 1
+        in_quote: Optional[str] = None
+        comma_idx: Optional[int] = None
+        while j < n and paren_depth > 0:
+            ch = cleaned[j]
+            if in_quote:
+                if ch == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if ch == in_quote:
+                    in_quote = None
+            else:
+                if ch in ("'", '"'):
+                    in_quote = ch
+                elif ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    paren_depth -= 1
+                    if paren_depth == 0:
+                        break
+                elif ch == "," and paren_depth == 1 and comma_idx is None:
+                    comma_idx = j
+            j += 1
 
-    return re.sub(r"var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+))?\)", _replace, raw_value).strip()
+        if paren_depth != 0:
+            out.append(cleaned[pos:])
+            break
+
+        if comma_idx is not None:
+            name = cleaned[pos + 4 : comma_idx].strip()
+            fallback: Optional[str] = cleaned[comma_idx + 1 : j].strip()
+        else:
+            name = cleaned[pos + 4 : j].strip()
+            fallback = None
+
+        if not re.fullmatch(r"--[a-zA-Z0-9_-]+", name):
+            out.append(cleaned[pos : j + 1])
+            i = j + 1
+            continue
+
+        resolved: Optional[str] = None
+        if name not in visited:
+            for scope in scopes:
+                if name in scope:
+                    resolved = resolve_css_var(scope[name], scopes, depth + 1, visited | {name})
+                    break
+        if resolved is None and fallback:
+            resolved = resolve_css_var(fallback, scopes, depth + 1, visited | {name})
+
+        out.append(resolved if resolved is not None else cleaned[pos : j + 1])
+        i = j + 1
+
+    return "".join(out).strip()
 
 
 def parse_number_with_unit(val: str, expected_unit: str = "") -> Optional[float]:
-    val = val.strip().lower()
+    val = _strip_important(val).lower()
     if expected_unit:
         m = re.fullmatch(rf"([+-]?(?:\d+(?:\.\d+)?|\.\d+)){re.escape(expected_unit)}", val)
     else:
         m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d+)?|\.\d+))", val)
-    return float(m.group(1)) if m else None
+    if not m:
+        return None
+    num = float(m.group(1))
+    return num if math.isfinite(num) else None
 
 
 # ---------------------------------------------------------------------------
@@ -410,14 +686,21 @@ def parse_number_with_unit(val: str, expected_unit: str = "") -> Optional[float]
 # ---------------------------------------------------------------------------
 
 
+INERT_DOM_TAGS = frozenset({"template", "noscript"})
+
+
 @dataclasses.dataclass
 class ElementRecord:
     tag: str
     attrs: Dict[str, str]
     text: str = ""
+    acc_text: str = ""
     parent_tags: Tuple[str, ...] = ()
     in_form_index: Optional[int] = None
     in_controls_index: Optional[int] = None
+    is_hidden_tree: bool = False
+    is_aria_hidden_tree: bool = False
+    wrapping_label: Optional["ElementRecord"] = None
 
 
 class PageAuditParser(HTMLParser):
@@ -432,23 +715,76 @@ class PageAuditParser(HTMLParser):
         self.elements: List[ElementRecord] = []
         self.forms: List[Dict[str, Any]] = []
         self.controls_regions: List[Dict[str, Any]] = []
+        self.labels: List[ElementRecord] = []
         self.script_srcs: List[str] = []
         self.stylesheet_hrefs: List[str] = []
         self.label_for_ids: Dict[str, str] = {}
+        self.jsonld_texts: List[str] = []
         self._visible_parts: List[str] = []
 
         self._skip_depth: int = 0
+        self._inert_depth: int = 0
+        self._hidden_depth: int = 0
+        self._aria_hidden_depth: int = 0
         self._in_title: bool = False
         self._title_buf: List[str] = []
+        self._in_jsonld: bool = False
+        self._jsonld_buf: List[str] = []
         self._tag_stack: List[str] = []
-        self._open_records: List[Tuple[int, ElementRecord, List[str]]] = []
+        # (stack_depth, rec, raw_buf, acc_buf, base_hidden, base_aria_hidden, pushed_hidden, pushed_aria_hidden)
+        self._open_records: List[Tuple[int, ElementRecord, List[str], List[str], int, int, bool, bool]] = []
         self._form_stack: List[int] = []
         self._controls_stack: List[int] = []
-        self._label_stack: List[Tuple[Optional[str], List[str]]] = []
+        self._label_stack: List[ElementRecord] = []
+
+    def _finalize_record(self, rec: ElementRecord, raw_buf: List[str], acc_buf: List[str]) -> None:
+        rec.text = re.sub(r"\s+", " ", "".join(raw_buf)).strip()
+        rec.acc_text = re.sub(r"\s+", " ", "".join(acc_buf)).strip()
+        if rec.tag == "form" and self._form_stack:
+            self._form_stack.pop()
+        if "data-reader-controls" in rec.attrs and self._controls_stack:
+            self._controls_stack.pop()
+        if rec.tag == "label" and self._label_stack:
+            self._label_stack.pop()
+            for_id = rec.attrs.get("for", "").strip()
+            ltxt = rec.attrs.get("aria-label", "").strip() or rec.acc_text
+            if for_id and ltxt:
+                self.label_for_ids[for_id] = ltxt
+
+    def close(self) -> None:
+        super().close()
+        if self._in_title:
+            self._in_title = False
+            self.title_text = re.sub(r"\s+", " ", "".join(self._title_buf)).strip()
+        if self._in_jsonld:
+            self._in_jsonld = False
+            txt = "".join(self._jsonld_buf).strip()
+            if txt:
+                self.jsonld_texts.append(txt)
+            self._jsonld_buf = []
+        while self._open_records:
+            _, rec, raw_buf, acc_buf, _, _, pushed_h, pushed_ah = self._open_records.pop()
+            if pushed_h and self._hidden_depth:
+                self._hidden_depth -= 1
+            if pushed_ah and self._aria_hidden_depth:
+                self._aria_hidden_depth -= 1
+            self._finalize_record(rec, raw_buf, acc_buf)
 
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         t = tag.lower()
         a: Dict[str, str] = {k.lower(): ("" if v is None else v) for k, v in attrs}
+
+        if t in INERT_DOM_TAGS:
+            self._inert_depth += 1
+            self._skip_depth += 1
+            self._tag_stack.append(t)
+            return
+
+        if self._inert_depth > 0:
+            if t not in VOID_TAGS:
+                self._tag_stack.append(t)
+            return
+
         self._tag_stack.append(t)
 
         if t in SKIP_TEXT_TAGS:
@@ -458,16 +794,24 @@ class PageAuditParser(HTMLParser):
             self.html_attrs = a
         elif t == "title":
             self._in_title = True
+        elif t == "script":
+            if a.get("src"):
+                self.script_srcs.append(a["src"])
+            if a.get("type", "").strip().lower() == "application/ld+json":
+                self._in_jsonld = True
+                self._jsonld_buf = []
         elif t == "meta":
             name = a.get("name", "").lower()
             prop = a.get("property", "").lower()
             if name == "viewport":
                 self.meta_viewport = a.get("content", "")
-            if name in ("description", "twitter:description") or prop in ("og:description", "og:title"):
+            if name in ("description", "twitter:description", "twitter:title") or prop in (
+                "og:description",
+                "og:title",
+                "og:image:alt",
+            ):
                 if a.get("content"):
                     self._visible_parts.append(a["content"])
-        elif t == "script" and a.get("src"):
-            self.script_srcs.append(a["src"])
         elif t == "link" and "stylesheet" in a.get("rel", "").lower().split() and a.get("href"):
             self.stylesheet_hrefs.append(a["href"])
 
@@ -478,21 +822,29 @@ class PageAuditParser(HTMLParser):
         if "id" in a and a["id"]:
             self.all_ids.append(a["id"])
 
+        self_hidden = "hidden" in a or "inert" in a
+        self_aria_hidden = a.get("aria-hidden", "").strip().lower() == "true"
+
+        if t == "img" and not self_aria_hidden and not self_hidden:
+            img_alt = a.get("alt", "").strip()
+            if img_alt and a.get("role", "").strip().lower() not in ("presentation", "none"):
+                for _, _, _, acc_buf, base_h, base_ah, _, _ in self._open_records:
+                    if self._hidden_depth <= base_h and self._aria_hidden_depth <= base_ah:
+                        acc_buf.append(f" {img_alt} ")
+
         if t == "form":
             form_idx = len(self.forms)
-            self.forms.append({"attrs": a, "inputs": [], "buttons": [], "status_regions": []})
+            self.forms.append({"attrs": a, "inputs": [], "buttons": [], "status_regions": [], "record": None})
             self._form_stack.append(form_idx)
 
         if "data-reader-controls" in a:
             ctrl_idx = len(self.controls_regions)
-            self.controls_regions.append({"tag": t, "attrs": a, "groups": [], "buttons": []})
+            self.controls_regions.append({"tag": t, "attrs": a, "groups": [], "buttons": [], "record": None})
             self._controls_stack.append(ctrl_idx)
-
-        if t == "label":
-            self._label_stack.append((a.get("for") or None, []))
 
         cur_form = self._form_stack[-1] if self._form_stack else None
         cur_ctrl = self._controls_stack[-1] if self._controls_stack else None
+        wrapping_label = self._label_stack[-1] if (t == "input" and self._label_stack) else None
 
         rec = ElementRecord(
             tag=t,
@@ -500,8 +852,19 @@ class PageAuditParser(HTMLParser):
             parent_tags=tuple(self._tag_stack[:-1]),
             in_form_index=cur_form,
             in_controls_index=cur_ctrl,
+            is_hidden_tree=(self._hidden_depth > 0 or self_hidden),
+            is_aria_hidden_tree=(self._aria_hidden_depth > 0 or self_aria_hidden),
+            wrapping_label=wrapping_label,
         )
         self.elements.append(rec)
+
+        if t == "form" and cur_form is not None:
+            self.forms[cur_form]["record"] = rec
+        if "data-reader-controls" in a and cur_ctrl is not None:
+            self.controls_regions[cur_ctrl]["record"] = rec
+        if t == "label":
+            self.labels.append(rec)
+            self._label_stack.append(rec)
 
         if cur_form is not None:
             if t == "input":
@@ -518,9 +881,23 @@ class PageAuditParser(HTMLParser):
                 self.controls_regions[cur_ctrl]["buttons"].append(rec)
 
         if t not in VOID_TAGS:
-            self._open_records.append((len(self._tag_stack), rec, []))
+            if self_hidden:
+                self._hidden_depth += 1
+            if self_aria_hidden:
+                self._aria_hidden_depth += 1
+            self._open_records.append(
+                (
+                    len(self._tag_stack),
+                    rec,
+                    [],
+                    [],
+                    self._hidden_depth,
+                    self._aria_hidden_depth,
+                    self_hidden,
+                    self_aria_hidden,
+                )
+            )
         else:
-            # Immediately pop void tag from stack
             self._tag_stack.pop()
             if t in SKIP_TEXT_TAGS and self._skip_depth:
                 self._skip_depth -= 1
@@ -530,14 +907,30 @@ class PageAuditParser(HTMLParser):
         if t in VOID_TAGS:
             return
 
+        if self._inert_depth > 0:
+            if t in INERT_DOM_TAGS:
+                self._inert_depth -= 1
+                if self._skip_depth:
+                    self._skip_depth -= 1
+            for idx in range(len(self._tag_stack) - 1, -1, -1):
+                if self._tag_stack[idx] == t:
+                    del self._tag_stack[idx:]
+                    break
+            return
+
         if t == "title":
             self._in_title = False
             self.title_text = re.sub(r"\s+", " ", "".join(self._title_buf)).strip()
+        elif t == "script" and self._in_jsonld:
+            self._in_jsonld = False
+            txt = "".join(self._jsonld_buf).strip()
+            if txt:
+                self.jsonld_texts.append(txt)
+            self._jsonld_buf = []
 
         if t in SKIP_TEXT_TAGS and self._skip_depth:
             self._skip_depth -= 1
 
-        # Match open tag stack cleanly
         target_depth: Optional[int] = None
         for idx in range(len(self._tag_stack) - 1, -1, -1):
             if self._tag_stack[idx] == t:
@@ -547,29 +940,28 @@ class PageAuditParser(HTMLParser):
             return
 
         while self._open_records and self._open_records[-1][0] >= target_depth:
-            depth, rec, buf = self._open_records.pop()
-            rec.text = re.sub(r"\s+", " ", "".join(buf)).strip()
-            if rec.tag == "form" and self._form_stack:
-                self._form_stack.pop()
-            if "data-reader-controls" in rec.attrs and self._controls_stack:
-                self._controls_stack.pop()
-            if rec.tag == "label" and self._label_stack:
-                for_id, lbuf = self._label_stack.pop()
-                ltxt = re.sub(r"\s+", " ", "".join(lbuf)).strip()
-                if for_id and ltxt:
-                    self.label_for_ids[for_id] = ltxt
+            _, rec, raw_buf, acc_buf, _, _, pushed_h, pushed_ah = self._open_records.pop()
+            if pushed_h and self._hidden_depth:
+                self._hidden_depth -= 1
+            if pushed_ah and self._aria_hidden_depth:
+                self._aria_hidden_depth -= 1
+            self._finalize_record(rec, raw_buf, acc_buf)
 
         del self._tag_stack[target_depth - 1 :]
 
     def handle_data(self, data: str) -> None:
+        if self._inert_depth > 0:
+            return
         if self._in_title:
             self._title_buf.append(data)
+        if self._in_jsonld:
+            self._jsonld_buf.append(data)
         if not self._skip_depth:
             self._visible_parts.append(data)
-        for _, _, buf in self._open_records:
-            buf.append(data)
-        for _, lbuf in self._label_stack:
-            lbuf.append(data)
+        for _, _, raw_buf, acc_buf, base_h, base_ah, _, _ in self._open_records:
+            raw_buf.append(data)
+            if not self._skip_depth and self._hidden_depth <= base_h and self._aria_hidden_depth <= base_ah:
+                acc_buf.append(data)
 
     @property
     def visible_text(self) -> str:
@@ -580,14 +972,18 @@ class PageAuditParser(HTMLParser):
         return set(self.all_ids)
 
 
-def accessible_name(rec: ElementRecord, doc: PageAuditParser) -> str:
-    """Compute simplified WCAG accessible name for a control/element."""
+def accessible_name(rec: ElementRecord, doc: PageAuditParser, allow_content: bool = True) -> str:
+    """Compute WCAG accessible name; set allow_content=False for ARIA roles without name-from-content."""
     aria_label = rec.attrs.get("aria-label", "").strip()
     if aria_label:
         return aria_label
     labelled_by = rec.attrs.get("aria-labelledby", "").strip()
     if labelled_by:
-        id_map = {el.attrs.get("id"): el.text for el in doc.elements if el.attrs.get("id")}
+        id_map: Dict[str, str] = {}
+        for el in doc.elements:
+            eid = el.attrs.get("id", "")
+            if eid and eid not in id_map:
+                id_map[eid] = el.attrs.get("aria-label", "").strip() or el.text
         parts = [id_map.get(ref, "").strip() for ref in labelled_by.split()]
         joined = " ".join(p for p in parts if p).strip()
         if joined:
@@ -596,20 +992,22 @@ def accessible_name(rec: ElementRecord, doc: PageAuditParser) -> str:
         el_id = rec.attrs.get("id", "")
         if el_id and el_id in doc.label_for_ids:
             return doc.label_for_ids[el_id]
-        if "label" in rec.parent_tags:
-            return "wrapped-label"
+        if rec.wrapping_label is not None:
+            lbl = rec.wrapping_label.attrs.get("aria-label", "").strip() or rec.wrapping_label.acc_text.strip()
+            if lbl:
+                return lbl
         if rec.attrs.get("type", "").lower() in ("submit", "button", "reset") and rec.attrs.get("value"):
             return rec.attrs["value"].strip()
-    if rec.text.strip():
-        return rec.text.strip()
-    if rec.attrs.get("title", "").strip():
+    if allow_content and rec.acc_text.strip():
+        return rec.acc_text.strip()
+    if allow_content and rec.attrs.get("title", "").strip():
         return rec.attrs["title"].strip()
     return ""
 
 
 def is_keyboard_focusable(rec: ElementRecord) -> bool:
     """Check whether an interactive element is keyboard focusable in the Tab order."""
-    if "disabled" in rec.attrs:
+    if "disabled" in rec.attrs or rec.is_hidden_tree or rec.is_aria_hidden_tree:
         return False
     tabindex_raw = rec.attrs.get("tabindex")
     if tabindex_raw is not None:

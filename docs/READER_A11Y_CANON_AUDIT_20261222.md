@@ -91,4 +91,28 @@ python3 goalworld_site/tools/reader_a11y_canon_audit.py /path/to/dist --strict -
 
 ---
 
+## Adversarial Peer Review & Hardening
+
+Hardened `goalworld_site/tools/reader_a11y_canon_audit.py` (`+490/-92` lines) and added 5 targeted regression tests in `goalworld_site/tools/tests/test_reader_a11y_canon_audit.py`.
+
+### Findings & Fixes
+1. **CSS Color Parser Gaps (`P1`):** `parse_css_color()` previously lacked `hsl()`/`hsla()`, failed on trailing `!important`, and accepted malformed mixed CSS Color 3/4 separators or non-finite values.
+   - **Fix:** Added CSS Color 3/4 `hsl()`/`hsla()` parsing (`deg`/`rad`/`grad`/`turn`), strict comma vs. space/slash argument validation (`_split_func_color_args`, `_parse_alpha_token`), `!important` stripping (`_strip_important`), and `math.isfinite` bounds checks across color and numeric CSS parsers.
+2. **CSS Lexer & Nested `var()` Bugs (`P1`):** Regex comment stripping could corrupt `/*` inside quoted strings and leave unclosed EOF comments; naive `split(";")` broke data-URI `url(...)` declarations; non-nested `var()` regex failed on functional fallbacks like `rgba(...)` and could recurse on cyclic variables.
+   - **Fix:** Replaced with quote-aware `strip_css_comments()`, quote/paren-aware `_split_css_statements()`, and balanced-paren `resolve_css_var()` with cycle detection (`visited`) and word-boundary matching.
+3. **HTML Parser & Accessible-Name False Passes/Positives (`P1`):** Inert `<template>`/`<noscript>` subtrees polluted visible text and IDs; `aria-hidden="true"` icon glyphs inside buttons counted as accessible names; empty wrapping `<label><input></label>` returned a hardcoded `"wrapped-label"` string; `hidden`/`inert`/`aria-hidden` ancestors were not excluded from keyboard focusability; unclosed EOF tags were not finalized.
+   - **Fix:** Ignored `<template>`/`<noscript>` subtrees (`INERT_DOM_TAGS`); tracked `hidden`/`inert`/`aria-hidden` subtree state (`is_hidden_tree`, `is_aria_hidden_tree`, `acc_text`, `is_keyboard_focusable`); propagated non-decorative `<img alt>` into `acc_text`; computed real text for wrapping `<label>` elements; enforced first-ID-wins `aria-labelledby` resolution and added `allow_content=False`; added `PageAuditParser.close()` finalization, `twitter:title`/`og:image:alt` scanning, and `application/ld+json` capture (`jsonld_texts`).
+4. **Canon v7.1 & Brand-Separation Pattern Gaps (`P2`):** Negated partner copy (e.g., *"Kora Vega is not his partner"*) could false-pass `KORA_PARTNER_RX`; exact 2027 dates (`Q1 2027`, `Feb 2027`, `08.02.2027`), Unicode-dash `Neo–Veridia`, expanded bookstore/launch-claim terms (`Audible`, `Google Play Books`, `Bookshop.org`, `Available now`, `pre-ordering`), and expanded Web3 terms (`on-chain`, `cryptocurrency`, `smart contracts`, `airdrop`, `staking`, `memecoin`) were uncovered.
+   - **Fix:** Hardened `KORA_PARTNER_RX`, `KORA_SISTER_RX`, `EXACT_DATE_2027_PATTERNS`, `NEO_VERIDIA_RX`, `STORE_FORBIDDEN_PATTERNS`, and `BRAND_FORBIDDEN_PATTERNS` (plus added reusable Canon/Kit regex primitives for future check wiring).
+
+### Post-Hardening Verification
+- `python3 goalworld_site/tools/reader_a11y_canon_audit.py --strict`: **PASS** (`exit 0`, `0 errors`, `0 warnings`, `18/18 AA`, `15/18 AAA`)
+- `python3 -m unittest discover -s goalworld_site/tools/tests -v`: **PASS** (`51/51` tests green in `4.29s`):
+  - `test_reader_a11y_canon_audit.py`: **21/21** (`TestWcagContrastMath`: 5, `TestReaderA11yCanonAudit`: 16)
+  - `test_reader_experience.py`: **13/13**
+  - `test_book_funnel.py`: **8/8**
+  - `test_check_banned_strings.py`: **9/9**
+
+---
+
 `REVIEW: approved`
