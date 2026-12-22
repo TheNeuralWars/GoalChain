@@ -260,12 +260,16 @@ def load_literary_guard_rules(
         lcc.ES_AI_VOICE_RULE,
         rs.expansion_boast_rule,
         *rs.exact_date_rules,
+        *lcc.ES_RELEASE_EXTRA_RULES,
         *rs.store_rules,
+        *lcc.ES_STORE_EXTRA_RULES,
         *rs.claim_rules,
         *rs.lore_drift_rules,
+        *lcc.ES_LORE_EXTRA_RULES,
         *rs.literary_brand_rules,
         *lcc.ES_BRAND_EXTRA_RULES,
         *rs.universe_spoiler_rules,
+        *lcc.ES_SPOILER_EXTRA_RULES,
     ]
     warn_rules: list[lcc.CompiledRule] = []
     seen_ids = {r.id for r in block_rules}
@@ -330,18 +334,20 @@ def validate_queue(
         )
         return compiled_cards, issues, {"total_cards": 0, "valid_cards": 0}
 
-    # Scan queue-level metadata strings (including pricing) for canon/brand leaks
+    # Scan queue-level metadata strings (including pricing) for canon/brand leaks (incl. entity/percent-decoded variants)
     for meta_key in ("campaign", "book_title", "author", "release_window", "structure"):
         val = queue_obj.get(meta_key)
         if isinstance(val, str) and val.strip():
-            _append_rule_hits(issues, "<queue>", meta_key, val, block_rules, "error")
-            _append_rule_hits(issues, "<queue>", meta_key, val, warn_rules, "warning")
+            meta_variants = [val, html.unescape(val), urllib.parse.unquote(html.unescape(val))]
+            _append_variant_hits(issues, "<queue>", meta_key, meta_variants, block_rules, "error")
+            _append_variant_hits(issues, "<queue>", meta_key, meta_variants, warn_rules, "warning")
     pricing_meta = queue_obj.get("pricing")
     if pricing_meta is not None:
         pricing_blob = lcc.json_text_blob(pricing_meta)
         if pricing_blob.strip():
-            _append_rule_hits(issues, "<queue>", "pricing", pricing_blob, block_rules, "error")
-            _append_rule_hits(issues, "<queue>", "pricing", pricing_blob, warn_rules, "warning")
+            p_variants = [pricing_blob, html.unescape(pricing_blob), urllib.parse.unquote(html.unescape(pricing_blob))]
+            _append_variant_hits(issues, "<queue>", "pricing", p_variants, block_rules, "error")
+            _append_variant_hits(issues, "<queue>", "pricing", p_variants, warn_rules, "warning")
 
     seen_ids: set[str] = set()
     seen_refs: set[str] = set()

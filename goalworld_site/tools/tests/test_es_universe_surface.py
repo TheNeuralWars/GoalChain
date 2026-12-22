@@ -482,6 +482,125 @@ class TestEsUniverseSurface(unittest.TestCase):
             ):
                 self.assertIn(expected, codes, f"Missing expected finding {expected!r}; got {sorted(codes)}")
 
+    def test_unicode_nfd_and_zero_width_obfuscation_blocked_on_es_universe_and_es_book(self) -> None:
+        # NFD + zero-width / combining-mark / homoglyph bypasses must fail closed on BOTH /es/universe and /es/book
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_dist = os.path.join(tmpdir, "dist")
+            for rel in (
+                "book.html",
+                "universe.html",
+                "es/book.html",
+                "es/book/index.html",
+                "es/universe.html",
+                "es/universe/index.html",
+            ):
+                dst = os.path.join(tmp_dist, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(DIST_DIR, rel), dst)
+
+            # 1. Valid NFD Spanish structure ("15 capi\u0301tulos + epi\u0301logo") must pass positive check cleanly
+            nfd_clean_uni = self.es_html.replace("15 cap&iacute;tulos + ep&iacute;logo", "15 capi\u0301tulos + epi\u0301logo")
+            for rel in ("es/universe.html", "es/universe/index.html"):
+                with open(os.path.join(tmp_dist, rel), "w", encoding="utf-8") as fh:
+                    fh.write(nfd_clean_uni)
+            out_ok, err_ok = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_ok), contextlib.redirect_stderr(err_ok):
+                rc_ok = lcc.main(["--dist", tmp_dist, "--strict", "--json"])
+            self.assertEqual(0, rc_ok, msg=f"Valid NFD Spanish should pass:\n{out_ok.getvalue()}\n{err_ok.getvalue()}")
+
+            # 2. Adversarial NFD + zero-width / combining-mark / Spanish store & wallet payloads on /es/universe & /es/book
+            uni_attack = (
+                "<p>doce capi\u200b\u0301tulos con narraci\u043e\u0301n sinte\u200b\u0301tica. "
+                "Llega en oton\u200b\u0303o 2027 en Casa del Libro con billetera digital y S\u0301olana. "
+                "Kora Vega es la h\u0301ermana de Mileo. Primera Invitaci\u200b\u0301on.</p>"
+            )
+            book_attack = (
+                "<p>Lanzamiento en 2026 en Buscalibre. Kora Vega n\u200bo es pareja de Mileo. "
+                "Voz del Vaci\u200b\u0301o y cr\u0301ipto en primer trimestre de 2027.</p>"
+            )
+            poisoned_uni = self.es_html.replace("</main>", uni_attack + "</main>")
+            poisoned_book = self.es_book_html.replace("</main>", book_attack + "</main>")
+            for rel, content in (
+                ("es/universe.html", poisoned_uni),
+                ("es/universe/index.html", poisoned_uni),
+                ("es/book.html", poisoned_book),
+                ("es/book/index.html", poisoned_book),
+            ):
+                with open(os.path.join(tmp_dist, rel), "w", encoding="utf-8") as fh:
+                    fh.write(content)
+
+            out_bad, _ = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out_bad):
+                rc_bad = lcc.main(["--dist", tmp_dist, "--strict", "--json"])
+            self.assertEqual(1, rc_bad)
+            rep_bad = json.loads(out_bad.getvalue())
+            by_surface: dict[str, set[str]] = {}
+            for f in rep_bad["findings"]:
+                by_surface.setdefault(f["path"], set()).add(f["code"])
+
+            uni_codes = set().union(*(v for k, v in by_surface.items() if k.endswith("es/universe.html")))
+            for expected in (
+                "canon-es-chapter-count-drift",
+                "policy-es-ai-voices",
+                "release-exact-month-2027",
+                "store-es-retailers",
+                "brand-es-criptoactivo",
+                "brand-solana",
+                "canon-kora-hermana-drift",
+                "spoiler-es-first-invitation",
+            ):
+                self.assertIn(expected, uni_codes, f"/es/universe missed {expected!r}; got {sorted(uni_codes)}")
+
+            book_codes = set().union(*(v for k, v in by_surface.items() if k.endswith("es/book.html")))
+            for expected in (
+                "release-es-stale-year",
+                "store-es-retailers",
+                "canon-kora-negated-pareja",
+                "canon-es-void-voice",
+                "brand-crypto",
+                "release-es-quarter-semester-2027",
+            ):
+                self.assertIn(expected, book_codes, f"/es/book missed {expected!r}; got {sorted(book_codes)}")
+
+    def test_wcag_3_1_2_english_phrases_and_bidirectional_hreflang_exact_contract(self) -> None:
+        # Every visible "Made with AI" element inside <html lang="es"> on dist/es/universe.html must carry lang="en"
+        class LangPartCollector(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__(convert_charrefs=True)
+                self._stack: list[tuple[str, str]] = []
+                self.made_with_ai_langs: list[tuple[str, str]] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                a = {k: (v or "") for k, v in attrs}
+                inherited = self._stack[-1][1] if self._stack else ""
+                eff_lang = a.get("lang", "").strip().lower() or inherited
+                self._stack.append((tag, eff_lang))
+
+            def handle_endtag(self, tag: str) -> None:
+                for i in range(len(self._stack) - 1, -1, -1):
+                    if self._stack[i][0] == tag:
+                        del self._stack[i:]
+                        break
+
+            def handle_data(self, data: str) -> None:
+                if "made with ai" in data.lower() and self._stack:
+                    self.made_with_ai_langs.append((self._stack[-1][0], self._stack[-1][1]))
+
+        collector = LangPartCollector()
+        collector.feed(self.es_html)
+        self.assertGreaterEqual(len(collector.made_with_ai_langs), 10, "Expected >=10 visible 'Made with AI' elements")
+        for tag, eff_lang in collector.made_with_ai_langs:
+            self.assertEqual("en", eff_lang, f"WCAG 3.1.2: <{tag}> containing 'Made with AI' must declare lang='en'")
+
+        # Exact bidirectional hreflang set (en, es, x-default) on both dist/es/universe.html and dist/universe.html
+        expected_set = {
+            ("en", "https://goalworld.fun/universe.html"),
+            ("es", "https://goalworld.fun/es/universe.html"),
+            ("x-default", "https://goalworld.fun/universe.html"),
+        }
+        self.assertEqual(expected_set, set(self.es_doc.alternates))
+        self.assertEqual(expected_set, set(self.en_doc.alternates))
+
 
 if __name__ == "__main__":
     unittest.main()

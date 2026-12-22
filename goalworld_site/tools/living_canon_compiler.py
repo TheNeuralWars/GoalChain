@@ -105,15 +105,26 @@ class InputError(Exception):
 def normalize_for_scan(text: str) -> str:
     """Canonicalize text before forbidden-rule scanning so rendering-equivalent obfuscation cannot false-green.
 
-    NFKC (fullwidth/math letters, NBSP, ligatures) -> strip invisible format chars -> fold Unicode dashes
-    to '-' -> fold high-confidence Cyrillic/Greek homoglyphs to Latin.
+    Strip invisible format chars BEFORE NFKC (so zero-width chars between a base letter and NFD combining mark
+    cannot block composition) -> NFKC (fullwidth/math letters, NBSP, ligatures) -> strip any remaining invisible
+    chars -> fold Unicode dashes to '-' -> fold high-confidence Cyrillic/Greek homoglyphs to Latin -> NFC
+    (re-compose homoglyph+combining sequences such as Cyrillic о + U+0301 into NFC ó).
     """
     if not text:
         return text
-    out = unicodedata.normalize("NFKC", text)
+    out = INVISIBLE_CHARS_RE.sub("", text)
+    out = unicodedata.normalize("NFKC", out)
     out = INVISIBLE_CHARS_RE.sub("", out)
     out = UNICODE_DASHES_RE.sub("-", out)
-    return out.translate(CONFUSABLES_TABLE)
+    out = out.translate(CONFUSABLES_TABLE)
+    return unicodedata.normalize("NFC", out)
+
+
+def strip_combining_marks(text: str) -> str:
+    """Return NFD-decomposed text with nonspacing combining marks (Mn) removed (defeats combining-mark splits)."""
+    if not text:
+        return text
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn")
 
 
 def json_text_blob(obj: Any) -> str:
@@ -524,29 +535,32 @@ def _scan_rules(
 ) -> list[Finding]:
     findings: list[Finding] = []
     seen_codes: set[tuple[str, str]] = set()
-    text = normalize_for_scan(text)
-    for rule in rules:
-        for match in rule.regex.finditer(text):
-            if rule.allow_regex is not None:
-                prefix = text[max(0, match.start() - 80) : match.start()]
-                if rule.allow_regex.search(prefix):
+    norm = normalize_for_scan(text)
+    folded = strip_combining_marks(norm)
+    scan_forms = [norm] if folded == norm else [norm, folded]
+    for candidate in scan_forms:
+        for rule in rules:
+            for match in rule.regex.finditer(candidate):
+                if rule.allow_regex is not None:
+                    prefix = candidate[max(0, match.start() - 80) : match.start()]
+                    if rule.allow_regex.search(prefix):
+                        continue
+                matched = match.group(0)
+                key = (rule.id, strip_combining_marks(matched).lower())
+                if key in seen_codes:
                     continue
-            matched = match.group(0)
-            key = (rule.id, matched.lower())
-            if key in seen_codes:
-                continue
-            seen_codes.add(key)
-            code = f"{code_prefix}{rule.id}" if code_prefix else rule.id
-            findings.append(
-                Finding(
-                    target=target,
-                    severity=severity,
-                    code=code,
-                    path=rel_path,
-                    message=f"{rule.reason} (matched {matched!r})",
-                    excerpt=_snippet(text, match.start(), match.end()),
+                seen_codes.add(key)
+                code = f"{code_prefix}{rule.id}" if code_prefix else rule.id
+                findings.append(
+                    Finding(
+                        target=target,
+                        severity=severity,
+                        code=code,
+                        path=rel_path,
+                        message=f"{rule.reason} (matched {matched!r})",
+                        excerpt=_snippet(candidate, match.start(), match.end()),
+                    )
                 )
-            )
     return findings
 
 
@@ -581,8 +595,9 @@ def _decoded_markup_variants(raw: str) -> list[str]:
 
 
 def _affirmative_search(rx: re.Pattern[str], text: str, negation_rx: re.Pattern[str] | None) -> bool:
-    """True iff ``rx`` matches somewhere WITHOUT a negation token inside the matched span."""
-    for m in rx.finditer(text):
+    """True iff ``rx`` matches somewhere WITHOUT a negation token inside the matched span (Unicode-normalized)."""
+    norm = normalize_for_scan(text)
+    for m in rx.finditer(norm):
         if negation_rx is None or not negation_rx.search(m.group(0)):
             return True
     return False
@@ -1644,28 +1659,28 @@ ES_KORA_NEGATION_GUARD_RE = re.compile(r"\b(?:no|nunca|ya\s+no|antigua|ex)\b", r
 ES_KORA_DRIFT_RULE = CompiledRule(
     id="canon-kora-hermana-drift",
     pattern=(
-        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?)\b"
-        r"|\b(?:hermanas?|hermanos?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
-        r"|\b(?:hermana|hermano)(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b"
+        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?|hermanastr[oa]s?)\b"
+        r"|\b(?:hermanas?|hermanos?|hermanastr[oa]s?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
+        r"|\b(?:hermana|hermano|hermanastr[oa])(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b"
     ),
-    reason="Canon v7.1 violation: Kora Vega is Mileo Chen's pareja (partner), never hermana/hermano",
+    reason="Canon v7.1 violation: Kora Vega is Mileo Chen's pareja (partner), never hermana/hermano/hermanastra",
     regex=re.compile(
-        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?)\b"
-        r"|\b(?:hermanas?|hermanos?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
-        r"|\b(?:hermana|hermano)(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b",
+        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?|hermanastr[oa]s?)\b"
+        r"|\b(?:hermanas?|hermanos?|hermanastr[oa]s?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
+        r"|\b(?:hermana|hermano|hermanastr[oa])(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b",
         re.IGNORECASE,
     ),
 )
 ES_KORA_NEGATION_RULE = CompiledRule(
     id="canon-kora-negated-pareja",
     pattern=(
-        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido))"
+        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido)|dej[oó]\s+de\s+ser)"
         r"\s+(?:(?:realmente|la|una|su)\s+){0,3}parejas?\b"
         r"|\bKora(?:\s+Vega)?\b[^.!?\n]{0,60}\b(?:ex-?\s?pareja|antigua\s+pareja)\b"
     ),
     reason="Canon v7.1 violation: Kora Vega IS Mileo Chen's pareja (negated/former-partner drift)",
     regex=re.compile(
-        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido))"
+        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido)|dej[oó]\s+de\s+ser)"
         r"\s+(?:(?:realmente|la|una|su)\s+){0,3}parejas?\b"
         r"|\bKora(?:\s+Vega)?\b[^.!?\n]{0,60}\b(?:ex-?\s?pareja|antigua\s+pareja)\b",
         re.IGNORECASE,
@@ -1686,10 +1701,10 @@ ES_CHAPTER_DRIFT_RULE = CompiledRule(
 )
 ES_AI_VOICE_RULE = CompiledRule(
     id="policy-es-ai-voices",
-    pattern=r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b",
+    pattern=r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b|\btexto\s+a\s+voz\b",
     reason="Policy violation: Spanish AI/synthetic voice claim is forbidden unless explicitly negated",
     regex=re.compile(
-        r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b",
+        r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b|\btexto\s+a\s+voz\b",
         re.IGNORECASE,
     ),
     allow_regex=re.compile(r"\b(?:sin|no|nunca|cero)\s+(?:ninguna\s+|usar\s+|incluir\s+)?$", re.IGNORECASE),
@@ -1697,12 +1712,73 @@ ES_AI_VOICE_RULE = CompiledRule(
 ES_BRAND_EXTRA_RULES: tuple[CompiledRule, ...] = (
     CompiledRule(
         id="brand-es-criptoactivo",
-        pattern=r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonedero\s+cripto\b|\bcadena\s+de\s+bloques\b",
-        reason="Spanish crypto/blockchain term leak on literary surface",
+        pattern=r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonederos?\s+(?:cripto|digital(?:es)?)\b|\bbilleteras?\s+(?:digital(?:es)?|cripto|web\s*3|solana)\b|\bcadena\s+de\s+bloques\b",
+        reason="Spanish crypto/wallet/blockchain term leak on literary surface",
         regex=re.compile(
-            r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonedero\s+cripto\b|\bcadena\s+de\s+bloques\b",
+            r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonederos?\s+(?:cripto|digital(?:es)?)\b|\bbilleteras?\s+(?:digital(?:es)?|cripto|web\s*3|solana)\b|\bcadena\s+de\s+bloques\b",
             re.IGNORECASE,
         ),
+    ),
+)
+ES_STORE_EXTRA_RULES: tuple[CompiledRule, ...] = (
+    CompiledRule(
+        id="store-es-retailers",
+        pattern=r"\b(?:Google\s+Play\s+(?:Books|Libros)|Casa\s+del\s+Libro|Buscalibre|Mercado\s*Libre)\b",
+        reason="Unverified Spanish-market retailer/store name forbidden in Canon v7.1 public copy",
+        regex=re.compile(
+            r"\b(?:Google\s+Play\s+(?:Books|Libros)|Casa\s+del\s+Libro|Buscalibre|Mercado\s*Libre)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+ES_RELEASE_EXTRA_RULES: tuple[CompiledRule, ...] = (
+    CompiledRule(
+        id="release-es-stale-year",
+        pattern=(
+            r"\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n|libro\s*1)[^.!?\n]{0,45}\b202[56]\b"
+            r"|\b202[56]\b[^.!?\n]{0,35}\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n)\b"
+        ),
+        reason="Canon v7.1 release window is '2027' only; stale Spanish 2025/2026 launch claims are forbidden",
+        regex=re.compile(
+            r"\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n|libro\s*1)[^.!?\n]{0,45}\b202[56]\b"
+            r"|\b202[56]\b[^.!?\n]{0,35}\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    CompiledRule(
+        id="release-es-quarter-semester-2027",
+        pattern=(
+            r"\b(?:primer|segundo|tercer|cuarto|1\.?er|2\.?[º°o]|3\.?er|4\.?[º°o])\s+(?:trimestre|semestre)\s+(?:de\s+|del\s+)?2027\b"
+            r"|\bS[12]\s+(?:de\s+|del\s+)?2027\b"
+        ),
+        reason="Canon v7.1 release window is '2027' only; Spanish quarter/semester launch commitments are forbidden",
+        regex=re.compile(
+            r"\b(?:primer|segundo|tercer|cuarto|1\.?er|2\.?[º°o]|3\.?er|4\.?[º°o])\s+(?:trimestre|semestre)\s+(?:de\s+|del\s+)?2027\b"
+            r"|\bS[12]\s+(?:de\s+|del\s+)?2027\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+ES_LORE_EXTRA_RULES: tuple[CompiledRule, ...] = (
+    CompiledRule(
+        id="canon-es-void-voice",
+        pattern=r"\bVoz\s+del\s+Vac[ií]o\b",
+        reason="Non-canon Spanish phrase 'Voz del Vacío' is not in Canon v7.1",
+        regex=re.compile(r"\bVoz\s+del\s+Vac[ií]o\b", re.IGNORECASE),
+    ),
+)
+ES_SPOILER_EXTRA_RULES: tuple[CompiledRule, ...] = (
+    CompiledRule(
+        id="spoiler-es-reconfigured-renaissance",
+        pattern=r"Protocolo\s+Renacimiento\s+Reconfigurado",
+        reason="Book 1 ending spoiler leak in Spanish on spoiler-free Universe surface",
+        regex=re.compile(r"Protocolo\s+Renacimiento\s+Reconfigurado", re.IGNORECASE),
+    ),
+    CompiledRule(
+        id="spoiler-es-first-invitation",
+        pattern=r"\bPrimera\s+Invitaci[oó]n\b",
+        reason="Book 1 epilogue spoiler leak in Spanish on spoiler-free Universe surface",
+        regex=re.compile(r"\bPrimera\s+Invitaci[oó]n\b", re.IGNORECASE),
     ),
 )
 
@@ -1756,12 +1832,16 @@ def _scan_literary_html_surface(
         ES_AI_VOICE_RULE,
         ruleset.expansion_boast_rule,
         *ruleset.lore_drift_rules,
+        *ES_LORE_EXTRA_RULES,
         *ruleset.exact_date_rules,
+        *ES_RELEASE_EXTRA_RULES,
         *ruleset.store_rules,
+        *ES_STORE_EXTRA_RULES,
         *ruleset.claim_rules,
     ]
     if surface_kind in ("universe", "es_universe"):
         drift_rules.extend(ruleset.universe_spoiler_rules)
+        drift_rules.extend(ES_SPOILER_EXTRA_RULES)
 
     findings.extend(
         _scan_variants(
@@ -1787,7 +1867,7 @@ def _scan_literary_html_surface(
     findings.extend(
         _scan_variants(
             raw_variants,
-            [*ruleset.kora_rules, ES_KORA_DRIFT_RULE, ES_KORA_NEGATION_RULE, *ruleset.store_rules],
+            [*ruleset.kora_rules, ES_KORA_DRIFT_RULE, ES_KORA_NEGATION_RULE, *ruleset.store_rules, *ES_STORE_EXTRA_RULES],
             target="dist_literary_surfaces",
             rel_path=rel_path,
             seen=seen,
@@ -1795,9 +1875,11 @@ def _scan_literary_html_surface(
     )
 
     # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book, es_book, universe & es_universe)
+    # Normalize visible text so NFD accents, NBSP, Unicode dashes, and zero-width chars cannot misfire or bypass guards.
+    norm_vis = normalize_for_scan(vis)
     info: dict[str, Any] = {
-        "has_launch_price": canon["pricing"]["launch_week_display"] in vis,
-        "has_regular_price": canon["pricing"]["regular_display"] in vis,
+        "has_launch_price": canon["pricing"]["launch_week_display"] in norm_vis,
+        "has_regular_price": canon["pricing"]["regular_display"] in norm_vis,
         "kit_form_verified": False,
     }
     if surface_kind in ("book", "es_book", "universe", "es_universe"):
@@ -1813,11 +1895,11 @@ def _scan_literary_html_surface(
                         f'Spanish literary surface must declare <html lang="es"> (got {inspector.html_lang!r})',
                     )
                 )
-            if not ES_CHAPTER_REQUIRED_RE.search(vis):
+            if not ES_CHAPTER_REQUIRED_RE.search(norm_vis):
                 findings.append(
                     Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical Spanish '15 capítulos + epílogo' structure")
                 )
-            if not _affirmative_search(ES_KORA_REQUIRED_RE, vis, ES_KORA_NEGATION_GUARD_RE):
+            if not _affirmative_search(ES_KORA_REQUIRED_RE, norm_vis, ES_KORA_NEGATION_GUARD_RE):
                 findings.append(
                     Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical Spanish relationship: Kora Vega as Mileo's pareja")
                 )
@@ -1833,31 +1915,31 @@ def _scan_literary_html_surface(
                     )
                 )
         else:
-            if not ruleset.chapter_required_re.search(vis):
+            if not ruleset.chapter_required_re.search(norm_vis):
                 findings.append(
                     Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical '15 chapters + epilogue' structure")
                 )
-            if not ruleset.kora_partner_affirmed(vis):
+            if not ruleset.kora_partner_affirmed(norm_vis):
                 findings.append(
                     Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical relationship: Kora Vega as Mileo's partner")
                 )
-        if canon["world"]["city"]["canonical"] not in vis:
+        if canon["world"]["city"]["canonical"] not in norm_vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-city", rel_path, "Missing canonical setting 'Neo-Citania'")
             )
-        if f"{canon['world']['frequencies']['control']['hz']} Hz" not in vis:
+        if f"{canon['world']['frequencies']['control']['hz']} Hz" not in norm_vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-432hz", rel_path, "Missing canonical 432 Hz Link frequency")
             )
-        if f"{canon['world']['frequencies']['awakening']['hz']} Hz" not in vis:
+        if f"{canon['world']['frequencies']['awakening']['hz']} Hz" not in norm_vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-528hz", rel_path, "Missing canonical 528 Hz Serpent's Coil frequency")
             )
-        if canon["release"]["window"] not in vis:
+        if canon["release"]["window"] not in norm_vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-release-window", rel_path, "Missing canonical '2027' release window")
             )
-        if canon["disclosures"]["ai_visual_label"] not in vis:
+        if canon["disclosures"]["ai_visual_label"] not in norm_vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-made-with-ai", rel_path, "Missing honest 'Made with AI' disclosure")
             )

@@ -575,8 +575,12 @@ function build() {
       if (!bookNode || bookNode.inLanguage !== "es") {
         throw new Error(`es/book.html missing Book JSON-LD node with inLanguage="es"`);
       }
-      if (!/rel="alternate"\s+hreflang="es"/.test(html) || !/rel="alternate"\s+hreflang="en"/.test(html)) {
-        throw new Error(`es/book.html missing bidirectional hreflang links`);
+      if (
+        !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/book\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/book\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/book\.html"/.test(html)
+      ) {
+        throw new Error(`es/book.html missing bidirectional hreflang links (en/es/x-default)`);
       }
     }
     if (f === "es/universe.html") {
@@ -585,13 +589,21 @@ function build() {
       if (!collNode || collNode.inLanguage !== "es") {
         throw new Error(`es/universe.html missing CollectionPage JSON-LD node with inLanguage="es"`);
       }
-      if (!/rel="alternate"\s+hreflang="es"/.test(html) || !/rel="alternate"\s+hreflang="en"/.test(html)) {
-        throw new Error(`es/universe.html missing bidirectional hreflang links`);
+      if (
+        !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html)
+      ) {
+        throw new Error(`es/universe.html missing bidirectional hreflang links (en/es/x-default)`);
       }
     }
     if (f === "universe.html") {
-      if (!/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html)) {
-        throw new Error(`universe.html missing hreflang="es" link to /es/universe.html`);
+      if (
+        !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html)
+      ) {
+        throw new Error(`universe.html missing bidirectional hreflang links (en/es/x-default)`);
       }
     }
     if (f === "index.html") {
@@ -667,7 +679,7 @@ function build() {
     { label: "blockchain", re: /\bblockchain\b/i },
     { label: "web3", re: /\bweb3\b/i },
     { label: "wallet", re: /\bwallet\b/i },
-    { label: "billetera cripto/digital", re: /\bbilleteras?\s+(?:digitales?|cripto)\b/i },
+    { label: "billetera cripto/digital", re: /\bbilleteras?\s+(?:digital(?:es)?|cripto|web\s*3|solana)\b/i },
     { label: "Matchday", re: /\bMatchday\b/i },
     { label: "Devnet", re: /\bDevnet\b/i },
     { label: "NFT", re: /\bNFTs?\b/i },

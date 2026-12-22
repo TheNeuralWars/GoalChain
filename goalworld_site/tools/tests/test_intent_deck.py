@@ -916,6 +916,57 @@ console.log(JSON.stringify({{
         self.assertEqual("es-book:es-h01", res["esBook"])
         self.assertEqual("es-universe:es-h02", res["esUniverse"])
 
+    def test_es_queue_blocks_nfd_zero_width_and_spanish_canon_forbidden_terms(self):
+        # Every Spanish Canon v7.1 forbidden category + NFD/zero-width/combining-mark bypass must fail closed
+        cases = [
+            ("zw-hermana", "Kora Vega es la h\u200bermana de Mileo en Neo-Citania (2027). Made with AI."),
+            ("combining-hermana", "Kora Vega es la h\u0301ermana de Mileo en Neo-Citania (2027). Made with AI."),
+            ("hermanastra", "Kora Vega es la hermanastra de Mileo en Neo-Citania (2027). Made with AI."),
+            ("zw-cripto", "Accede con cr\u200bipto en 2027. Made with AI."),
+            ("billetera-digital", "Sin billetera digital para leer en 2027. Made with AI."),
+            ("zw-solana", "Edición en Sol\u200bana para 2027. Made with AI."),
+            ("combining-solana", "Edición en S\u0301olana para 2027. Made with AI."),
+            ("store-casa-del-libro", "Disponible en Casa del Libro en 2027. Made with AI."),
+            ("store-buscalibre", "Encuéntralo en Buscalibre en 2027. Made with AI."),
+            ("store-mercado-libre", "Encuéntralo en Mercado Libre en 2027. Made with AI."),
+            ("store-google-play-books", "Disponible en Google Play Books en 2027. Made with AI."),
+            ("nfd-zw-exact-date", "Llega en oton\u200b\u0303o 2027 para lectores. Made with AI."),
+            ("es-quarter-date", "Estreno en el primer trimestre de 2027. Made with AI."),
+            ("es-stale-year", "Lanzamiento oficial en 2026 de Código Fracturado. Made with AI."),
+            ("nfd-zw-chapter-drift", "Código Fracturado tiene doce capi\u200b\u0301tulos en 2027. Made with AI."),
+            ("nfd-zw-ai-voice", "Avance con narraci\u043e\u0301n sinte\u200b\u0301tica en 2027. Made with AI."),
+        ]
+        for label, bad_copy in cases:
+            with self.subTest(case=label):
+                card = _minimal_valid_card(
+                    target_url="https://goalworld.fun/es/universe",
+                    ref="es-h01",
+                    x_post=f"{bad_copy}\nhttps://goalworld.fun/es/universe?ref=es-h01",
+                )
+                q = _minimal_queue(card)
+                q["language"] = "es"
+                _, _, summary = ideck.validate_queue(q)
+                self.assertGreater(summary["errors"], 0, f"Expected ES Canon v7.1 error for {label!r}")
+
+        # Confirm strict CLI refuses to write HTML when an ES queue violates Canon v7.1
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_q_path = os.path.join(tmp, "bad_es_queue.json")
+            out_html = os.path.join(tmp, "blocked_es.html")
+            bad_card = _minimal_valid_card(
+                target_url="https://goalworld.fun/es/universe",
+                ref="es-h01",
+                x_post="Encuéntralo en Casa del Libro en oton\u200b\u0303o 2027. Made with AI.\nhttps://goalworld.fun/es/universe?ref=es-h01",
+            )
+            bad_q = _minimal_queue(bad_card)
+            bad_q["language"] = "es"
+            with open(bad_q_path, "w", encoding="utf-8") as fh:
+                json.dump(bad_q, fh)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ideck.main(["build", "--queue", bad_q_path, "--strict", "--out-html", out_html])
+            self.assertEqual(1, rc)
+            self.assertFalse(os.path.exists(out_html))
+
 
 if __name__ == "__main__":
     unittest.main()
