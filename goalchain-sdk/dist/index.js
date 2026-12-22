@@ -2,13 +2,14 @@ import { PublicKey } from '@solana/web3.js';
 import idl from './goalchain_program.json' with { type: 'json' };
 export const PROGRAM_ID = new PublicKey("FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXdNcBwg");
 export { idl };
-// Retry, guardrail, environment, Proof-of-Matchday, Devnet session key, and leaderboard verifier utilities
+// Retry, guardrail, environment, Proof-of-Matchday, Devnet session key, leaderboard verifier, and season snapshot utilities
 export * from './utils/retry.js';
 export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
 export * from './replayProof.js';
 export * from './sessionKey.js';
 export * from './leaderboardVerifier.js';
+export * from './seasonSnapshot.js';
 export const SEEDS = {
     CONFIG: "config",
     STAKE: "stake",
