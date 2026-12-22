@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 from typing import Sequence
 
-from . import __version__, canon_lint, qc_reviewer, shortform_assembler
+from . import __version__, canon_continuity_qc, canon_lint, qc_reviewer, shortform_assembler
 
 USAGE = f"""The Neural Wars Film, Canon & Visual Pipeline Tooling (v{__version__})
 
@@ -14,10 +14,11 @@ Usage:
   python3 -m tools.neural_wars_pipeline <command> [args...]
 
 Commands:
-  lint       Canon & brand-separation linter (book-public, film-prompt, all)
-  qc         Local self-contained Visual QC & contact-sheet HTML generator
-  shortform  9:16 vertical shortform assembler & SRT subtitle validator/generator
-  --version  Print package version
+  lint        Canon & brand-separation linter (book-public, film-prompt, all)
+  continuity  Pre-spend visual canon, storyboard continuity & audio sync QC
+  qc          Local self-contained Visual QC & contact-sheet HTML generator
+  shortform   9:16 vertical shortform assembler & SRT subtitle validator/generator
+  --version   Print package version
 """
 
 
@@ -33,6 +34,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cmd, rest = args[0], args[1:]
     if cmd == "lint":
         return canon_lint.main(rest)
+    if cmd == "continuity":
+        return canon_continuity_qc.main(rest)
     if cmd == "qc":
         return qc_reviewer.main(rest)
     if cmd == "shortform":

@@ -2,6 +2,7 @@
 
 Zero-dependency (Python 3 stdlib) CLI and library suite for:
   - Canon & brand-separation linting (`canon_lint`)
+  - Pre-spend visual canon & storyboard continuity QC (`canon_continuity_qc`)
   - Local visual QC & contact-sheet review generation (`qc_reviewer`)
   - 9:16 muted-first shortform video assembly & SRT tooling (`shortform_assembler`)
 """
