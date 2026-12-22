@@ -255,31 +255,138 @@ def _validate_dir_nofollow(path: Path, label: str) -> Path:
     return path
 
 
+def _safe_mapping(value: Any) -> Mapping[str, Any]:
+    """Return value if it is a Mapping, else an empty dict (defensive JSON coercion)."""
+    return value if isinstance(value, Mapping) else {}
+
+
+def _safe_seq(value: Any) -> list[Any]:
+    """Return list(value) if value is a non-string Sequence, else an empty list."""
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return list(value)
+    return []
+
+
+def _open_dir_chain_nofollow(
+    parent: Path,
+    label: str,
+    *,
+    create: bool,
+) -> int | None:
+    """Walk every component of `parent` via dir_fd + O_NOFOLLOW, refusing any symlink ancestor.
+
+    When `create=False`, stops and returns `None` once a non-existent component is
+    reached (having verified every existing ancestor component is a real directory).
+    When `create=True`, creates missing directory components safely relative to the
+    verified parent `dir_fd` and returns the final directory `dir_fd`.
+    """
+    parts = parent.parts
+    if parent.is_absolute():
+        anchor = parent.anchor or os.sep
+        cur_fd = os.open(anchor, os.O_RDONLY | _O_DIRECTORY)
+        walked = Path(anchor)
+        components = parts[1:]
+    else:
+        cur_fd = os.open(".", os.O_RDONLY | _O_DIRECTORY)
+        walked = Path(".")
+        components = parts
+
+    try:
+        for part in components:
+            if not part or part == ".":
+                continue
+            walked = walked / part
+            if part == "..":
+                next_fd = os.open("..", os.O_RDONLY | _O_DIRECTORY, dir_fd=cur_fd)
+                os.close(cur_fd)
+                cur_fd = next_fd
+                continue
+            try:
+                next_fd = os.open(
+                    part,
+                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                    dir_fd=cur_fd,
+                )
+            except FileNotFoundError:
+                if not create:
+                    os.close(cur_fd)
+                    return None
+                try:
+                    os.mkdir(part, 0o755, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                try:
+                    next_fd = os.open(
+                        part,
+                        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                        dir_fd=cur_fd,
+                    )
+                except OSError as exc2:
+                    if exc2.errno in (errno.ELOOP, errno.ENOTDIR):
+                        try:
+                            st2 = os.lstat(part, dir_fd=cur_fd)
+                            if stat.S_ISLNK(st2.st_mode):
+                                raise ValueError(
+                                    f"Refusing symlink parent directory for {label}: {walked}"
+                                ) from exc2
+                        except OSError:
+                            pass
+                        raise ValueError(
+                            f"Refusing non-directory parent for {label}: {walked}"
+                        ) from exc2
+                    raise
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    try:
+                        st = os.lstat(part, dir_fd=cur_fd)
+                        if stat.S_ISLNK(st.st_mode):
+                            raise ValueError(
+                                f"Refusing symlink parent directory for {label}: {walked}"
+                            ) from exc
+                    except OSError:
+                        pass
+                    raise ValueError(
+                        f"Refusing non-directory parent for {label}: {walked}"
+                    ) from exc
+                raise
+            os.close(cur_fd)
+            cur_fd = next_fd
+        return cur_fd
+    except Exception:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+        raise
+
+
 def _validate_output_path_nofollow(dest: Path, label: str) -> None:
-    """Refuse symlink output files or symlink parent directories before writing."""
+    """Refuse symlink output files and ANY symlink parent/ancestor directory before writing."""
+    if not dest.name or dest.name in (".", ".."):
+        raise ValueError(f"Refusing invalid output target for {label}: {dest}")
     if dest.is_symlink():
         raise ValueError(f"Refusing symlink for {label}: {dest}")
-    cur = dest.parent
-    while cur != cur.parent and not cur.exists() and not cur.is_symlink():
-        cur = cur.parent
-    if cur.is_symlink():
-        raise ValueError(f"Refusing symlink parent directory for {label}: {cur}")
-    try:
-        existing_fd = _open_nofollow(dest, os.O_RDONLY, label)
-    except FileNotFoundError:
+    dir_fd = _open_dir_chain_nofollow(dest.parent, label, create=False)
+    if dir_fd is None:
         return
     try:
-        if not stat.S_ISREG(os.fstat(existing_fd).st_mode):
+        try:
+            st_dest = os.lstat(dest.name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(st_dest.st_mode):
+            raise ValueError(f"Refusing symlink for {label}: {dest}")
+        if not stat.S_ISREG(st_dest.st_mode):
             raise ValueError(f"Refusing non-regular output target for {label}: {dest}")
     finally:
-        os.close(existing_fd)
+        os.close(dir_fd)
 
 
 def _atomic_write_text(dest: Path, content: str, *, label: str = "output") -> None:
-    """Atomically write UTF-8 text via a temporary sibling file with O_NOFOLLOW enforcement."""
+    """Atomically write UTF-8 text via a temporary sibling file with full-chain O_NOFOLLOW."""
     _validate_output_path_nofollow(dest, label)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dir_fd = _open_nofollow(dest.parent, os.O_RDONLY | _O_DIRECTORY, f"{label} parent")
+    dir_fd = _open_dir_chain_nofollow(dest.parent, label, create=True)
+    assert dir_fd is not None
     tmp_name: str | None = None
     try:
         try:
@@ -380,8 +487,17 @@ def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def load_world_tokens(path: Path) -> dict[str, Any]:
-    """Load and lightly validate WORLD_TOKENS.json (refuses symlinks via O_NOFOLLOW)."""
+def load_world_tokens(
+    path: Path,
+    *,
+    require_palette: bool = False,
+) -> dict[str, Any]:
+    """Load and lightly validate WORLD_TOKENS.json (refuses symlinks via O_NOFOLLOW).
+
+    When `require_palette=False` (default), missing or malformed top-level keys
+    (including `palette`) are tolerated so downstream `build_palette_model` and
+    `director-pack`/`review-sheet` can emit clean fallback markers instead of crashing.
+    """
     if path.is_symlink():
         raise ValueError(f"Refusing symlink for --world-tokens: {path}")
     try:
@@ -396,7 +512,9 @@ def load_world_tokens(path: Path) -> dict[str, Any]:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid WORLD_TOKENS.json ({path}): {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("palette"), dict):
+    if not isinstance(data, dict):
+        raise ValueError(f"WORLD_TOKENS.json must be a JSON object: {path}")
+    if require_palette and not isinstance(data.get("palette"), dict):
         raise ValueError(f"WORLD_TOKENS.json missing 'palette' object: {path}")
     return data
 
@@ -1643,8 +1761,16 @@ def build_lineage_graph(
     rendered_index = _index_rendered_shots(film_dir)
     book_check = _inspect_book_chapters(effective_book_dir)
 
-    characters_raw: dict[str, dict[str, Any]] = world_tokens.get("characters", {}) or {}
-    locations_raw: dict[str, dict[str, Any]] = world_tokens.get("locations", {}) or {}
+    characters_raw: dict[str, dict[str, Any]] = {
+        str(k): dict(v)
+        for k, v in _safe_mapping(world_tokens.get("characters")).items()
+        if isinstance(v, Mapping)
+    }
+    locations_raw: dict[str, dict[str, Any]] = {
+        str(k): dict(v)
+        for k, v in _safe_mapping(world_tokens.get("locations")).items()
+        if isinstance(v, Mapping)
+    }
 
     violations: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -1716,9 +1842,9 @@ def build_lineage_graph(
     # 3. Build Character & Location lock nodes from WORLD_TOKENS.json
     character_nodes: list[dict[str, Any]] = []
     for cid, cmeta in characters_raw.items():
-        lock_sheet = cmeta.get("lock_sheet")
+        lock_sheet = cmeta.get("lock_sheet") if isinstance(cmeta.get("lock_sheet"), str) else None
         lock_exists = bool(lock_sheet and (film_dir / str(lock_sheet)).is_file())
-        refs = list(cmeta.get("reference_images", []) or [])
+        refs = [str(r) for r in _safe_seq(cmeta.get("reference_images")) if r is not None]
         refs_present = [r for r in refs if (film_dir / str(r)).is_file()]
         node: dict[str, Any] = {
             "id": cid,
@@ -1729,7 +1855,7 @@ def build_lineage_graph(
             "reference_images": refs,
             "reference_images_present": len(refs_present),
             "qc": cmeta.get("qc"),
-            "hex_accents": list(cmeta.get("hex_accents", []) or []),
+            "hex_accents": _safe_seq(cmeta.get("hex_accents")),
         }
         if cid == "kora_vega":
             node["canon_relation"] = "partner_of_mileo_chen"
@@ -1744,14 +1870,14 @@ def build_lineage_graph(
 
     location_nodes: list[dict[str, Any]] = []
     for lid, lmeta in locations_raw.items():
-        lock_path = lmeta.get("lock")
+        lock_path = lmeta.get("lock") if isinstance(lmeta.get("lock"), str) else None
         lock_exists = bool(lock_path and (film_dir / str(lock_path)).is_file())
         location_nodes.append({
             "id": lid,
             "lock": lock_path,
             "lock_exists": lock_exists,
-            "palette_hex": list(lmeta.get("palette_hex", []) or []),
-            "aliases": list(lmeta.get("aliases", []) or []),
+            "palette_hex": _safe_seq(lmeta.get("palette_hex")),
+            "aliases": [str(a) for a in _safe_seq(lmeta.get("aliases")) if a is not None],
         })
         if lock_path and not lock_exists:
             warnings.append({
@@ -3657,8 +3783,29 @@ ALLOWED_ZERO_AI_VOICE_MODES: frozenset[str] = frozenset({
     "nico_voice",
     "captions_only",
 })
+WORLD_TOKENS_REQUIRED_KEYS: tuple[str, ...] = (
+    "palette",
+    "characters",
+    "locations",
+    "aspect",
+)
 _FORBIDDEN_AI_VOICE_RE = re.compile(
-    r"(?:\bai[\s_-]*voice\b|\btts\b|\bsynthetic[\s_-]*voice\b|\bvoice[\s_-]*clone\b|\belevenlabs\b|\bplayht\b|\bmurf\b)",
+    r"(?:^|[^a-z0-9])("
+    r"ai[\s_-]*voices?"
+    r"|tts"
+    r"|text[\s_-]*to[\s_-]*speech"
+    r"|synth(?:etic|esized)?[\s_-]*voices?"
+    r"|neural[\s_-]*voices?"
+    r"|voices?[\s_-]*clon(?:e|ed|ing)"
+    r"|clon(?:e|ed)[\s_-]*voices?"
+    r"|speech[\s_-]*synthesis"
+    r"|elevenlabs"
+    r"|playht"
+    r"|murf"
+    r"|coqui"
+    r"|bark[\s_-]*tts"
+    r"|openai[\s_-]*tts"
+    r")(?=$|[^a-z0-9])",
     re.IGNORECASE,
 )
 DIRECTOR_PACK_CRITICAL_BADGES: frozenset[str] = frozenset({
@@ -3675,6 +3822,40 @@ _MD_CONTROL_STRIP_RE = re.compile(
 )
 _MD_ESCAPE_CHARS_RE = re.compile(r"([\\|`*\[\]()#_~!])")
 _SAFE_MD_CODE_RE = re.compile(r"^[A-Za-z0-9._/:@#+-]+$")
+
+
+def _is_truthy_forbidden_flag(value: Any) -> bool:
+    """Return True if a forbidden-voice flag (ai_voice/tts/tts_voice) is enabled or ambiguous."""
+    if value is None or value is False:
+        return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        norm = normalize_canon_text(value).strip().lower()
+        return norm not in ("", "false", "no", "none", "off", "0")
+    return True
+
+
+def _renders_dir_is_empty(film_dir: Path) -> bool:
+    """Return True if FILM/renders/ is absent or contains zero non-symlink media renders."""
+    renders_dir = film_dir / "renders"
+    if renders_dir.is_symlink():
+        raise ValueError(f"Refusing symlink for renders directory: {renders_dir}")
+    if not renders_dir.is_dir():
+        return True
+    for root, dirs, files in os.walk(renders_dir):
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if not d.startswith(BACKUP_DIR_PREFIXES) and not (Path(root) / d).is_symlink()
+        )
+        for fname in sorted(files):
+            fpath = Path(root) / fname
+            if fpath.is_symlink():
+                continue
+            if fpath.suffix.lower() in MEDIA_EXTENSIONS and fpath.is_file():
+                return False
+    return True
 
 
 def escape_markdown_text(value: Any) -> str:
@@ -3720,6 +3901,7 @@ def compute_director_pack_sha256(pack_data: Mapping[str, Any]) -> str:
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
+        allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -3728,28 +3910,50 @@ def _check_recipe_made_with_ai(
     raw_recipe: Mapping[str, Any],
     plan_ai_disclosure: str,
 ) -> tuple[bool, str]:
-    """Verify explicit 'Made with AI' craft gate for a single reel recipe."""
+    """Fail-closed 'Made with AI' craft gate for a single reel recipe.
+
+    Every recipe MUST explicitly set boolean `ai_disclosure_badge: true`. Plan-level
+    `ai_disclosure` text never excuses a missing or false per-recipe badge, and if
+    plan-level `ai_disclosure` is present it must also acknowledge 'Made with AI'.
+    """
+    if "ai_disclosure_badge" not in raw_recipe:
+        return False, "missing required ai_disclosure_badge (fail-closed)"
     badge_flag = raw_recipe.get("ai_disclosure_badge")
-    if badge_flag is False:
-        return False, "ai_disclosure_badge explicitly set to false"
-    if badge_flag is True:
-        return True, "ai_disclosure_badge=true"
-    if "made with ai" in normalize_canon_text(plan_ai_disclosure).lower():
-        return True, "plan-level 'Made with AI' disclosure present"
-    return False, "missing ai_disclosure_badge=true and plan 'Made with AI' disclosure"
+    if badge_flag is not True:
+        return False, f"ai_disclosure_badge must be boolean true (got {badge_flag!r})"
+    norm_plan = normalize_canon_text(str(plan_ai_disclosure or "")).strip().lower()
+    if norm_plan and "made with ai" not in norm_plan:
+        return False, "plan-level ai_disclosure omits 'Made with AI'"
+    return True, "ai_disclosure_badge=true"
 
 
 def _check_recipe_zero_ai_voice(
     raw_recipe: Mapping[str, Any],
-    audio_mode: str,
+    audio_mode: Any,
 ) -> tuple[bool, str]:
-    """Verify explicit 'Zero AI Voice' craft gate (muted, instrumental bed, or Nico voice only)."""
-    norm_mode = normalize_canon_text(str(audio_mode or "")).strip().lower()
-    voice_source = normalize_canon_text(str(raw_recipe.get("voice_source") or "")).strip()
-    if raw_recipe.get("ai_voice") is True or raw_recipe.get("tts_voice"):
-        return False, "recipe declares forbidden synthetic/AI voice flag"
-    if _FORBIDDEN_AI_VOICE_RE.search(norm_mode) or _FORBIDDEN_AI_VOICE_RE.search(voice_source):
-        return False, f"forbidden AI/synthetic voice mode ({norm_mode or voice_source})"
+    """Fail-closed 'Zero AI Voice' craft gate (muted, instrumental bed, or Nico voice only).
+
+    Blocks missing/empty/non-string `audio_mode`, any `audio_mode` or voice field
+    mentioning AI voice/TTS/synthetic voice/cloning, and any truthy `ai_voice`/`tts` flag.
+    """
+    for flag_key in ("ai_voice", "tts", "tts_voice", "tts_engine"):
+        if _is_truthy_forbidden_flag(raw_recipe.get(flag_key)):
+            return False, f"recipe declares forbidden AI/TTS voice field ({flag_key}={raw_recipe.get(flag_key)!r})"
+
+    for voice_field in ("voice_source", "voice_mode", "narration_voice", "voice"):
+        raw_v = raw_recipe.get(voice_field)
+        if raw_v is not None:
+            norm_v = normalize_canon_text(str(raw_v)).strip()
+            if norm_v and _FORBIDDEN_AI_VOICE_RE.search(norm_v):
+                return False, f"forbidden AI/TTS voice in {voice_field} ({norm_v})"
+
+    if audio_mode is None or not isinstance(audio_mode, str):
+        return False, f"missing or invalid audio_mode ({audio_mode!r}; fail-closed)"
+    norm_mode = normalize_canon_text(audio_mode).strip().lower()
+    if not norm_mode:
+        return False, "empty audio_mode (fail-closed)"
+    if _FORBIDDEN_AI_VOICE_RE.search(norm_mode):
+        return False, f"forbidden AI/TTS voice mode ({norm_mode})"
     if norm_mode not in ALLOWED_ZERO_AI_VOICE_MODES:
         return False, f"audio_mode={norm_mode!r} not in allowed Zero-AI-Voice modes"
     return True, f"audio_mode={norm_mode} (zero AI voice)"
@@ -3809,13 +4013,60 @@ def build_director_pack_data(
     shots_by_id = {str(sh["id"]).upper(): sh for sh in nodes.get("shots", []) or []}
     chars_by_id = {str(c["id"]): c for c in nodes.get("characters", []) or []}
     locs_by_id = {str(l["id"]): l for l in nodes.get("locations", []) or []}
-    chars_raw = world_tokens.get("characters") or {}
-    locs_raw = world_tokens.get("locations") or {}
+    chars_raw = _safe_mapping(world_tokens.get("characters"))
+    locs_raw = _safe_mapping(world_tokens.get("locations"))
+    aspect_raw = _safe_mapping(world_tokens.get("aspect"))
+    global_negatives_raw = _safe_seq(world_tokens.get("global_negatives"))
 
-    raw_recipes_list = [r for r in recipes_doc.get("recipes", []) if isinstance(r, Mapping)]
+    missing_world_tokens_keys = [
+        k
+        for k in WORLD_TOKENS_REQUIRED_KEYS
+        if not isinstance(world_tokens.get(k), Mapping) or not world_tokens.get(k)
+    ]
+
+    invalid_hex_entries: list[dict[str, str]] = [
+        {"source": f"palette.{b}", "raw_value": v}
+        for b, v in palette_model.invalid_hex_entries
+    ]
+    for lid, lmeta in locs_raw.items():
+        if not isinstance(lmeta, Mapping):
+            continue
+        raw_loc_hexes = lmeta.get("palette_hex")
+        if isinstance(raw_loc_hexes, Sequence) and not isinstance(raw_loc_hexes, (str, bytes)):
+            for raw_h in raw_loc_hexes:
+                if raw_h is None or isinstance(raw_h, (bool, dict, list)) or _normalize_safe_hex(raw_h) is None:
+                    invalid_hex_entries.append({
+                        "source": f"locations.{lid}",
+                        "raw_value": str(raw_h),
+                    })
+        elif raw_loc_hexes is not None:
+            invalid_hex_entries.append({
+                "source": f"locations.{lid}",
+                "raw_value": str(raw_loc_hexes),
+            })
+    for cid, cmeta in chars_raw.items():
+        if not isinstance(cmeta, Mapping):
+            continue
+        raw_char_hexes = cmeta.get("hex_accents")
+        if isinstance(raw_char_hexes, Sequence) and not isinstance(raw_char_hexes, (str, bytes)):
+            for raw_h in raw_char_hexes:
+                if raw_h is None or isinstance(raw_h, (bool, dict, list)) or _normalize_safe_hex(raw_h) is None:
+                    invalid_hex_entries.append({
+                        "source": f"characters.{cid}",
+                        "raw_value": str(raw_h),
+                    })
+        elif raw_char_hexes is not None:
+            invalid_hex_entries.append({
+                "source": f"characters.{cid}",
+                "raw_value": str(raw_char_hexes),
+            })
+
+    empty_renders = _renders_dir_is_empty(film_dir)
+
+    raw_dict_recipes = [r for r in recipes_doc.get("recipes", []) if isinstance(r, dict)]
     raw_recipes_by_id = {
         str(r.get("reel_id") or f"REEL_{i:02d}"): r
-        for i, r in enumerate(raw_recipes_list)
+        for i, r in enumerate(raw_dict_recipes)
     }
     plan_ai_disclosure = str(recipes_doc.get("ai_disclosure") or "").strip()
 
@@ -3858,12 +4109,21 @@ def build_director_pack_data(
 
     for idx, rl in enumerate(nodes.get("reels", []) or [], start=1):
         reel_id = str(rl["id"])
-        raw_recipe = raw_recipes_by_id.get(reel_id, {})
+        raw_recipe: Mapping[str, Any] = (
+            raw_dict_recipes[idx - 1]
+            if (idx - 1) < len(raw_dict_recipes)
+            else raw_recipes_by_id.get(reel_id, {})
+        )
         scene_id = str(rl.get("scene_id") or "").upper()
         shot_id = str(rl.get("shot_id") or "").upper()
         media_type = str(rl.get("media_type") or "video").lower()
-        audio_mode = str(rl.get("audio_mode") or "muted").lower()
-        audio_mode_counts[audio_mode] += 1
+        raw_audio_mode = raw_recipe.get("audio_mode")
+        audio_mode = (
+            normalize_canon_text(raw_audio_mode).strip().lower()
+            if isinstance(raw_audio_mode, str)
+            else ""
+        )
+        audio_mode_counts[audio_mode or "MISSING"] += 1
 
         target_render = str(rl.get("target_render") or "")
         target_exists = bool(rl.get("target_render_exists"))
@@ -3962,12 +4222,15 @@ def build_director_pack_data(
         # Character & Location lock enrichment from WORLD_TOKENS.json
         char_locks: list[dict[str, Any]] = []
         for cid in rl.get("character_ids", []) or []:
-            cmeta = chars_by_id.get(cid, {})
-            craw = chars_raw.get(cid, {}) if isinstance(chars_raw, Mapping) else {}
+            cmeta = _safe_mapping(chars_by_id.get(cid))
+            craw = _safe_mapping(chars_raw.get(cid))
+            raw_accents = _safe_seq(craw.get("hex_accents")) or _safe_seq(cmeta.get("hex_accents"))
             safe_accents = [
                 h
-                for raw_h in (craw.get("hex_accents") or cmeta.get("hex_accents") or [])
-                if (h := _normalize_safe_hex(raw_h)) is not None
+                for raw_h in raw_accents
+                if raw_h is not None
+                and not isinstance(raw_h, (bool, dict, list))
+                and (h := _normalize_safe_hex(raw_h)) is not None
             ]
             char_locks.append({
                 "id": cid,
@@ -3977,15 +4240,17 @@ def build_director_pack_data(
                 "lock_sheet_exists": bool(cmeta.get("lock_sheet_exists")),
                 "canon_relation": "partner" if cid == "kora_vega" else None,
                 "hex_accents": safe_accents,
-                "invariants": [str(x) for x in (craw.get("invariants") or [])],
-                "scars": [str(x) for x in (craw.get("scars") or [])],
+                "invariants": [str(x) for x in _safe_seq(craw.get("invariants"))],
+                "scars": [str(x) for x in _safe_seq(craw.get("scars"))],
             })
 
         loc_id = rl.get("location_id") or shot_node.get("location_id")
-        loc_meta = locs_by_id.get(str(loc_id), {}) if loc_id else {}
-        loc_raw = locs_raw.get(str(loc_id), {}) if (loc_id and isinstance(locs_raw, Mapping)) else {}
+        loc_meta = _safe_mapping(locs_by_id.get(str(loc_id))) if loc_id else {}
+        loc_raw = _safe_mapping(locs_raw.get(str(loc_id))) if loc_id else {}
         loc_palette: list[str] = []
-        for raw_h in (loc_meta.get("palette_hex") or []):
+        for raw_h in _safe_seq(loc_meta.get("palette_hex")):
+            if raw_h is None or isinstance(raw_h, (bool, dict, list)):
+                continue
             safe_h = _normalize_safe_hex(raw_h)
             if safe_h is not None:
                 loc_palette.append(safe_h)
@@ -4001,9 +4266,9 @@ def build_director_pack_data(
             else None
         )
 
-        # Explicit craft gates per shot card
+        # Explicit fail-closed craft gates per shot card
         made_ai_ok, made_ai_detail = _check_recipe_made_with_ai(raw_recipe, plan_ai_disclosure)
-        zero_voice_ok, zero_voice_detail = _check_recipe_zero_ai_voice(raw_recipe, audio_mode)
+        zero_voice_ok, zero_voice_detail = _check_recipe_zero_ai_voice(raw_recipe, raw_audio_mode)
         if not made_ai_ok:
             made_with_ai_failures.append(f"{reel_id}: {made_ai_detail}")
         if not zero_voice_ok:
@@ -4175,6 +4440,18 @@ def build_director_pack_data(
         },
     ]
 
+    fallback_badges: list[str] = []
+    if empty_renders:
+        fallback_badges.append("EMPTY_RENDERS")
+    if any(bool((c.get("lineage") or {}).get("shot_missing")) for c in shot_cards):
+        fallback_badges.append("MISSING_SHOT")
+    if any("MISSING_MEDIA" in ((c.get("preqc_advisory") or {}).get("advisory_badges") or []) for c in shot_cards):
+        fallback_badges.append("MISSING_MEDIA")
+    if invalid_hex_entries or palette_model.used_fallback_palette:
+        fallback_badges.append("PALETTE_TOKEN_FALLBACK")
+    if missing_world_tokens_keys:
+        fallback_badges.append("WORLD_TOKENS_KEYS_FALLBACK")
+
     pack_data: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "pack_type": "director_neural_obra_shot_card_pack",
@@ -4190,6 +4467,7 @@ def build_director_pack_data(
         "recipes_file": rec_path.as_posix(),
         "plan_id": str(recipes_doc.get("plan_id") or ""),
         "limit": limit,
+        "fallback_badges": fallback_badges,
         "craft_gates": craft_gates,
         "lineage_summary": copy.deepcopy(lin_s),
         "canon_checks": copy.deepcopy(canon_checks),
@@ -4199,6 +4477,7 @@ def build_director_pack_data(
             "total_reels": len(shot_cards),
             "total_scanned": scanned_count,
             "unscanned_by_limit": unscanned_by_limit,
+            "empty_renders": empty_renders,
             "ok": ok_count,
             "advisory_warnings": advisory_warning_count,
             "critical_drift_count": critical_drift_count,
@@ -4209,11 +4488,18 @@ def build_director_pack_data(
             "badge_counts": dict(sorted(badge_counts.items())),
         },
         "world_tokens_contract": {
-            "aspect": copy.deepcopy(world_tokens.get("aspect") or {}),
+            "aspect": copy.deepcopy(dict(aspect_raw)),
             "palette_swatches": palette_swatches,
             "used_fallback_palette": palette_model.used_fallback_palette,
-            "invalid_palette_hex_count": len(palette_model.invalid_hex_entries),
-            "global_negatives_count": len(world_tokens.get("global_negatives") or []),
+            "invalid_palette_hex_count": len(invalid_hex_entries),
+            "invalid_hex_entries": invalid_hex_entries,
+            "missing_keys": missing_world_tokens_keys,
+            "fallback_badge": (
+                "PALETTE_TOKEN_FALLBACK"
+                if (invalid_hex_entries or palette_model.used_fallback_palette)
+                else None
+            ),
+            "global_negatives_count": len(global_negatives_raw),
             "character_locks_count": len(chars_by_id),
             "location_locks_count": len(locs_by_id),
         },
@@ -4251,6 +4537,16 @@ def render_director_pack_markdown(pack_data: Mapping[str, Any]) -> str:
         else "all reel renders probed"
     )
 
+    fallback_badges = list(pack_data.get("fallback_badges") or [])
+    fallback_line = (
+        [
+            "- **Fallback Markers:** "
+            + ", ".join(_format_markdown_code(fb) for fb in fallback_badges)
+        ]
+        if fallback_badges
+        else []
+    )
+
     lines: list[str] = [
         "# The Neural Wars — Director Neural & Obra Shot-Card Production Pack",
         "",
@@ -4260,6 +4556,7 @@ def render_director_pack_markdown(pack_data: Mapping[str, Any]) -> str:
         f"- **Film Root:** {_format_markdown_code(pack_data.get('film_dir'))}",
         f"- **Recipes Plan:** {_format_markdown_code(pack_data.get('recipes_file'))} ({len(shot_cards)} verified reels; {limit_str})",
         f"- **Pre-QC Summary (Advisory):** scanned=`{scan_s.get('total_scanned', 0)}/{scan_s.get('total_reels', 0)}` · ok=`{scan_s.get('ok', 0)}` · advisory_warnings=`{scan_s.get('advisory_warnings', 0)}` · critical_drift=`{scan_s.get('critical_drift_count', 0)}` · missing=`{scan_s.get('missing', 0)}` · errors=`{scan_s.get('errors', 0)}` · mean_score=`{mean_score_str}`",
+        *fallback_line,
         "",
         "## 1. Craft & Compliance Gates",
         "",
@@ -4280,12 +4577,30 @@ def render_director_pack_markdown(pack_data: Mapping[str, Any]) -> str:
         label = escape_markdown_text(grp.get("label") or grp.get("bucket"))
         sw_bits = []
         for sw in grp.get("swatches") or []:
-            hx = _normalize_safe_hex(sw.get("hex"))
+            raw_hex_val = sw.get("hex") if isinstance(sw, Mapping) else sw
+            hx = (
+                None
+                if (raw_hex_val is None or isinstance(raw_hex_val, (bool, dict, list)))
+                else _normalize_safe_hex(raw_hex_val)
+            )
             if hx is None:
+                sw_bits.append(f"`INVALID_HEX_FALLBACK` ({escape_markdown_text(raw_hex_val)})")
                 continue
-            note = escape_markdown_text(sw.get("note") or "")
+            note = escape_markdown_text(sw.get("note") or "") if isinstance(sw, Mapping) else ""
             sw_bits.append(f"`{hx}` ({note})" if note else f"`{hx}`")
-        lines.append(f"| **{label}** | {', '.join(sw_bits) if sw_bits else '—'} |")
+        lines.append(f"| **{label}** | {', '.join(sw_bits) if sw_bits else '`PALETTE_TOKEN_FALLBACK`'} |")
+
+    wt_fallback_notes: list[str] = []
+    if wt_contract.get("used_fallback_palette") or int(wt_contract.get("invalid_palette_hex_count") or 0) > 0:
+        wt_fallback_notes.append(
+            f"`PALETTE_TOKEN_FALLBACK` (used_fallback_palette=`{bool(wt_contract.get('used_fallback_palette'))}`, "
+            f"invalid_hexes=`{int(wt_contract.get('invalid_palette_hex_count') or 0)}`)"
+        )
+    if wt_contract.get("missing_keys"):
+        mk_str = ", ".join(_format_markdown_code(k) for k in wt_contract["missing_keys"])
+        wt_fallback_notes.append(f"`WORLD_TOKENS_KEYS_FALLBACK` (missing keys: {mk_str})")
+    if wt_fallback_notes:
+        lines.extend(["", "> **WORLD_TOKENS Fallbacks:** " + " · ".join(wt_fallback_notes)])
 
     lines.extend([
         "",
@@ -4359,9 +4674,11 @@ def render_director_pack_markdown(pack_data: Mapping[str, Any]) -> str:
             f"{escape_markdown_text(lin.get('scene_id'))} ({escape_markdown_text(lin.get('scene_title'))}) -> "
             f"{_format_markdown_code(lin.get('shot_id'))}"
         )
+        duration_val = card.get("duration_s")
+        duration_disp = _format_markdown_code(f"{duration_val}s") if duration_val is not None else "—"
         lines.append(
             f"- **Target Render:** {_format_markdown_code(lin.get('target_render') or 'MISSING')} "
-            f"({_format_markdown_code(card.get('media_type'))} · audio={_format_markdown_code(card.get('audio_mode'))} · duration={_format_markdown_code(str(card.get('duration_s')) + 's')})"
+            f"({_format_markdown_code(card.get('media_type'))} · audio={_format_markdown_code(card.get('audio_mode') or 'MISSING')} · duration={duration_disp})"
         )
         char_details = []
         for ch in lin.get("character_locks") or []:
@@ -5023,6 +5340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if (
                 s["total_reels"] == 0
                 or not cg["all_passed"]
+                or bool(pack_data.get("fallback_badges"))
                 or s["critical_drift_count"] > 0
                 or s["missing"] > 0
                 or s["errors"] > 0

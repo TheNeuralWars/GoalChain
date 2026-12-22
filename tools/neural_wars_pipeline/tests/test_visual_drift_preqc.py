@@ -1636,6 +1636,202 @@ class TestDirectorPack(unittest.TestCase):
             ])
             self.assertEqual(rc_fail, 1)
 
+    def test_director_pack_refuses_nested_parent_dir_symlink_escapes(self) -> None:
+        """Refuse ancestor/nested parent-directory symlink escapes on --out-json and --out-md."""
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_anc_sym_") as tmp:
+            root = Path(tmp)
+            victim = root / "victim"
+            existing_nested = victim / "existing_nested"
+            existing_nested.mkdir(parents=True)
+            sym_parent = root / "sym_parent"
+            sym_parent.symlink_to(victim)
+
+            escape_cases = [
+                # Existing subdirectory beneath symlink ancestor
+                (sym_parent / "existing_nested" / "pack.json", sym_parent / "existing_nested" / "pack.md"),
+                # Non-existent subdirectory beneath existing subdirectory beneath symlink ancestor
+                (sym_parent / "existing_nested" / "new_sub" / "pack.json", sym_parent / "existing_nested" / "new_sub" / "pack.md"),
+                # Traversal through symlink ancestor
+                (sym_parent / "existing_nested" / ".." / "escaped.json", sym_parent / "existing_nested" / ".." / "escaped.md"),
+            ]
+            for out_j, out_m in escape_cases:
+                rc_j = preqc.main([
+                    "director-pack",
+                    "--film-dir", str(REAL_FILM_DIR),
+                    "--world-tokens", str(REAL_WORLD_TOKENS),
+                    "--limit", "1",
+                    "--out-json", str(out_j),
+                ])
+                rc_m = preqc.main([
+                    "director-pack",
+                    "--film-dir", str(REAL_FILM_DIR),
+                    "--world-tokens", str(REAL_WORLD_TOKENS),
+                    "--limit", "1",
+                    "--out-md", str(out_m),
+                ])
+                self.assertEqual(rc_j, 2, f"Expected exit 2 for --out-json {out_j}")
+                self.assertEqual(rc_m, 2, f"Expected exit 2 for --out-md {out_m}")
+
+            self.assertEqual(list(existing_nested.iterdir()), [])
+            self.assertEqual(sorted(p.name for p in victim.iterdir()), ["existing_nested"])
+
+    def test_director_pack_resilience_empty_renders_and_malformed_world_tokens(self) -> None:
+        """Never crash on empty FILM/renders/ or malformed/missing-key WORLD_TOKENS.json."""
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_resil_") as tmp:
+            root = Path(tmp)
+            film = root / "FILM"
+            (film / "plans").mkdir(parents=True)
+            (film / "scenes").mkdir(parents=True)
+            (film / "renders").mkdir(parents=True)  # intentionally empty
+
+            # Malformed hexes + missing aspect/locations + non-dict characters
+            malformed_tokens = {
+                "version": 1,
+                "palette": {
+                    "neo_citania": ["#ZZZZZZ", "not-a-hex", None, 12345],
+                    "cascade": "broken-not-a-list",
+                },
+                "characters": "broken-not-a-dict",
+            }
+            (film / "WORLD_TOKENS.json").write_text(json.dumps(malformed_tokens), encoding="utf-8")
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.1",
+                "book_summary": "Fractured Code — 15 chapters + epilogue.",
+                "ai_disclosure": "Made with AI — instrumental bed only.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R99-empty-renders",
+                        "scene": "FC-S99",
+                        "shot": "FC-S99-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "ai_disclosure_badge": True,
+                        "beats": [],
+                    },
+                ],
+            }
+            (film / "plans/REEL_RECIPES_Q1_2027.json").write_text(
+                json.dumps(recipes), encoding="utf-8"
+            )
+
+            out_json = root / "resilient.json"
+            out_md = root / "resilient.md"
+            rc = preqc.main([
+                "director-pack",
+                "--film-dir", str(film),
+                "--out-json", str(out_json),
+                "--out-md", str(out_md),
+            ])
+            self.assertEqual(rc, 0)
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            md = out_md.read_text(encoding="utf-8")
+
+            self.assertTrue(payload["scan_summary"]["empty_renders"])
+            self.assertEqual(payload["scan_summary"]["total_scanned"], 0)
+            self.assertTrue(payload["world_tokens_contract"]["used_fallback_palette"])
+            self.assertGreaterEqual(payload["world_tokens_contract"]["invalid_palette_hex_count"], 5)
+            for missing_k in ("characters", "locations", "aspect"):
+                self.assertIn(missing_k, payload["world_tokens_contract"]["missing_keys"])
+            for marker in (
+                "EMPTY_RENDERS",
+                "MISSING_SHOT",
+                "MISSING_MEDIA",
+                "PALETTE_TOKEN_FALLBACK",
+                "WORLD_TOKENS_KEYS_FALLBACK",
+            ):
+                self.assertIn(marker, payload["fallback_badges"])
+                self.assertIn(marker, md)
+            self.assertNotIn("`Nones`", md)
+
+            # Also verify missing top-level 'palette' key never crashes
+            (film / "WORLD_TOKENS.json").write_text("{}", encoding="utf-8")
+            pack_empty_wt = preqc.build_director_pack_data(film)
+            self.assertTrue(pack_empty_wt["world_tokens_contract"]["used_fallback_palette"])
+            self.assertIn("palette", pack_empty_wt["world_tokens_contract"]["missing_keys"])
+            self.assertIn("PALETTE_TOKEN_FALLBACK", pack_empty_wt["fallback_badges"])
+            # Strict mode blocks degraded fallback pack
+            self.assertEqual(preqc.main(["director-pack", "--film-dir", str(film), "--strict"]), 1)
+
+    def test_director_pack_sha256_zero_timestamp_drift_and_fail_closed_craft_gates(self) -> None:
+        """Verify zero wall-clock timestamp drift in SHA-256 and fail-closed craft gates."""
+        class _FixedDateTimeA(preqc.dt.datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> Any:
+                return preqc.dt.datetime(2026, 12, 22, 11, 0, 0, tzinfo=tz or preqc.dt.timezone.utc)
+
+        class _FixedDateTimeB(preqc.dt.datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> Any:
+                return preqc.dt.datetime(2031, 7, 4, 23, 59, 59, tzinfo=tz or preqc.dt.timezone.utc)
+
+        with mock.patch.object(preqc.dt, "datetime", _FixedDateTimeA):
+            pack_a = preqc.build_director_pack_data(
+                REAL_FILM_DIR, world_tokens_path=REAL_WORLD_TOKENS, limit=2
+            )
+            md_a = preqc.render_director_pack_markdown(pack_a)
+        with mock.patch.object(preqc.dt, "datetime", _FixedDateTimeB):
+            pack_b = preqc.build_director_pack_data(
+                REAL_FILM_DIR, world_tokens_path=REAL_WORLD_TOKENS, limit=2
+            )
+            md_b = preqc.render_director_pack_markdown(pack_b)
+
+        self.assertEqual(pack_a["pack_sha256"], pack_b["pack_sha256"])
+        self.assertEqual(json.dumps(pack_a, sort_keys=True), json.dumps(pack_b, sort_keys=True))
+        self.assertEqual(md_a, md_b)
+
+        # Recursively verify zero wall-clock timestamp keys anywhere in canonical hashed payload
+        volatile_keys = {"generated_at", "timestamp", "created_at"}
+        def _assert_no_volatile_keys(obj: Any) -> None:
+            if isinstance(obj, dict):
+                self.assertFalse(volatile_keys & set(obj.keys()), f"Volatile keys found: {set(obj.keys())}")
+                for v in obj.values():
+                    _assert_no_volatile_keys(v)
+            elif isinstance(obj, list):
+                for item in obj:
+                    _assert_no_volatile_keys(item)
+        _assert_no_volatile_keys(pack_a)
+
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_gates_") as tmp:
+            root = Path(tmp)
+            # 1. Missing ai_disclosure_badge key MUST fail closed even if plan_ai_disclosure says 'Made with AI'
+            film_missing_badge = self._build_director_pack_fixture(root / "missing_badge")
+            rec_path = film_missing_badge / "plans/REEL_RECIPES_Q1_2027.json"
+            rec_doc = json.loads(rec_path.read_text(encoding="utf-8"))
+            del rec_doc["recipes"][0]["ai_disclosure_badge"]
+            rec_path.write_text(json.dumps(rec_doc), encoding="utf-8")
+
+            pack_mb = preqc.build_director_pack_data(film_missing_badge)
+            self.assertFalse(pack_mb["craft_gates"]["made_with_ai"]["passed"])
+            self.assertFalse(pack_mb["craft_gates"]["all_passed"])
+            self.assertFalse(pack_mb["shot_cards"][0]["craft_gates"]["made_with_ai"])
+            self.assertEqual(
+                preqc.main(["director-pack", "--film-dir", str(film_missing_badge), "--strict"]),
+                1,
+            )
+
+            # 2. audio_mode mentioning AI voice / TTS OR omitted audio_mode MUST fail closed
+            for idx, bad_mode in enumerate(("tts", "openai_tts", "custom_ai_voice", "text-to-speech", None)):
+                film_voice = self._build_director_pack_fixture(root / f"bad_voice_{idx}")
+                vr_path = film_voice / "plans/REEL_RECIPES_Q1_2027.json"
+                vr_doc = json.loads(vr_path.read_text(encoding="utf-8"))
+                if bad_mode is None:
+                    del vr_doc["recipes"][0]["audio_mode"]
+                else:
+                    vr_doc["recipes"][0]["audio_mode"] = bad_mode
+                vr_path.write_text(json.dumps(vr_doc), encoding="utf-8")
+
+                pack_v = preqc.build_director_pack_data(film_voice)
+                self.assertFalse(
+                    pack_v["craft_gates"]["zero_ai_voice"]["passed"],
+                    f"Expected Zero AI Voice gate to block audio_mode={bad_mode!r}",
+                )
+                self.assertFalse(pack_v["craft_gates"]["all_passed"])
+                self.assertEqual(
+                    preqc.main(["director-pack", "--film-dir", str(film_voice), "--strict"]),
+                    1,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
