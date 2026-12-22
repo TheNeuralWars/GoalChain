@@ -151,3 +151,11 @@ Command: `python3 -m unittest discover -s tools/neural_wars_pipeline -v`
 | `tests/test_qc_reviewer.py` | 6 | 6 / 6 PASS |
 | `tests/test_shortform_assembler.py` | 20 | 20 / 20 PASS |
 | **Total** | **98** | **98 / 98 PASS (`OK`, 8.180s)** |
+
+---
+
+## 6. Cross-Account Peer-Review Hardening (2026-12-22)
+- **Status:** `REVIEW: approved`
+- **Symlink & Subprocess Hardening:** Enforced `O_NOFOLLOW` / symlink refusal across `--film-dir`, `--world-tokens`, `--out-json`, and `--out-md` (plus atomic `dir_fd` writes) and bounded explicit `timeout=` (`DEFAULT_SUBPROCESS_TIMEOUT_S=15.0`, max `120.0`) on every `ffprobe`/`ffmpeg` `subprocess.run` call.
+- **Arg Injection & Canon Unicode Hardening:** Validated/resolved canonical media paths (`..`/control-char/symlink refusal, `-protocol_whitelist`, `--` / `-i` separation) and normalized Canon v7.1 / Kora-partner lineage checks with Unicode `NFC` + zero-width stripping.
+- **Verification:** Added 3 regression tests (`test_symlink_refusal_and_path_traversal_guard`, `test_subprocess_timeout_graceful_probe_error`, `test_lineage_catches_unicode_zero_width_and_nfc_canon_drift`); `python3 -m unittest discover -s tools/neural_wars_pipeline -v` -> **101 / 101 PASS (`OK`)**.

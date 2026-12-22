@@ -28,13 +28,16 @@ import argparse
 import copy
 import dataclasses
 import datetime as dt
+import errno
 import json
 import math
 import os
 import re
+import secrets
+import stat
 import subprocess
 import sys
-import tempfile
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -69,6 +72,13 @@ SAMPLE_WIDTH = 160
 SAMPLE_HEIGHT = 90
 SAMPLE_FRAME_BYTES = SAMPLE_WIDTH * SAMPLE_HEIGHT * 3
 DEFAULT_SAMPLE_FRAMES = 3
+
+# Subprocess timeout bounds (seconds) for ffprobe/ffmpeg invocations
+DEFAULT_SUBPROCESS_TIMEOUT_S = 15.0
+MAX_SUBPROCESS_TIMEOUT_S = 120.0
+
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 
 # Aspect-ratio targets & tolerances
 ASPECT_TARGETS: tuple[tuple[str, float, float], ...] = (
@@ -143,8 +153,11 @@ CANON_CHAPTER_METADATA: tuple[tuple[int, str, str], ...] = (
 )
 
 # Kora Vega relation drift detection (Canon v7.1: partner, NEVER sister/sibling)
+_ZERO_WIDTH_RE = re.compile(
+    r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"
+)
 _KORA_NEGATION_RE = re.compile(
-    r"\b(?:not|never|no|not\s+mileo'?s|nunca)\s+(?:a\s+|his\s+|mileo'?s\s+)?(?:sister|sibling|hermana)\b",
+    r"\b(?:not|never|no|not\s+mileo['\u2019]?s|nunca)\s+(?:a\s+|his\s+|mileo['\u2019]?s\s+)?(?:sister|sibling|hermana)\b",
     re.IGNORECASE,
 )
 _KORA_SISTER_RE = re.compile(
@@ -167,24 +180,184 @@ _HEX_RE = re.compile(r"^#?([0-9A-Fa-f]{6})$")
 
 
 # ---------------------------------------------------------------------------
-# Utilities & Palette Parsing
+# Utilities, Security Guardrails & Palette Parsing
 # ---------------------------------------------------------------------------
 
-def _atomic_write_text(dest: Path, content: str) -> None:
-    """Atomically write UTF-8 text via a temporary sibling file."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".preqc_tmp_", dir=str(dest.parent))
-    tmp_path = Path(tmp_name)
+def normalize_canon_text(text: str) -> str:
+    """Normalize Canon v7.1 / lineage strings to Unicode NFC and strip zero-width chars."""
+    if not text:
+        return ""
+    return _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFC", str(text)))
+
+
+def _bounded_timeout(timeout_s: float) -> float:
+    """Validate and cap subprocess timeout so corrupt media can never hang scans."""
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)):
+        raise ValueError(f"Invalid subprocess timeout: {timeout_s!r}")
+    val = float(timeout_s)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"Subprocess timeout must be a finite positive number (got {timeout_s!r})")
+    return min(val, MAX_SUBPROCESS_TIMEOUT_S)
+
+
+def _open_nofollow(path: Path, flags: int, label: str) -> int:
+    """Open path with O_NOFOLLOW, refusing symlinks with a clear ValueError."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink for {label}: {path}")
     try:
+        return os.open(os.fspath(path), flags | _O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"Refusing symlink for {label} (O_NOFOLLOW): {path}") from exc
+        raise
+
+
+def _read_text_nofollow(path: Path, label: str) -> str:
+    """Read UTF-8 text from a regular file using O_NOFOLLOW (refuses symlinks)."""
+    fd = _open_nofollow(path, os.O_RDONLY, label)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing non-regular file for {label}: {path}")
+    except Exception:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _validate_dir_nofollow(path: Path, label: str) -> Path:
+    """Verify path is a real (non-symlink) directory using O_NOFOLLOW."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink for {label}: {path}")
+    try:
+        fd = _open_nofollow(path, os.O_RDONLY | _O_DIRECTORY, label)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"{label} directory not found: {path}") from exc
+    except NotADirectoryError as exc:
+        raise FileNotFoundError(f"{label} is not a directory: {path}") from exc
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise FileNotFoundError(f"{label} is not a directory: {path}")
+    finally:
+        os.close(fd)
+    return path
+
+
+def _validate_output_path_nofollow(dest: Path, label: str) -> None:
+    """Refuse symlink output files or symlink parent directories before writing."""
+    if dest.is_symlink():
+        raise ValueError(f"Refusing symlink for {label}: {dest}")
+    cur = dest.parent
+    while cur != cur.parent and not cur.exists() and not cur.is_symlink():
+        cur = cur.parent
+    if cur.is_symlink():
+        raise ValueError(f"Refusing symlink parent directory for {label}: {cur}")
+    try:
+        existing_fd = _open_nofollow(dest, os.O_RDONLY, label)
+    except FileNotFoundError:
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(existing_fd).st_mode):
+            raise ValueError(f"Refusing non-regular output target for {label}: {dest}")
+    finally:
+        os.close(existing_fd)
+
+
+def _atomic_write_text(dest: Path, content: str, *, label: str = "output") -> None:
+    """Atomically write UTF-8 text via a temporary sibling file with O_NOFOLLOW enforcement."""
+    _validate_output_path_nofollow(dest, label)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dir_fd = _open_nofollow(dest.parent, os.O_RDONLY | _O_DIRECTORY, f"{label} parent")
+    tmp_name: str | None = None
+    try:
+        try:
+            existing_fd = os.open(dest.name, os.O_RDONLY | _O_NOFOLLOW, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError(f"Refusing symlink for {label} (O_NOFOLLOW): {dest}") from exc
+            raise
+        else:
+            try:
+                if not stat.S_ISREG(os.fstat(existing_fd).st_mode):
+                    raise ValueError(f"Refusing non-regular output target for {label}: {dest}")
+            finally:
+                os.close(existing_fd)
+
+        fd: int | None = None
+        for _ in range(16):
+            cand = f".preqc_tmp_{secrets.token_hex(8)}"
+            try:
+                fd = os.open(
+                    cand,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW,
+                    0o600,
+                    dir_fd=dir_fd,
+                )
+                tmp_name = cand
+                break
+            except FileExistsError:
+                continue
+        if fd is None or tmp_name is None:
+            raise OSError(f"Failed to create unique temporary file in {dest.parent}")
+
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
-        os.replace(tmp_path, dest)
-    except Exception:
+
+        # Final symlink check on destination name pinned to dir_fd before atomic replace
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
+            st_dest = os.lstat(dest.name, dir_fd=dir_fd)
+        except FileNotFoundError:
             pass
+        else:
+            if stat.S_ISLNK(st_dest.st_mode):
+                raise ValueError(f"Refusing symlink for {label}: {dest}")
+            if not stat.S_ISREG(st_dest.st_mode):
+                raise ValueError(f"Refusing non-regular output target for {label}: {dest}")
+
+        os.replace(tmp_name, dest.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        tmp_name = None
+    except Exception:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            except OSError:
+                pass
         raise
+    finally:
+        os.close(dir_fd)
+
+
+def _validate_and_resolve_media_path(
+    media_path: Path,
+    *,
+    root_dir: Path | None = None,
+) -> Path:
+    """Guard against path traversal, symlinks, and weird filenames for ffprobe/ffmpeg."""
+    raw = os.fspath(media_path)
+    if not raw or "\x00" in raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError(f"Refusing unsafe control characters in media path: {media_path!r}")
+    if ".." in media_path.parts:
+        raise ValueError(f"Refusing path traversal segment '..' in media path: {media_path}")
+    fd = _open_nofollow(media_path, os.O_RDONLY, "media input")
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"Refusing non-regular media file: {media_path}")
+    finally:
+        os.close(fd)
+    resolved = media_path.resolve(strict=True)
+    resolved_str = os.fspath(resolved)
+    if not resolved.is_absolute() or resolved_str.startswith("-"):
+        raise ValueError(f"Refusing non-canonical media path: {resolved!r}")
+    if root_dir is not None:
+        root_resolved = root_dir.resolve(strict=True)
+        if not resolved.is_relative_to(root_resolved):
+            raise ValueError(
+                f"Media path escapes scan root ({root_resolved}): {resolved}"
+            )
+    return resolved
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -197,12 +370,20 @@ def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
 
 
 def load_world_tokens(path: Path) -> dict[str, Any]:
-    """Load and lightly validate WORLD_TOKENS.json."""
-    if not path.is_file():
-        raise FileNotFoundError(f"WORLD_TOKENS.json not found: {path}")
+    """Load and lightly validate WORLD_TOKENS.json (refuses symlinks via O_NOFOLLOW)."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlink for --world-tokens: {path}")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw_text = _read_text_nofollow(path, "--world-tokens")
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"WORLD_TOKENS.json not found: {path}") from exc
+    except ValueError:
+        raise
+    except OSError as exc:
+        raise ValueError(f"Invalid WORLD_TOKENS.json ({path}): {exc}") from exc
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid WORLD_TOKENS.json ({path}): {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("palette"), dict):
         raise ValueError(f"WORLD_TOKENS.json missing 'palette' object: {path}")
@@ -295,27 +476,39 @@ def classify_aspect_ratio(width: int, height: int, sar: str | None = None) -> tu
     return "ASPECT_DRIFT", round(ratio, 4)
 
 
-def probe_media(media_path: Path, *, timeout_s: float = 15.0) -> dict[str, Any]:
+def probe_media(
+    media_path: Path,
+    *,
+    timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+    root_dir: Path | None = None,
+) -> dict[str, Any]:
     """Probe dimensions, codec, duration, and audio stream presence via ffprobe."""
+    bounded_timeout = _bounded_timeout(timeout_s)
+    safe_path = _validate_and_resolve_media_path(media_path, root_dir=root_dir)
     cmd = [
         "ffprobe",
         "-v",
         "error",
+        "-protocol_whitelist",
+        "file",
         "-print_format",
         "json",
         "-show_format",
         "-show_streams",
-        str(media_path),
+        "--",
+        os.fspath(safe_path),
     ]
     try:
         proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=timeout_s,
+            timeout=bounded_timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"ffprobe timed out after {bounded_timeout}s: {exc}") from exc
+    except OSError as exc:
         raise RuntimeError(f"ffprobe invocation failed: {exc}") from exc
 
     if proc.returncode != 0:
@@ -368,15 +561,25 @@ def _extract_single_frame_rgb24(
     timestamp_s: float | None = None,
     width: int = SAMPLE_WIDTH,
     height: int = SAMPLE_HEIGHT,
-    timeout_s: float = 15.0,
+    timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+    root_dir: Path | None = None,
 ) -> np.ndarray | None:
     """Decode one representative RGB24 frame from media_path into a uint8 array."""
-    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    bounded_timeout = _bounded_timeout(timeout_s)
+    safe_path = _validate_and_resolve_media_path(media_path, root_dir=root_dir)
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file,pipe",
+    ]
     if timestamp_s is not None and timestamp_s > 0:
         cmd.extend(["-ss", f"{timestamp_s:.3f}"])
     cmd.extend([
         "-i",
-        str(media_path),
+        os.fspath(safe_path),
         "-vf",
         f"scale={width}:{height}:flags=area",
         "-frames:v",
@@ -391,10 +594,12 @@ def _extract_single_frame_rgb24(
         proc = subprocess.run(
             cmd,
             capture_output=True,
-            timeout=timeout_s,
+            timeout=bounded_timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"ffmpeg timed out after {bounded_timeout}s: {exc}") from exc
+    except OSError as exc:
         raise RuntimeError(f"ffmpeg invocation failed: {exc}") from exc
 
     expected = width * height * 3
@@ -410,11 +615,18 @@ def extract_representative_frames(
     media_type: str,
     duration_s: float | None = None,
     num_frames: int = DEFAULT_SAMPLE_FRAMES,
-    timeout_s: float = 15.0,
+    timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+    root_dir: Path | None = None,
 ) -> list[np.ndarray]:
     """Extract deterministic RGB24 frame(s) via ffmpeg rawvideo pipe into numpy."""
+    bounded_timeout = _bounded_timeout(timeout_s)
+    safe_path = _validate_and_resolve_media_path(media_path, root_dir=root_dir)
     if media_type == "image" or num_frames <= 1:
-        frame = _extract_single_frame_rgb24(media_path, timeout_s=timeout_s)
+        frame = _extract_single_frame_rgb24(
+            safe_path,
+            timeout_s=bounded_timeout,
+            root_dir=root_dir,
+        )
         if frame is None:
             raise RuntimeError("ffmpeg extracted zero frames for image asset.")
         return [frame]
@@ -428,7 +640,12 @@ def extract_representative_frames(
             fracs = [0.15 + 0.70 * i / (num_frames - 1) for i in range(num_frames)]
         for frac in fracs:
             ts = max(0.0, min(duration_s - 0.05, duration_s * frac))
-            fr = _extract_single_frame_rgb24(media_path, timestamp_s=ts, timeout_s=timeout_s)
+            fr = _extract_single_frame_rgb24(
+                safe_path,
+                timestamp_s=ts,
+                timeout_s=bounded_timeout,
+                root_dir=root_dir,
+            )
             if fr is not None:
                 frames.append(fr)
 
@@ -439,8 +656,10 @@ def extract_representative_frames(
             "-v",
             "error",
             "-nostdin",
+            "-protocol_whitelist",
+            "file,pipe",
             "-i",
-            str(media_path),
+            os.fspath(safe_path),
             "-vf",
             f"scale={SAMPLE_WIDTH}:{SAMPLE_HEIGHT}:flags=area",
             "-frames:v",
@@ -452,8 +671,17 @@ def extract_representative_frames(
             "pipe:1",
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=bounded_timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"ffmpeg fallback timed out after {bounded_timeout}s: {exc}"
+            ) from exc
+        except OSError as exc:
             raise RuntimeError(f"ffmpeg fallback extraction failed: {exc}") from exc
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg exited {proc.returncode} while extracting frames.")
@@ -638,11 +866,15 @@ def compute_advisory_score(badges: Sequence[str]) -> int:
 
 def _index_recipes_by_shot(recipes_path: Path | None) -> dict[str, dict[str, Any]]:
     """Index REEL_RECIPES_Q1_2027.json entries by uppercase shot ID."""
-    if recipes_path is None or not recipes_path.is_file():
+    if recipes_path is None:
+        return {}
+    if recipes_path.is_symlink():
+        raise ValueError(f"Refusing symlink for --recipes: {recipes_path}")
+    if not recipes_path.is_file():
         return {}
     try:
-        data = json.loads(recipes_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(_read_text_nofollow(recipes_path, "--recipes"))
+    except (OSError, ValueError, json.JSONDecodeError):
         return {}
     out: dict[str, dict[str, Any]] = {}
     for recipe in data.get("recipes", []) or []:
@@ -684,6 +916,8 @@ def scan_media_asset(
     palette_drift_threshold: float = DEFAULT_PALETTE_DRIFT_THRESHOLD,
     palette_p90_threshold: float = DEFAULT_PALETTE_P90_DRIFT_THRESHOLD,
     muted_reel_target: bool = True,
+    timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+    root_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run deterministic visual-drift Pre-QC on a single media file.
 
@@ -695,6 +929,7 @@ def scan_media_asset(
     media_type = "video" if ext in VIDEO_EXTENSIONS else "image"
     rel_display = rel_path if rel_path is not None else media_path.name
     human_qc_copy = copy.deepcopy(dict(human_qc_snapshot)) if human_qc_snapshot is not None else None
+    is_symlink = media_path.is_symlink()
 
     base_record: dict[str, Any] = {
         "filename": media_path.name,
@@ -703,7 +938,7 @@ def scan_media_asset(
         "scene": scene,
         "shot": shot,
         "kind": kind,
-        "exists": media_path.is_file(),
+        "exists": (not is_symlink) and media_path.is_file(),
         "advisory_only": True,
         "human_verdict_mutated": False,
         "recipe_id": recipe_meta.get("reel_id") if isinstance(recipe_meta, Mapping) else None,
@@ -711,6 +946,18 @@ def scan_media_asset(
     }
     if human_qc_copy is not None:
         base_record["human_qc"] = human_qc_copy
+
+    if is_symlink:
+        badges = ["PROBE_ERROR"]
+        base_record.update({
+            "advisory_status": "ERROR",
+            "advisory_badges": badges,
+            "warning_badges": badges,
+            "advisory_score": compute_advisory_score(badges),
+            "metrics": None,
+            "error": f"Refusing symlink media input: {media_path}",
+        })
+        return base_record
 
     if not media_path.is_file():
         badges = ["MISSING_MEDIA"]
@@ -725,12 +972,15 @@ def scan_media_asset(
         return base_record
 
     try:
-        probe = probe_media(media_path)
+        bounded_timeout = _bounded_timeout(timeout_s)
+        probe = probe_media(media_path, timeout_s=bounded_timeout, root_dir=root_dir)
         frames = extract_representative_frames(
             media_path,
             media_type=media_type,
             duration_s=probe.get("duration_s"),
             num_frames=sample_frames,
+            timeout_s=bounded_timeout,
+            root_dir=root_dir,
         )
         luma_motion = analyze_frames_luma_and_motion(frames, is_video=(media_type == "video"))
         palette_metrics = analyze_frames_palette(
@@ -820,10 +1070,15 @@ def discover_scan_targets(
     limit: int | None = None,
 ) -> tuple[Path, list[Path]]:
     """Discover media files deterministically under film_dir (or film_dir/renders)."""
-    if not film_dir.is_dir():
-        raise FileNotFoundError(f"Film directory not found: {film_dir}")
+    _validate_dir_nofollow(film_dir, "--film-dir")
 
-    scan_root = (film_dir / "renders") if (film_dir / "renders").is_dir() else film_dir
+    renders_candidate = film_dir / "renders"
+    if renders_candidate.is_symlink():
+        raise ValueError(f"Refusing symlink for renders directory: {renders_candidate}")
+    if renders_candidate.is_dir():
+        scan_root = _validate_dir_nofollow(renders_candidate, "renders directory")
+    else:
+        scan_root = film_dir
     root_resolved = scan_root.resolve()
     discovered: list[Path] = []
 
@@ -840,6 +1095,8 @@ def discover_scan_targets(
             )
         for fname in sorted(files):
             fpath = Path(root) / fname
+            if fpath.is_symlink():
+                continue
             ext = fpath.suffix.lower()
             if ext not in MEDIA_EXTENSIONS:
                 continue
@@ -855,7 +1112,7 @@ def discover_scan_targets(
                 continue
             if not resolved.is_relative_to(root_resolved):
                 continue
-            discovered.append(fpath)
+            discovered.append(resolved)
 
     if limit is not None:
         if limit < 0:
@@ -877,16 +1134,19 @@ def scan_film_directory(
     sample_frames: int = DEFAULT_SAMPLE_FRAMES,
     palette_drift_threshold: float = DEFAULT_PALETTE_DRIFT_THRESHOLD,
     palette_p90_threshold: float = DEFAULT_PALETTE_P90_DRIFT_THRESHOLD,
+    subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
     extra_missing_paths: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Scan a FILM directory (or renders folder) and emit deterministic Pre-QC report."""
+    _validate_dir_nofollow(film_dir, "--film-dir")
+    bounded_timeout = _bounded_timeout(subprocess_timeout_s)
     world_tokens = load_world_tokens(world_tokens_path)
     palette_model = build_palette_model(world_tokens)
 
     effective_recipes = recipes_path
     if effective_recipes is None:
         candidate = film_dir / DEFAULT_RECIPES_RELPATH
-        if candidate.is_file():
+        if candidate.is_file() and not candidate.is_symlink():
             effective_recipes = candidate
     recipes_by_shot = _index_recipes_by_shot(effective_recipes)
 
@@ -899,11 +1159,11 @@ def scan_film_directory(
     )
     root_resolved = scan_root.resolve()
 
-    all_targets: list[tuple[Path, str]] = [
-        (p, p.resolve().relative_to(root_resolved).as_posix()) for p in targets
+    all_targets: list[tuple[Path, str, Path | None]] = [
+        (p, p.resolve().relative_to(root_resolved).as_posix(), root_resolved) for p in targets
     ]
     for mp in extra_missing_paths:
-        all_targets.append((mp, mp.name))
+        all_targets.append((mp, mp.name, None))
 
     results: list[dict[str, Any]] = []
     badge_counts: Counter[str] = Counter()
@@ -911,7 +1171,7 @@ def scan_film_directory(
     missing_assets = 0
     error_assets = 0
 
-    for fpath, rel_path in all_targets:
+    for fpath, rel_path, target_root in all_targets:
         _, shot, _ = qc_reviewer.parse_scene_shot_tags(fpath.name)
         recipe_meta = recipes_by_shot.get(shot.upper())
         asset_id = rel_path.replace("/", "__")
@@ -930,6 +1190,8 @@ def scan_film_directory(
             palette_drift_threshold=palette_drift_threshold,
             palette_p90_threshold=palette_p90_threshold,
             muted_reel_target=True,
+            timeout_s=bounded_timeout,
+            root_dir=target_root,
         )
         results.append(res)
         for b in res["advisory_badges"]:
@@ -1043,7 +1305,7 @@ def _parse_chapter_number(raw: Any) -> int | None:
         return None
     if isinstance(raw, int) and not isinstance(raw, bool):
         return raw
-    m = _CHAPTER_NUM_RE.search(str(raw))
+    m = _CHAPTER_NUM_RE.search(normalize_canon_text(str(raw)))
     return int(m.group(1)) if m else None
 
 
@@ -1052,20 +1314,28 @@ def _resolve_character_id(
     characters: Mapping[str, Mapping[str, Any]],
 ) -> str | None:
     """Resolve a character display name or ID to its WORLD_TOKENS character_id."""
-    norm = re.sub(r"[^a-z0-9]+", " ", str(raw_name).lower()).strip()
+    norm = re.sub(r"[^a-z0-9]+", " ", normalize_canon_text(str(raw_name)).lower()).strip()
     if not norm:
         return None
     for cid, meta in characters.items():
         if norm == cid.lower().replace("_", " ") or norm == cid.lower():
             return cid
-        disp = re.sub(r"[^a-z0-9]+", " ", str(meta.get("display_name") or "").lower()).strip()
+        disp = re.sub(
+            r"[^a-z0-9]+",
+            " ",
+            normalize_canon_text(str(meta.get("display_name") or "")).lower(),
+        ).strip()
         if disp and (norm == disp or norm in disp or disp in norm):
             return cid
     # Token overlap fallback (e.g., "Okafor" -> "okafor", "Mileo" -> "mileo_chen")
     norm_tokens = set(norm.split())
     for cid, meta in characters.items():
         disp_tokens = set(
-            re.sub(r"[^a-z0-9]+", " ", str(meta.get("display_name") or "").lower()).split()
+            re.sub(
+                r"[^a-z0-9]+",
+                " ",
+                normalize_canon_text(str(meta.get("display_name") or "")).lower(),
+            ).split()
         )
         cid_tokens = set(cid.lower().split("_"))
         if norm_tokens & (disp_tokens | cid_tokens):
@@ -1078,7 +1348,7 @@ def _resolve_location_id(
     locations: Mapping[str, Mapping[str, Any]],
 ) -> str | None:
     """Resolve free-text storyboard location strings to WORLD_TOKENS location_id."""
-    text = str(raw_location or "").lower()
+    text = normalize_canon_text(str(raw_location or "")).lower()
     if not text.strip():
         return None
     if text.strip() in locations:
@@ -1115,7 +1385,8 @@ def _check_kora_partner_in_text(text: str, source_label: str) -> list[dict[str, 
     violations: list[dict[str, Any]] = []
     if not text:
         return violations
-    for line_no, line in enumerate(text.splitlines(), start=1):
+    normalized = normalize_canon_text(text)
+    for line_no, line in enumerate(normalized.splitlines(), start=1):
         if _KORA_SISTER_RE.search(line) and not _KORA_NEGATION_RE.search(line):
             violations.append({
                 "code": "CANON_KORA_RELATION_DRIFT",
@@ -1136,7 +1407,8 @@ def _check_chapter_count_in_text(text: str, source_label: str) -> list[dict[str,
     violations: list[dict[str, Any]] = []
     if not text:
         return violations
-    for m in _WRONG_CHAPTER_COUNT_RE.finditer(text):
+    normalized = normalize_canon_text(text)
+    for m in _WRONG_CHAPTER_COUNT_RE.finditer(normalized):
         violations.append({
             "code": "CANON_CHAPTER_COUNT_MISMATCH",
             "severity": "error",
@@ -1146,7 +1418,7 @@ def _check_chapter_count_in_text(text: str, source_label: str) -> list[dict[str,
                 "Canon v7.1 requires exactly 15 chapters + epilogue."
             ),
         })
-    for m in _OUT_OF_RANGE_CHAPTER_RE.finditer(text):
+    for m in _OUT_OF_RANGE_CHAPTER_RE.finditer(normalized):
         violations.append({
             "code": "CANON_CHAPTER_OUT_OF_RANGE",
             "severity": "error",
@@ -1271,18 +1543,23 @@ def build_lineage_graph(
     book_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Build and validate the Canon v7.1 Chapter-to-Shot Lineage Graph."""
-    if not film_dir.is_dir():
-        raise FileNotFoundError(f"Film directory not found: {film_dir}")
+    _validate_dir_nofollow(film_dir, "--film-dir")
 
     wt_path = world_tokens_path or (film_dir / DEFAULT_WORLD_TOKENS_NAME)
     world_tokens = load_world_tokens(wt_path)
 
     rec_path = recipes_path or (film_dir / DEFAULT_RECIPES_RELPATH)
-    if not rec_path.is_file():
-        raise FileNotFoundError(f"Reel recipes JSON not found: {rec_path}")
     try:
-        recipes_doc = json.loads(rec_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        rec_raw = _read_text_nofollow(rec_path, "--recipes")
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Reel recipes JSON not found: {rec_path}") from exc
+    except ValueError:
+        raise
+    except OSError as exc:
+        raise ValueError(f"Invalid reel recipes JSON ({rec_path}): {exc}") from exc
+    try:
+        recipes_doc = json.loads(rec_raw)
+    except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid reel recipes JSON ({rec_path}): {exc}") from exc
     if not isinstance(recipes_doc, dict) or not isinstance(recipes_doc.get("recipes"), list):
         raise ValueError(f"Reel recipes JSON must contain a 'recipes' list: {rec_path}")
@@ -1324,7 +1601,10 @@ def build_lineage_graph(
             ),
         })
 
-    if str(recipes_doc.get("canon_version") or "").strip().lower() != CANON_VERSION.lower():
+    norm_recipe_canon = normalize_canon_text(
+        str(recipes_doc.get("canon_version") or "")
+    ).strip().lower()
+    if norm_recipe_canon != normalize_canon_text(CANON_VERSION).lower():
         violations.append({
             "code": "CANON_VERSION_MISMATCH",
             "severity": "error",
@@ -1942,6 +2222,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Also scan _backup*/_pre_regen* directories inside FILM/renders.",
     )
     p_scan.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SUBPROCESS_TIMEOUT_S,
+        help=(
+            f"Per-subprocess ffprobe/ffmpeg timeout in seconds "
+            f"(default: {DEFAULT_SUBPROCESS_TIMEOUT_S}, max: {MAX_SUBPROCESS_TIMEOUT_S})."
+        ),
+    )
+    p_scan.add_argument(
         "--strict",
         action="store_true",
         help="Exit non-zero (1) if any asset has a drift/warning/missing/error advisory badge.",
@@ -2000,7 +2289,7 @@ def _resolve_world_tokens_path(film_dir: Path, explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit
     local = film_dir / DEFAULT_WORLD_TOKENS_NAME
-    if local.is_file():
+    if local.is_symlink() or local.is_file():
         return local
     fallback = DEFAULT_FILM_DIR / DEFAULT_WORLD_TOKENS_NAME
     if fallback.is_file():
@@ -2017,19 +2306,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if code == 0 else 2
 
     if args.command == "scan":
-        wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
-        qc_manifest: dict[str, Any] | None = None
-        if args.qc_manifest is not None:
-            if not args.qc_manifest.is_file():
-                print(f"Error: QC manifest not found: {args.qc_manifest}", file=sys.stderr)
-                return 2
-            try:
-                qc_manifest = json.loads(args.qc_manifest.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                print(f"Error: invalid QC manifest JSON: {exc}", file=sys.stderr)
-                return 2
-
         try:
+            _validate_dir_nofollow(args.film_dir, "--film-dir")
+            if args.out_json is not None:
+                _validate_output_path_nofollow(args.out_json, "--out-json")
+            wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
+            qc_manifest: dict[str, Any] | None = None
+            if args.qc_manifest is not None:
+                try:
+                    qc_raw = _read_text_nofollow(args.qc_manifest, "--qc-manifest")
+                except FileNotFoundError:
+                    print(f"Error: QC manifest not found: {args.qc_manifest}", file=sys.stderr)
+                    return 2
+                try:
+                    qc_manifest = json.loads(qc_raw)
+                except json.JSONDecodeError as exc:
+                    print(f"Error: invalid QC manifest JSON: {exc}", file=sys.stderr)
+                    return 2
+
             report = scan_film_directory(
                 args.film_dir,
                 wt_path,
@@ -2040,16 +2334,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 media_type_filter=args.media_type,
                 sample_frames=max(1, args.sample_frames),
                 palette_drift_threshold=args.palette_threshold,
+                subprocess_timeout_s=args.timeout,
             )
+
+            if args.out_json is not None:
+                _atomic_write_text(
+                    args.out_json,
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    label="--out-json",
+                )
         except (FileNotFoundError, ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
-
-        if args.out_json is not None:
-            _atomic_write_text(
-                args.out_json,
-                json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-            )
 
         s = report["summary"]
         print(
@@ -2063,25 +2359,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "lineage":
-        wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
         try:
+            _validate_dir_nofollow(args.film_dir, "--film-dir")
+            if args.out_json is not None:
+                _validate_output_path_nofollow(args.out_json, "--out-json")
+            if args.out_md is not None:
+                _validate_output_path_nofollow(args.out_md, "--out-md")
+            wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
             graph = build_lineage_graph(
                 args.film_dir,
                 world_tokens_path=wt_path,
                 recipes_path=args.recipes,
                 book_dir=args.book_dir,
             )
+
+            if args.out_json is not None:
+                _atomic_write_text(
+                    args.out_json,
+                    json.dumps(graph, indent=2, ensure_ascii=False) + "\n",
+                    label="--out-json",
+                )
+            if args.out_md is not None:
+                _atomic_write_text(
+                    args.out_md,
+                    render_lineage_markdown(graph),
+                    label="--out-md",
+                )
         except (FileNotFoundError, ValueError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
-
-        if args.out_json is not None:
-            _atomic_write_text(
-                args.out_json,
-                json.dumps(graph, indent=2, ensure_ascii=False) + "\n",
-            )
-        if args.out_md is not None:
-            _atomic_write_text(args.out_md, render_lineage_markdown(graph))
 
         s = graph["summary"]
         c = graph["canon_checks"]

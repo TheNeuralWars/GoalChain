@@ -26,6 +26,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import numpy as np
 
@@ -50,6 +51,7 @@ def _run_ffmpeg_fixture(args: list[str]) -> None:
         ["ffmpeg", "-y", "-v", "error", "-nostdin", *args],
         capture_output=True,
         text=True,
+        timeout=30.0,
         check=False,
     )
     if proc.returncode != 0:
@@ -414,6 +416,88 @@ class TestEndToEndMediaScanner(unittest.TestCase):
         ])
         self.assertEqual(rc_strict, 1)
 
+    def test_symlink_refusal_and_path_traversal_guard(self) -> None:
+        """Enforce O_NOFOLLOW/symlink refusal on CLI paths and guard weird/traversal filenames."""
+        with tempfile.TemporaryDirectory(prefix="preqc_sym_") as tmp:
+            root = Path(tmp)
+            target_file = root / "target_sentinel.txt"
+            target_file.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+
+            sym_out_json = root / "out_link.json"
+            sym_out_json.symlink_to(target_file)
+            sym_out_md = root / "out_link.md"
+            sym_out_md.symlink_to(target_file)
+            sym_tokens = root / "WORLD_TOKENS_link.json"
+            sym_tokens.symlink_to(REAL_WORLD_TOKENS)
+            sym_film = root / "FILM_link"
+            sym_film.symlink_to(REAL_FILM_DIR)
+
+            # Symlink inputs/outputs refused with CLI exit code 2
+            self.assertEqual(
+                preqc.main(["scan", "--film-dir", str(sym_film), "--world-tokens", str(REAL_WORLD_TOKENS)]),
+                2,
+            )
+            self.assertEqual(
+                preqc.main(["scan", "--film-dir", str(self.tmpdir), "--world-tokens", str(sym_tokens)]),
+                2,
+            )
+            self.assertEqual(
+                preqc.main([
+                    "scan", "--film-dir", str(self.tmpdir),
+                    "--world-tokens", str(REAL_WORLD_TOKENS),
+                    "--limit", "1", "--out-json", str(sym_out_json),
+                ]),
+                2,
+            )
+            self.assertEqual(
+                preqc.main([
+                    "lineage", "--film-dir", str(REAL_FILM_DIR),
+                    "--world-tokens", str(REAL_WORLD_TOKENS),
+                    "--out-md", str(sym_out_md),
+                ]),
+                2,
+            )
+            self.assertEqual(target_file.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE")
+
+            # Weird leading-dash filename works safely via resolved path; '..' traversal is refused
+            dash_img = root / "-weird-dash.png"
+            _write_synthetic_image(dash_img, color="0x708090", size="320x180")
+            r_dash = preqc.scan_media_asset(dash_img, self.palette_model, root_dir=root)
+            self.assertEqual(r_dash["advisory_status"], "OK")
+            with self.assertRaises(ValueError):
+                preqc._validate_and_resolve_media_path(root / ".." / dash_img.name, root_dir=root)
+
+    def test_subprocess_timeout_graceful_probe_error(self) -> None:
+        """Subprocess timeout on ffprobe/ffmpeg degrades gracefully to PROBE_ERROR with bounded timeout."""
+        seen_timeouts: list[float] = []
+
+        def _fake_timeout_run(*args: Any, **kwargs: Any) -> Any:
+            seen_timeouts.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 1.0))
+
+        with mock.patch.object(preqc.subprocess, "run", side_effect=_fake_timeout_run):
+            res_probe = preqc.scan_media_asset(self.img_steel, self.palette_model, timeout_s=2.5)
+        self.assertEqual(res_probe["advisory_status"], "ERROR")
+        self.assertEqual(res_probe["advisory_badges"], ["PROBE_ERROR"])
+        self.assertEqual(res_probe["advisory_score"], 0)
+        self.assertIn("timed out", res_probe["error"].lower())
+        self.assertEqual(seen_timeouts, [2.5])
+
+        # Also verify ffmpeg frame-extraction timeout degrades to PROBE_ERROR
+        seen_timeouts.clear()
+        fake_probe = {
+            "width": 320, "height": 180, "sample_aspect_ratio": "1:1",
+            "display_aspect_ratio": "16:9", "video_codec": "png", "pix_fmt": "rgb24",
+            "duration_s": None, "has_audio_stream": False, "audio_stream_count": 0,
+            "audio_codecs": [],
+        }
+        with mock.patch.object(preqc, "probe_media", return_value=fake_probe), \
+             mock.patch.object(preqc.subprocess, "run", side_effect=_fake_timeout_run):
+            res_ffmpeg = preqc.scan_media_asset(self.img_steel, self.palette_model, timeout_s=1.25)
+        self.assertEqual(res_ffmpeg["advisory_status"], "ERROR")
+        self.assertEqual(res_ffmpeg["advisory_badges"], ["PROBE_ERROR"])
+        self.assertEqual(seen_timeouts, [1.25])
+
 
 class TestChapterToShotLineageGraph(unittest.TestCase):
     """Tests for Chapter-to-Shot Lineage Graph & Canon v7.1 enforcement."""
@@ -637,6 +721,44 @@ class TestChapterToShotLineageGraph(unittest.TestCase):
             codes = {v["code"] for v in graph["violations"]}
             self.assertIn("CANON_KORA_RELATION_DRIFT", codes)
             self.assertIn("CANON_CHAPTER_COUNT_MISMATCH", codes)
+
+    def test_lineage_catches_unicode_zero_width_and_nfc_canon_drift(self) -> None:
+        """Unicode NFC normalization + zero-width stripping catches obfuscated Canon v7.1 drift."""
+        self.assertEqual(preqc.normalize_canon_text("Kora\u200b Veg\u0061\u200d e\u0301"), "Kora Vega \u00e9")
+        with tempfile.TemporaryDirectory(prefix="preqc_lin_zw_") as tmp:
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.\u200b1",
+                "book_summary": "Fractured Code — 1\u200b6 chap\u200cters.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R01-zw-drift",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [
+                            {"start": 0.1, "end": 2.0, "text": "Kora\u200b Vega is Mileo\u2019s sis\u200cter."},
+                        ],
+                    },
+                ],
+            }
+            film = self._build_minimal_film_fixture(
+                Path(tmp),
+                recipes_override=recipes,
+                shot_note_override="Kora\ufeff Vega is not Mileo\u2019s sis\u200bter; she is his partner.",
+            )
+            graph = preqc.build_lineage_graph(film)
+            self.assertEqual(graph["summary"]["status"], "FAIL")
+            self.assertFalse(graph["canon_checks"]["kora_vega_partner"])
+            self.assertFalse(graph["canon_checks"]["chapter_count_15_plus_epilogue"])
+            codes = {v["code"] for v in graph["violations"]}
+            self.assertIn("CANON_KORA_RELATION_DRIFT", codes)
+            self.assertIn("CANON_CHAPTER_COUNT_MISMATCH", codes)
+            self.assertNotIn("CANON_VERSION_MISMATCH", codes)
+            # Only the recipe drift triggers Kora violation, NOT the negated storyboard line
+            kora_sources = [v["source"] for v in graph["violations"] if v["code"] == "CANON_KORA_RELATION_DRIFT"]
+            self.assertEqual(kora_sources, ["REEL_RECIPES_Q1_2027.json:FC-R01-zw-drift"])
 
     def test_unified_pipeline_entrypoint_preqc(self) -> None:
         rc = pipeline_cli.main(["preqc", "--version"])
