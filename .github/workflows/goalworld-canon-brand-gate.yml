@@ -1,0 +1,69 @@
+name: GoalWorld Living Canon & Brand-Boundary Gate
+
+on:
+  push:
+    paths:
+      - "canon/**"
+      - "goalworld_site/**"
+      - "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json"
+      - ".github/workflows/goalworld-canon-brand-gate.yml"
+  pull_request:
+    paths:
+      - "canon/**"
+      - "goalworld_site/**"
+      - "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json"
+      - ".github/workflows/goalworld-canon-brand-gate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: goalworld-canon-brand-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canon-brand-gate:
+    name: Canon v7.1 Parity & Brand-Boundary CI Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (zero npm install)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python 3 (stdlib only, zero pip install)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build GoalWorld static site
+        run: node goalworld_site/build.mjs
+
+      - name: Run Living Canon Compiler & Brand-Boundary Gate (strict)
+        run: |
+          python3 goalworld_site/tools/living_canon_compiler.py \
+            --strict \
+            --emit-manifest "${RUNNER_TEMP}/living_canon_manifest.json"
+          python3 - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["RUNNER_TEMP"], "living_canon_manifest.json")
+          with open(p, encoding="utf-8") as fh:
+              m = json.load(fh)
+          verdict = m.get("verdict")
+          canon_version = m.get("canon_version")
+          assert verdict == "PASS", f"manifest verdict != PASS: {verdict}"
+          assert canon_version == "7.1", f"canon_version != 7.1: {canon_version}"
+          artifacts = m.get("artifacts", [])
+          digest = m["canon_digest_sha256"][:12]
+          print(f"Manifest OK: {len(artifacts)} artifacts verified (sha256={digest}...)")
+          PY
+
+      - name: Run GoalWorld Site Unified CI Runner (strict)
+        run: python3 goalworld_site/tools/site_ci_runner.py --strict
+
+      - name: Run Tools Unit Test Discovery Suite
+        run: python3 -m unittest discover -s goalworld_site/tools/tests -p "test_*.py" -v

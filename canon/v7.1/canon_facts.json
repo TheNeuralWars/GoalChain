@@ -1,0 +1,493 @@
+{
+  "schema_version": "1.0.0",
+  "canon_version": "7.1",
+  "meta": {
+    "series_title": "The Neural Wars",
+    "trilogy_title": "The Awakening Trilogy",
+    "book_1_title": "Fractured Code",
+    "book_1_full_title": "The Neural Wars: Fractured Code",
+    "author": "Nico Pez",
+    "publisher": "GoalWorld",
+    "genre": [
+      "Dystopian",
+      "Biopunk",
+      "Techno-Thriller"
+    ],
+    "status": "locked",
+    "spoiler_policy": "zero-book-1-ending-spoilers"
+  },
+  "structure": {
+    "chapters": 15,
+    "has_epilogue": true,
+    "canonical_label": "15 chapters + epilogue",
+    "accepted_prose_variants": [
+      "15 chapters + epilogue",
+      "fifteen chapters and an epilogue"
+    ],
+    "required_pattern": "\\b15\\s+chapters\\s*\\+\\s*epilogue\\b|\\bfifteen\\s+chapters\\s+and\\s+an\\s+epilogue\\b",
+    "approximate_word_count": 74000,
+    "timeline_days": "Days 1-20 + Day 23 (Epilogue)",
+    "forbidden_chapter_count_pattern": "\\b(?:(?:[1-9]|1[0-4]|1[6-9]|2\\d)\\s+chapters?\\b|(?:ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)\\s+chapters?\\b)"
+  },
+  "pricing": {
+    "currency": "USD",
+    "launch_week_usd": 0.99,
+    "launch_week_display": "$0.99",
+    "launch_week_label": "$0.99 launch week",
+    "regular_usd": 3.99,
+    "regular_display": "$3.99",
+    "regular_label": "$3.99 regular",
+    "allowed_prices_display": [
+      "$0.99",
+      "$3.99"
+    ],
+    "forbidden_price_pattern": "\\$(?!0\\.99\\b|3\\.99\\b)\\d+\\.\\d{2}\\b"
+  },
+  "release": {
+    "window": "2027",
+    "formats": [
+      "eBook",
+      "6x9 print"
+    ],
+    "exact_date_allowed": false,
+    "store_names_allowed": false,
+    "preorder_allowed": false,
+    "available_now_allowed": false,
+    "forbidden_stale_years": [
+      "2025",
+      "2026"
+    ],
+    "forbidden_exact_date_rules": [
+      {
+        "id": "release-exact-month-day-2027",
+        "pattern": "(?:\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+2027\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?),?\\s+2027\\b)",
+        "reason": "Canon v7.1 release window is '2027' only; exact day/month launch dates are forbidden"
+      },
+      {
+        "id": "release-exact-iso-2027",
+        "pattern": "\\b2027-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01]))?\\b",
+        "reason": "Canon v7.1 release window is '2027' only; exact ISO launch dates are forbidden"
+      },
+      {
+        "id": "release-exact-quarter-2027",
+        "pattern": "\\bQ[1-4]\\s+2027\\b",
+        "reason": "Canon v7.1 release window is '2027' only; quarter launch commitments are forbidden"
+      },
+      {
+        "id": "release-exact-month-2027",
+        "pattern": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\\s+2027\\b",
+        "reason": "Canon v7.1 release window is '2027' only; month or season launch commitments are forbidden"
+      },
+      {
+        "id": "release-stale-year",
+        "pattern": "\\b(?:releas(?:e|es|ing)|launch(?:es|ing)?|coming|publish(?:ed|ing)?|debut|waitlist|edition|book\\s*1)[^.!?\\n]{0,45}\\b202[56]\\b|\\b202[56]\\b[^.!?\\n]{0,35}\\b(?:release|launch|debut|waitlist|edition|publication)\\b",
+        "reason": "Canon v7.1 release window is '2027' only; stale 2025/2026 launch claims are forbidden"
+      }
+    ],
+    "forbidden_store_rules": [
+      {
+        "id": "store-amazon",
+        "pattern": "\\bAmazon\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-kindle",
+        "pattern": "\\bKindle\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-kdp",
+        "pattern": "\\bKDP\\b",
+        "reason": "Unverified retailer/program name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-apple-books",
+        "pattern": "\\bApple\\s+Books\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-kobo",
+        "pattern": "\\bKobo\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-barnes-noble",
+        "pattern": "\\bBarnes\\s*(?:&|and)\\s*Noble\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-audible",
+        "pattern": "\\bAudible\\b",
+        "reason": "Unverified retailer/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-ingramspark",
+        "pattern": "\\bIngramSpark\\b",
+        "reason": "Unverified distributor/store name forbidden in Canon v7.1 public copy"
+      },
+      {
+        "id": "store-draft2digital",
+        "pattern": "\\bDraft2Digital\\b",
+        "reason": "Unverified distributor/store name forbidden in Canon v7.1 public copy"
+      }
+    ],
+    "forbidden_claim_rules": [
+      {
+        "id": "claim-preorder",
+        "pattern": "\\bpre-?order\\b|\\bprerreserva\\b",
+        "reason": "Unverified pre-order claim forbidden before live listings"
+      },
+      {
+        "id": "claim-available-now",
+        "pattern": "\\bavailable\\s+now\\b",
+        "reason": "Unverified 'available now' claim forbidden before 2027 release"
+      }
+    ]
+  },
+  "world": {
+    "setting_year": 2148,
+    "city": {
+      "canonical": "Neo-Citania",
+      "token_key": "neo_citania",
+      "location_id": "neo_citania_glass",
+      "population": 8000000,
+      "forbidden_drifts": [
+        "Neo-Veridia",
+        "Neo Veridia"
+      ],
+      "forbidden_pattern": "Neo[- ]Veridia"
+    },
+    "frequencies": {
+      "control": {
+        "hz": 432,
+        "name": "The Link",
+        "role": "Sedative Carrier",
+        "domain": "The Link · Neo-Citania",
+        "accent_hex": "#4682B4"
+      },
+      "awakening": {
+        "hz": 528,
+        "name": "Serpent's Coil",
+        "role": "Awakening Resonance",
+        "domain": "Serpent's Coil · Yggdrasil Network",
+        "accent_hex": "#3F00FF"
+      }
+    },
+    "palettes": {
+      "cascade": [
+        "#4B0082",
+        "#3F00FF",
+        "#0080FF"
+      ],
+      "neo_citania": [
+        "#F8F8FF",
+        "#FFFFFF",
+        "#708090",
+        "#4682B4",
+        "#C0C0C0"
+      ],
+      "copper_gold": [
+        "#B87333",
+        "#FFD700",
+        "#FFBF00",
+        "#FF8C00"
+      ],
+      "atmosphere": [
+        "#000000",
+        "#301934"
+      ]
+    },
+    "aspect_ratio": {
+      "canon_feel": "2.39",
+      "interim_pipeline": "16:9"
+    },
+    "forbidden_lore_rules": [
+      {
+        "id": "canon-void-voice",
+        "pattern": "Voice\\s+of\\s+the\\s+Void",
+        "reason": "Non-canon phrase 'Voice of the Void' is not in Canon v7.1"
+      }
+    ]
+  },
+  "characters": {
+    "mileo_chen": {
+      "display_name": "Mileo Chen",
+      "age": 32,
+      "role": "Protagonist · Former Level 7 Neural Compliance Specialist",
+      "eyes": "vivid green",
+      "lock_sheet_id": "LOCK_SHEET_MILEO_CHEN",
+      "in_world_tokens": true,
+      "in_universe_canon": true,
+      "required_invariants": [
+        "LEFT wrist"
+      ]
+    },
+    "kora_vega": {
+      "display_name": "Kora Vega",
+      "age": 24,
+      "role": "Deuteragonist · Unlinked Fractured Operative · Mileo Chen's Partner",
+      "eyes": "brown with indigo flecks",
+      "lock_sheet_id": "LOCK_SHEET_KORA_VEGA",
+      "in_world_tokens": true,
+      "in_universe_canon": true,
+      "required_invariants": [
+        "RIGHT ear",
+        "LEFT clavicle"
+      ],
+      "forbidden_names": [
+        "Kora Chen"
+      ]
+    },
+    "sierra_catalano": {
+      "display_name": "Sierra Catalano",
+      "age": 35,
+      "role": "Resistance Commander · Leader of The Fractured",
+      "eyes": "hazel",
+      "lock_sheet_id": "LOCK_SHEET_SIERRA_CATALANO",
+      "in_world_tokens": true,
+      "in_universe_canon": true,
+      "required_invariants": [
+        "LEFT cheek"
+      ]
+    },
+    "okafor": {
+      "display_name": "Dr. Marcus Okafor",
+      "role": "Field Medic · Resistance Medical Bay",
+      "in_world_tokens": true,
+      "in_universe_canon": false
+    },
+    "riv": {
+      "display_name": "Riv",
+      "role": "Transmissions Engineer",
+      "in_world_tokens": true,
+      "in_universe_canon": false
+    },
+    "darius_thorne": {
+      "display_name": "Dr. Darius Thorne",
+      "role": "Pavilion 9 Biophysicist · 528 Hz Researcher",
+      "in_world_tokens": false,
+      "in_universe_canon": true
+    },
+    "the_architect": {
+      "display_name": "The Architect",
+      "role": "Hybrid Central Intelligence · Antagonist",
+      "in_world_tokens": false,
+      "in_universe_canon": true
+    }
+  },
+  "relationships": [
+    {
+      "id": "kora-mileo-partner",
+      "from": "kora_vega",
+      "to": "mileo_chen",
+      "canonical_relation": "partner",
+      "description": "Kora Vega is Mileo Chen's partner in the resistance (never Mileo's sister or 'Kora Chen').",
+      "required_pattern": "Kora\\s+Vega[^.!?\\n]{0,140}\\bpartner\\b|\\bpartner\\b[^.!?\\n]{0,140}Kora\\s+Vega",
+      "forbidden_drifts": [
+        "sister",
+        "sibling",
+        "Kora Chen"
+      ],
+      "forbidden_pattern": "Kora(?:\\s+Vega)?[^.!?\\n]{0,120}\\b(?:sister|sibling)\\b|\\b(?:sister|sibling)\\b[^.!?\\n]{0,120}\\bKora\\b|\\bKora\\s+Chen\\b"
+    }
+  ],
+  "disclosures": {
+    "ai_visual_label": "Made with AI",
+    "ai_voices_allowed": false,
+    "forbidden_ai_voice_pattern": "\\bAI\\s+voices?\\b|\\bTTS\\b|text[- ]to[- ]speech",
+    "forbidden_expansion_boast_pattern": "17\\s?k\\b[^.]{0,40}74\\s?k|17,000[^.]{0,40}74,000"
+  },
+  "waitlist": {
+    "provider": "Kit",
+    "form_id": "10366763",
+    "endpoint": "https://app.kit.com/forms/10366763/subscriptions",
+    "method": "post",
+    "double_opt_in_required": true
+  },
+  "brand_boundaries": {
+    "literary": {
+      "surfaces": [
+        "book",
+        "universe",
+        "press",
+        "reader",
+        "dossier"
+      ],
+      "live_dist_required_surfaces": [
+        "book.html",
+        "universe.html"
+      ],
+      "live_dist_optional_surfaces": [
+        "book/index.html",
+        "universe/index.html",
+        "reader.html",
+        "reader/index.html",
+        "dossier.html",
+        "dossier/index.html"
+      ],
+      "description": "Literary surfaces (book, universe, press, reader, dossier) must have ZERO GoalChain, Solana, crypto, wallet, token, web3, NFT, blockchain, or Matchday/Devnet terms.",
+      "forbidden_rules": [
+        {
+          "id": "brand-goalchain",
+          "pattern": "\\bGoalChain\\b",
+          "reason": "GoalChain term leak on literary surface"
+        },
+        {
+          "id": "brand-solana",
+          "pattern": "\\bSolana\\b",
+          "reason": "Solana term leak on literary surface"
+        },
+        {
+          "id": "brand-crypto",
+          "pattern": "\\bcrypto(?:currency)?\\b",
+          "reason": "Crypto term leak on literary surface"
+        },
+        {
+          "id": "brand-wallet",
+          "pattern": "\\bwallet\\b",
+          "reason": "Wallet term leak on literary surface"
+        },
+        {
+          "id": "brand-blockchain",
+          "pattern": "\\bblockchain\\b",
+          "reason": "Blockchain term leak on literary surface"
+        },
+        {
+          "id": "brand-web3",
+          "pattern": "\\bweb3\\b",
+          "reason": "Web3 term leak on literary surface"
+        },
+        {
+          "id": "brand-tokens",
+          "pattern": "\\btokens?\\b",
+          "reason": "Token term leak on literary surface"
+        },
+        {
+          "id": "brand-nft",
+          "pattern": "\\bNFTs?\\b",
+          "reason": "NFT term leak on literary surface"
+        },
+        {
+          "id": "brand-onchain",
+          "pattern": "\\bon-?chain\\b",
+          "reason": "On-chain term leak on literary surface"
+        },
+        {
+          "id": "brand-staking",
+          "pattern": "\\bstaking\\b",
+          "reason": "Staking term leak on literary surface"
+        },
+        {
+          "id": "brand-airdrop",
+          "pattern": "\\bairdrops?\\b",
+          "reason": "Airdrop term leak on literary surface"
+        },
+        {
+          "id": "brand-defi",
+          "pattern": "\\bDeFi\\b",
+          "reason": "DeFi term leak on literary surface"
+        },
+        {
+          "id": "brand-tokenomics",
+          "pattern": "\\btokenomics\\b",
+          "reason": "Tokenomics term leak on literary surface"
+        },
+        {
+          "id": "brand-matchday",
+          "pattern": "\\bMatchday\\b",
+          "reason": "Matchday football game leak on literary surface"
+        },
+        {
+          "id": "brand-devnet",
+          "pattern": "\\bDevnet\\b",
+          "reason": "Devnet term leak on literary surface"
+        },
+        {
+          "id": "brand-play-url",
+          "pattern": "play\\.goalworld\\.fun",
+          "reason": "play.goalworld.fun link leak on literary surface"
+        }
+      ]
+    },
+    "goalchain_play": {
+      "surfaces": [
+        "play",
+        "matchday",
+        "goalchain_webapp"
+      ],
+      "network_policy": "Solana Devnet only (no mainnet SOL, no real money)",
+      "description": "GoalChain Play surfaces must have ZERO investment, presale, mainnet-SOL, revenue-share, buyback, yield, or play-to-earn claims.",
+      "allow_if_preceded_by": "(?:never|not|no|nor|nothing|without|zero)\\b[^,;:.!?\\n]{0,45}$",
+      "forbidden_rules": [
+        {
+          "id": "play-investment",
+          "pattern": "\\binvest(?:ment|ors?|ing)?\\b",
+          "reason": "Investment language forbidden on GoalChain Play surfaces"
+        },
+        {
+          "id": "play-presale",
+          "pattern": "\\bpre-?sale\\b|\\bpreventa\\b",
+          "reason": "Presale language forbidden on GoalChain Play surfaces"
+        },
+        {
+          "id": "play-mainnet-sol",
+          "pattern": "\\bmainnet[- ]?SOL\\b|\\breal\\s+SOL\\b|\\bSOL\\s+mainnet\\b",
+          "reason": "Mainnet-SOL language forbidden on GoalChain Play surfaces (Devnet only)"
+        },
+        {
+          "id": "play-revenue-share",
+          "pattern": "\\brevenue[- ]share\\b|\\bprofit[- ]share\\b|\\bUSDC\\s+royalties\\b",
+          "reason": "Revenue-share language forbidden on GoalChain Play surfaces"
+        },
+        {
+          "id": "play-buyback",
+          "pattern": "\\bbuybacks?\\b|\\bburn\\s+mechanism\\b|\\binfinity\\s+burn\\b",
+          "reason": "Buyback/burn-mechanism language forbidden on GoalChain Play surfaces"
+        },
+        {
+          "id": "play-p2e",
+          "pattern": "\\bplay[- ]to[- ]earn\\b|\\bP2E\\b",
+          "reason": "Play-to-earn language forbidden on GoalChain Play surfaces"
+        },
+        {
+          "id": "play-yield",
+          "pattern": "\\byield\\b|\\bAPY\\b|\\bAPR\\b",
+          "reason": "Yield/APY/APR financial language forbidden on GoalChain Play surfaces"
+        }
+      ]
+    }
+  },
+  "spoiler_guards": {
+    "universe_forbidden_rules": [
+      {
+        "id": "spoiler-reconfigured-renaissance",
+        "pattern": "Reconfigured\\s+Renaissance\\s+Protocol",
+        "reason": "Book 1 ending spoiler leak on spoiler-free Universe surface"
+      },
+      {
+        "id": "spoiler-architect-ally",
+        "pattern": "Architect[^.]{0,80}(?:converted\\s+ally|parasite\\s+to\\s+facilitator)",
+        "reason": "Book 1 ending spoiler leak on spoiler-free Universe surface"
+      },
+      {
+        "id": "spoiler-first-invitation",
+        "pattern": "\\bFirst\\s+Invitation\\b",
+        "reason": "Book 1 epilogue spoiler leak on spoiler-free Universe surface"
+      }
+    ]
+  },
+  "downstream_targets": {
+    "world_tokens": "docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json",
+    "universe_canon": "goalworld_site/src/data/universe-canon.json",
+    "banned_strings": "goalworld_site/tools/banned_strings.json",
+    "site_dist": "goalworld_site/dist",
+    "required_banned_rule_ids": [
+      "canon-neo-veridia",
+      "canon-kora-sister",
+      "canon-void-voice",
+      "policy-ai-voices",
+      "trust-17k-74k",
+      "legal-invest"
+    ]
+  }
+}
