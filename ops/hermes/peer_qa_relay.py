@@ -30,9 +30,13 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
+import subprocess
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -41,11 +45,37 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 # Constants & Routing Policy
 # ---------------------------------------------------------------------------
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 MAX_DECISION_ITEMS_HARD_CAP = 5
 TIME_BUDGET_MINUTES = 15
 MINUTES_PER_ITEM = 3
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024  # 2 MiB DoS safety cap per Markdown artifact
+MAX_FRONTMATTER_PEEK_BYTES = 64 * 1024  # 64 KiB header peek for oversized non-pending skip
+MAX_CANON_BYTES = 5 * 1024 * 1024  # 5 MiB safety cap for canon JSON
+GIT_TIMEOUT_SECONDS = 5
+MAX_GIT_OUTPUT_CHARS = 512
+
+PACKET_FILENAME = "SUNDAY_DECISION_PACKET.md"
+REPORT_FILENAME = "peer_qa_relay_report.json"
+
+REPO_IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "__pycache__",
+        "_archive",
+        "archive",
+        "build",
+        "dist",
+        "exp",
+        "hermes_tests",
+        "node_modules",
+        "Talks",
+        "target",
+        "venv",
+        "venv_parser",
+    }
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CANON_PATH = REPO_ROOT / "canon" / "v7.1" / "canon_facts.json"
@@ -154,20 +184,34 @@ _PLACEHOLDER_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EXACT_REDACTED_TAG_RE = re.compile(r"^\[REDACTED:[A-Z0-9_]+\]$")
+_INVISIBLE_CHARS_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_PERCENT_ENC_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+
 # Each rule: (kind, regex, group_to_redact_or_0_for_full_match)
 _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
     (
         "PRIVATE_KEY",
         re.compile(
-            r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ED25519 )?PRIVATE KEY-----"
+            r"-----BEGIN [A-Z0-9 -]*(?:PRIVATE|SECRET) KEY(?: BLOCK)?-----"
             r"[\s\S]*?"
-            r"-----END (?:RSA |EC |DSA |OPENSSH |ED25519 )?PRIVATE KEY-----"
+            r"-----END [A-Z0-9 -]*(?:PRIVATE|SECRET) KEY(?: BLOCK)?-----"
         ),
         0,
     ),
     (
         "PRIVATE_KEY_HEADER",
-        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+        re.compile(
+            r"-----BEGIN [A-Z0-9 -]*(?:PRIVATE|SECRET) KEY(?: BLOCK)?-----"
+            r"(?:(?:\\r?\\n|\r?\n){1,2}[ \t]*(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset)\s*:[^\r\n]*|[A-Za-z0-9+/=]{16,}))*"
+        ),
+        0,
+    ),
+    (
+        "AGE_SECRET_KEY",
+        re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{40,}\b"),
         0,
     ),
     (
@@ -212,17 +256,45 @@ _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
     ),
     (
         "JWT_TOKEN",
-        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+        re.compile(
+            r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}=*(?![A-Za-z0-9_-])"
+        ),
         0,
     ),
     (
         "BEARER_TOKEN",
-        re.compile(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{20,})\b"),
+        re.compile(r"(?i)\bBearer[ \t]+([A-Za-z0-9._~+/=-]{16,})(?=$|[\s\"'`,;}\]])"),
+        1,
+    ),
+    (
+        "AUTHORIZATION_HEADER",
+        re.compile(
+            r"(?i)(?:(?<=^)|(?<=[\s\"'{\[,]))(?:Proxy-)?Authorization[\"']?\s*:\s*[\"']?"
+            r"(?:(?:Basic|Bearer|Token|Bot|ApiKey|Api-Key|Digest|OAuth|AWS4-HMAC-SHA256|"
+            r"Negotiate|HOBA|Mutual|MAC)[ \t]+([^\r\n\"']{8,})|([A-Za-z0-9._~+/=-]{16,})(?=$|[\s\"'`,;}\]]))"
+        ),
+        1,
+    ),
+    (
+        "COOKIE_HEADER",
+        re.compile(
+            r"(?i)(?:(?<=^)|(?<=[\s\"'{\[,]))(?:Set-)?Cookie[\"']?\s*:\s*[\"']?"
+            r"([^\r\n\"']*=[^\r\n\"']{4,})[\"']?"
+        ),
+        1,
+    ),
+    (
+        "X_API_KEY_HEADER",
+        re.compile(
+            r"(?i)\b(?:x[-_](?:api|auth|access|session|csrf|amz-security|functions|"
+            r"goog-api|secret|client|master)[-_](?:key|token|secret))[\"']?\s*[:=]\s*[\"']?"
+            r"([A-Za-z0-9._~+/=@!$%^&*?-]{8,})(?=$|[\s\"'`,;}\]])"
+        ),
         1,
     ),
     (
         "URL_CREDENTIALS",
-        re.compile(r"(https?://[^/\s:@]+:)([^/\s@]{6,})(@[^\s]+)"),
+        re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]{1,20}://[^/\s:@\"'<>]+:)([^/\s@\"'<>]{4,})(@[^\s\"'<>]+)"),
         2,
     ),
     (
@@ -231,8 +303,16 @@ _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
             r"(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|"
             r"secret[_-]?key|private[_-]?key|client[_-]?secret|webhook[_-]?secret|"
             r"password|passwd|db[_-]?pass(?:word)?|jwt[_-]?secret|bot[_-]?token|"
-            r"bearer[_-]?token|signing[_-]?secret)\s*[:=]\s*[\"']?"
+            r"bearer[_-]?token|signing[_-]?secret)[\"']?\s*[:=]\s*[\"']?"
             r"([A-Za-z0-9._~+/=@!$%^&*?-]{12,})[\"']?"
+        ),
+        1,
+    ),
+    (
+        "URL_QUERY_SECRET",
+        re.compile(
+            r"(?i)[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|"
+            r"secret|password|sig|signature|session[_-]?id|key)=([^&\s#\"'<>]{10,})"
         ),
         1,
     ),
@@ -240,7 +320,13 @@ _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
 
 # Built-in fallback GoalChain rules (merged with canon_facts.json when available)
 _DEFAULT_GOALCHAIN_NEGATION = (
-    r"(?:never|not|no|nor|nothing|without|zero)\b[^,;:.!?\n]{0,45}$"
+    r"(?:never|not|no|nor|nothing|without|zero)\b[^,;:.!?\n—–|()]{0,45}$"
+)
+_NON_NEGATING_IDIOM_RE = re.compile(
+    r"(?i)\b(?:not\s+(?:only|just|merely|a\s+drill)|never\s+miss|no\s+longer)\b"
+)
+_CLAUSE_BREAKER_RE = re.compile(
+    r"(?i)(?:—|–|--|->|\||\(|\)|\b(?:but|however|yet|still|also|instead)\b)"
 )
 _DEFAULT_GOALCHAIN_RULES: Tuple[Dict[str, str], ...] = (
     {

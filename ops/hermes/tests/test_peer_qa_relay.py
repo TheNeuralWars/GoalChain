@@ -515,6 +515,32 @@ class TestDeterministicPreflightChecks(unittest.TestCase):
             self.assertEqual(payload_strict["status"], "FAIL")
             self.assertEqual(payload_strict["blocked"][0]["review_verdict"], "BLOCKED_STRICT_WARNINGS")
 
+    def test_negation_clause_breakers_block_bypass_attempts(self) -> None:
+        """Hardened negation window must not let clause breakers excuse forbidden terms."""
+        lit_findings = relay.run_literary_canon_preflight(
+            "No shortcuts — AI voices included in trailer.",
+            fm={},
+            canon_facts=relay.load_canon_facts(CANON_PATH),
+        )
+        self.assertIn("CANON-NO-AI-VOICES", {f.rule_id for f in lit_findings})
+
+        # Fallback GoalChain negation window (canon_facts=None) must break on —, |, and ()
+        gc_bypass = relay.run_goalchain_preflight(
+            "Solana Devnet sandbox. No waiting — invest now. Zero friction | presale open. Not boring (revenue-share).",
+            canon_facts=None,
+        )
+        gc_bypass_ids = {f.rule_id for f in gc_bypass}
+        self.assertIn("GOALCHAIN-PLAY-INVESTMENT", gc_bypass_ids)
+        self.assertIn("GOALCHAIN-PLAY-PRESALE", gc_bypass_ids)
+        self.assertIn("GOALCHAIN-PLAY-REVENUE-SHARE", gc_bypass_ids)
+
+        # Genuine inline negation without clause breakers remains permitted
+        gc_clean = relay.run_goalchain_preflight(
+            "Solana Devnet sandbox with zero investment, no presale, and no revenue-share.",
+            canon_facts=None,
+        )
+        self.assertEqual([f for f in gc_clean if f.severity == "BLOCK"], [])
+
 
 class TestSecretPatternRedaction(unittest.TestCase):
     def test_accidental_secrets_are_detected_blocked_and_redacted_everywhere(self) -> None:
@@ -601,6 +627,128 @@ class TestSecretPatternRedaction(unittest.TestCase):
         redacted, hits = relay.redact_secrets(sample)
         self.assertEqual(hits, [])
         self.assertEqual(redacted, sample)
+
+    def test_pgp_truncated_pem_and_age_secret_key_redacted(self) -> None:
+        pgp_body = "lQOYBFtestSyntheticPgpBody0123456789ABCDEF"
+        pgp_block = (
+            "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n"
+            f"{pgp_body}\n"
+            "-----END PGP " + "PRIVATE KEY BLOCK-----"
+        )
+        trunc_b64 = "MIIEowIBAAKCAQEA0TruncatedSyntheticKeyLine123456"
+        trunc_pem = (
+            "-----BEGIN RSA " + "PRIVATE KEY-----\n"
+            "Proc-Type: 4,ENCRYPTED\n"
+            "DEK-Info: AES-128-CBC,0123456789ABCDEF\n"
+            f"{trunc_b64}"
+        )
+        escaped_b64 = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ=="
+        escaped_pem = '"-----BEGIN OPENSSH ' + 'PRIVATE KEY-----\\r\\n' + escaped_b64 + '"'
+        age_key = "AGE-SECRET-" + "KEY-1Q2W3E4R5T6Y7U8I9O0P1A2S3D4F5G6H7J8K9L0Z1X2C3V4B5"
+
+        sample = f"{pgp_block}\n\n{trunc_pem}\n\n{escaped_pem}\n\nage={age_key}\n"
+        redacted, hits = relay.redact_secrets(sample)
+        kinds = {h["kind"] for h in hits}
+        self.assertIn("PRIVATE_KEY", kinds)
+        self.assertIn("PRIVATE_KEY_HEADER", kinds)
+        self.assertIn("AGE_SECRET_KEY", kinds)
+        for leaked in (pgp_body, "0123456789ABCDEF", trunc_b64, escaped_b64, age_key):
+            self.assertNotIn(leaked, redacted)
+
+    def test_http_auth_cookie_x_api_key_headers_redacted(self) -> None:
+        basic_val = "dXNlcjpTeW50aGV0aWNQYXNzOTk="
+        proxy_tok = "SyntheticProxyApiKeyVal98765"
+        cookie_val = "SyntheticSessionCookie98765"
+        set_cookie_val = "SyntheticSetCookieVal54321"
+        x_api_val = "SyntheticXApiKeyVal12345"
+        x_amz_val = "SyntheticAmzSecToken887766=="
+
+        sample = (
+            f"Authorization: Basic {basic_val}\n"
+            f"Proxy-Authorization: Api-Key {proxy_tok}\n"
+            f"Cookie: session_id={cookie_val}; theme=dark\n"
+            f"Set-Cookie: sid={set_cookie_val}; HttpOnly\n"
+            f"X-API-Key: {x_api_val}\n"
+            f'{{"x-amz-security-token": "{x_amz_val}"}}\n'
+        )
+        redacted, hits = relay.redact_secrets(sample)
+        kinds = {h["kind"] for h in hits}
+        self.assertIn("AUTHORIZATION_HEADER", kinds)
+        self.assertIn("COOKIE_HEADER", kinds)
+        self.assertIn("X_API_KEY_HEADER", kinds)
+        for leaked in (basic_val, proxy_tok, cookie_val, set_cookie_val, x_api_val, x_amz_val):
+            self.assertNotIn(leaked, redacted)
+
+    def test_padded_jwt_short_bearer_and_url_query_secrets_redacted(self) -> None:
+        padded_jwt = (
+            "eyJhbGciOiJIUzI1NiJ9."
+            "eyJzdWIiOiJ0ZXN0LXVzZXIifQ."
+            "SyntheticPaddedSig12=="
+        )
+        short_bearer = "ShortTok1234567="
+        q_token = "QueryTok9876543210"
+        q_sig = "QuerySigVal123456"
+
+        sample = (
+            f"jwt={padded_jwt}\n"
+            f"Bearer {short_bearer}\n"
+            f"https://hooks.example.test/cb?token={q_token}&sig={q_sig}\n"
+        )
+        redacted, hits = relay.redact_secrets(sample)
+        kinds = {h["kind"] for h in hits}
+        self.assertIn("JWT_TOKEN", kinds)
+        self.assertIn("BEARER_TOKEN", kinds)
+        self.assertIn("URL_QUERY_SECRET", kinds)
+        for leaked in (padded_jwt, short_bearer, q_token, q_sig):
+            self.assertNotIn(leaked, redacted)
+
+        # Cross-line "Bearer\n<word>" must not false-positive after horizontal-space tightening
+        benign_multiline = "Bearer\nNormalHeadingIdentifier12345678\n"
+        _, multiline_hits = relay.redact_secrets(benign_multiline)
+        self.assertEqual(multiline_hits, [])
+
+    def test_non_http_url_creds_and_json_quoted_secrets_blocked_in_cli(self) -> None:
+        pg_pass = "PgPass99Secret"
+        redis_pass = "RdPass88Secret"
+        json_key = "JsonApiSecretVal12345"
+        query_tok = "UrlQuerySecretTok98765"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox = Path(tmp)
+            out_md = Path(tmp) / "packet.md"
+            _write_md(
+                inbox,
+                "hardened_leaks.md",
+                f"""
+                ---
+                title: Infra Connection Debug
+                domain: ops
+                author: hermes
+                reviewer: grokbot
+                review: pending
+                ---
+                db_uri=postgres://svc_user:{pg_pass}@db.internal:5432/app
+                cache_uri=redis://default:{redis_pass}@cache.internal:6379/0
+                config={{"api_key": "{json_key}"}}
+                webhook=https://hooks.example.test/notify?token={query_tok}
+                """,
+            )
+            proc = _run_cli("--inbox", str(inbox), "--out", str(out_md), "--json", "--date", "2026-12-27")
+            self.assertEqual(proc.returncode, 1)
+
+            md_written = out_md.read_text(encoding="utf-8")
+            combined = proc.stdout + "\n" + md_written + "\n" + proc.stderr
+            for leaked in (pg_pass, redis_pass, json_key, query_tok):
+                self.assertNotIn(leaked, combined)
+
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["schema_version"], "1.1.0")
+            self.assertEqual(payload["summary"]["blocked_count"], 1)
+            self.assertFalse(payload["blocked"][0]["approval_allowed"])
+            rule_ids = {f["rule_id"] for f in payload["blocked"][0]["findings"]}
+            self.assertIn("PREFLIGHT-SECRET-URL_CREDENTIALS", rule_ids)
+            self.assertIn("PREFLIGHT-SECRET-CREDENTIAL_ASSIGNMENT", rule_ids)
+            self.assertIn("PREFLIGHT-SECRET-URL_QUERY_SECRET", rule_ids)
 
 
 class TestEmptyInboxAndBadPaths(unittest.TestCase):

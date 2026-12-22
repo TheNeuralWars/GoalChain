@@ -91,3 +91,28 @@ python3 -m unittest discover -s ops/hermes/tests -v
 
 - **Policy Compliance:** Offline, zero external dependencies, `$0` spend, zero files deleted, zero real secrets accessed, zero store names or exact launch dates, strictly scoped to feature branch `feat/agy-peer-qa-relay-20261222`.
 - **Verdict:** `REVIEW: approved`
+
+---
+
+## Adversarial Peer Review & Hardening (`2026-12-22`)
+
+An adversarial peer review of `ops/hermes/peer_qa_relay.py` (`+95/-9` lines, schema bumped `1.0.0` -> `1.1.0`) identified secret-detection bypasses and negation-boundary gaps, which were hardened and locked down with 5 targeted regression tests in `ops/hermes/tests/test_peer_qa_relay.py`.
+
+### Findings & Fixes
+
+1. **Truncated PEM, PGP & Age Private/Secret Keys:** Full-block matching missed PGP `PRIVATE KEY BLOCK` / generic `SECRET KEY` headers, truncated PEM headers leaked subsequent `Proc-Type`/`DEK-Info`/base64 payload lines, and `age` keys were undetected.
+   - **Fix:** Widened `PRIVATE_KEY` for PGP/secret key blocks, extended `PRIVATE_KEY_HEADER` to redact trailing header metadata and base64 key lines (including escaped CRLF), and added `AGE_SECRET_KEY`.
+2. **HTTP Auth, Cookie & Custom API-Key Headers:** Non-Bearer `Authorization` / `Proxy-Authorization` schemes (`Basic`, `Token`, `Api-Key`, `Digest`, `OAuth`, etc.), `Cookie` / `Set-Cookie` values, and `X-*-Key` / `X-*-Token` headers (including JSON-quoted headers) bypassed redaction.
+   - **Fix:** Added `AUTHORIZATION_HEADER`, `COOKIE_HEADER`, and `X_API_KEY_HEADER` rules.
+3. **Padded JWTs, Short/Padded Bearer Tokens & Cross-Line Over-Match:** Trailing `=` padding broke `\b` boundaries on `JWT_TOKEN` and `BEARER_TOKEN`, 16–19 char Bearer tokens were skipped, and `\s+` allowed cross-line false positives.
+   - **Fix:** Replaced word-boundary anchors with safe lookarounds for padded `JWT_TOKEN` and `BEARER_TOKEN` (`>= 16` chars, horizontal `[ \t]+` whitespace only).
+4. **Non-HTTP URI Credentials, JSON-Quoted Assignments & Query Secrets:** `URL_CREDENTIALS` only matched `http(s)://` (`>= 6` chars), `CREDENTIAL_ASSIGNMENT` missed JSON-quoted keys (`"api_key": "..."`), and secrets in URL query params (`?token=...&sig=...`) were undetected.
+   - **Fix:** Generalized `URL_CREDENTIALS` to arbitrary URI schemes (`postgres://`, `redis://`, etc., `>= 4` chars), allowed optional quotes after keys in `CREDENTIAL_ASSIGNMENT`, and added `URL_QUERY_SECRET`.
+5. **Negation-Window Clause-Breaker Bypass:** `_DEFAULT_GOALCHAIN_NEGATION` allowed an earlier `no`/`not`/`zero` to cross em/en dashes, pipes, or parentheses (`—`, `–`, `|`, `(`, `)`) and excuse a subsequent forbidden term.
+   - **Fix:** Added `—–|()` clause breakers to `_DEFAULT_GOALCHAIN_NEGATION` (plus hardened boundary regex/cap constants and `SCHEMA_VERSION = "1.1.0"`).
+
+### Hardening Verification
+
+- **Command:** `python3 -m unittest discover -s ops/hermes/tests -v`
+- **Result:** `Ran 25 tests in 1.270s — OK` (**25/25 passing**, 0 failures, 0 errors: 20 baseline + 5 hardening regression tests).
+- **Verdict:** `REVIEW: approved`
