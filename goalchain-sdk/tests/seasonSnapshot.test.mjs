@@ -216,3 +216,26 @@ test('seasonSnapshot: fails closed on non-devnet cluster/RPC and financial/inves
   obfFin.notes = 'Guaranteed \u0440\u200brofit and token pre\u200bsale investment returns.';
   assert.throws(() => buildSeasonSnapshot(obfFin), (err) => err instanceof SeasonSnapshotError && err.code === 'FINANCIAL_LANGUAGE_VIOLATION');
 });
+
+test('seasonSnapshot (peer-review): rejects poisoned TOCTOU getters and invisible/uppercase prototype-pollution keys', () => {
+  const withGetter = validInput();
+  let flips = 0;
+  Object.defineProperty(withGetter, 'seasonTitle', {
+    enumerable: true,
+    get() {
+      flips += 1;
+      return flips === 1 ? 'Season 1 Devnet' : 'Guaranteed 100% APY';
+    },
+  });
+  assert.throws(
+    () => buildSeasonSnapshot(withGetter),
+    (err) => err instanceof SeasonSnapshotError && err.code === 'PROTOTYPE_POLLUTION_KEY',
+  );
+
+  const obfProto = validInput();
+  obfProto['\u200b__PROTO__'] = { admin: true };
+  assert.throws(
+    () => buildSeasonSnapshot(obfProto),
+    (err) => err instanceof SeasonSnapshotError && err.code === 'PROTOTYPE_POLLUTION_KEY',
+  );
+});

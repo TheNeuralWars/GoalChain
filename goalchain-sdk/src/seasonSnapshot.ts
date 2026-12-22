@@ -606,7 +606,16 @@ function assertNoForbiddenKeys(obj: object, fieldPath: string): string[] {
   }
   const ownKeys = Object.getOwnPropertyNames(obj);
   for (const key of ownKeys) {
-    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (desc && (typeof desc.get === 'function' || typeof desc.set === 'function')) {
+      throw new SeasonSnapshotError(
+        'PROTOTYPE_POLLUTION_KEY',
+        `Rejected disallowed accessor/getter property "${key}" in ${fieldPath} (TOCTOU protection).`,
+        { field: fieldPath, key },
+      );
+    }
+    const cleanedKey = key.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '').replace(EXTRA_INVISIBLE_GLOBAL_RE, '').trim().toLowerCase();
+    if (FORBIDDEN_OBJECT_KEYS.has(key) || FORBIDDEN_OBJECT_KEYS.has(cleanedKey)) {
       throw new SeasonSnapshotError(
         'PROTOTYPE_POLLUTION_KEY',
         `Rejected forbidden prototype-pollution key "${key}" in ${fieldPath}.`,

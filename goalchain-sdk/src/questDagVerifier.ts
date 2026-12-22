@@ -252,6 +252,11 @@ const HOMOGLYPH_MAP: ReadonlyMap<string, string> = new Map([
   ['\u03C4', 't'], ['\u03A4', 't'],
   ['\u03C5', 'y'], ['\u03A5', 'y'],
   ['\u03C7', 'x'], ['\u03A7', 'x'],
+  // Armenian & Latin small-cap / IPA lookalikes (parity with seasonSnapshot)
+  ['\u017F', 's'], ['\u0251', 'a'], ['\u0269', 'i'], ['\u028B', 'v'],
+  ['\u0570', 'h'], ['\u057D', 'u'], ['\u0585', 'o'],
+  ['\u1D04', 'c'], ['\u1D07', 'e'], ['\u1D0F', 'o'],
+  ['\u1D18', 'p'], ['\u1D1B', 't'], ['\u1D20', 'v'],
 ]);
 
 const MAINNET_TEXT_PATTERNS: readonly RegExp[] = [
@@ -330,7 +335,23 @@ function assertSafeRecord(value: unknown, field: string): Record<string, unknown
       field,
     );
   }
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new QuestDagError(
+      'INVALID_INPUT',
+      `${field} must not contain Symbol keys.`,
+      field,
+    );
+  }
   for (const key of Object.getOwnPropertyNames(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (desc && (typeof desc.get === 'function' || typeof desc.set === 'function')) {
+      throw new QuestDagError(
+        'PROTOTYPE_POLLUTION_REJECTED',
+        `${field} contains disallowed accessor/getter property "${key}" (TOCTOU protection).`,
+        field,
+        { key },
+      );
+    }
     const foldedKey = foldPolicyText(key).folded.trim();
     if (FORBIDDEN_PROTO_KEYS.has(key.toLowerCase()) || FORBIDDEN_PROTO_KEYS.has(foldedKey)) {
       throw new QuestDagError(

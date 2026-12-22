@@ -548,3 +548,65 @@ test('questDagVerifier: blocks mainnet clusters and investment/financial-return 
     );
   }
 });
+
+test('questDagVerifier (peer-review): diamond DAG & disconnected roots validate deterministically without false-positive cycles', () => {
+  const baseInput = makeValidDagInput();
+  const diamondInput = {
+    ...baseInput,
+    quests: [
+      { id: 'root-a', title: 'Kickoff A', description: 'Root A devnet quest', milestoneTier: 'bronze', points: '100', prerequisites: [] },
+      { id: 'branch-left', title: 'Left Wing', description: 'Left branch quest', milestoneTier: 'silver', points: '150', prerequisites: ['root-a'] },
+      { id: 'branch-right', title: 'Right Wing', description: 'Right branch quest', milestoneTier: 'silver', points: '150', prerequisites: ['root-a'] },
+      { id: 'diamond-merge', title: 'Matchday Merge', description: 'Converges both wings', milestoneTier: 'gold', points: '300', prerequisites: ['branch-left', 'branch-right'] },
+      { id: 'root-b', title: 'Independent Track', description: 'Disconnected root B', milestoneTier: 'bronze', points: '50', prerequisites: [] },
+      { id: 'child-b', title: 'Independent Finish', description: 'Child of disconnected root B', milestoneTier: 'silver', points: '75', prerequisites: ['root-b'] },
+    ],
+  };
+  const reversed = { ...diamondInput, quests: [...diamondInput.quests].reverse() };
+  const r1 = validateQuestDag(diamondInput);
+  const r2 = validateQuestDag(reversed);
+  assert.deepEqual(r1.topologicalOrder, r2.topologicalOrder);
+  assert.equal(r1.dagDigest, r2.dagDigest);
+  assert.ok(r1.topologicalOrder.indexOf('root-a') < r1.topologicalOrder.indexOf('branch-left'));
+  assert.ok(r1.topologicalOrder.indexOf('root-a') < r1.topologicalOrder.indexOf('branch-right'));
+  assert.ok(r1.topologicalOrder.indexOf('branch-left') < r1.topologicalOrder.indexOf('diamond-merge'));
+  assert.ok(r1.topologicalOrder.indexOf('branch-right') < r1.topologicalOrder.indexOf('diamond-merge'));
+  assert.ok(r1.topologicalOrder.indexOf('root-b') < r1.topologicalOrder.indexOf('child-b'));
+});
+
+test('questDagVerifier (peer-review): blocks poisoned getters (TOCTOU), Symbol keys, and Armenian/small-cap homoglyph evasion', () => {
+  const withGetter = makeValidDagInput();
+  let calls = 0;
+  Object.defineProperty(withGetter.quests[0], 'title', {
+    enumerable: true,
+    get() {
+      calls += 1;
+      return calls === 1 ? 'Safe Title' : 'Guaranteed 50% APY';
+    },
+  });
+  assert.throws(
+    () => validateQuestDag(withGetter),
+    (err) => err instanceof QuestDagError && err.code === 'PROTOTYPE_POLLUTION_REJECTED',
+  );
+
+  const withSym = makeValidDagInput();
+  withSym[Symbol('sneaky')] = 'mainnet';
+  assert.throws(
+    () => validateQuestDag(withSym),
+    (err) => err instanceof QuestDagError && err.code === 'INVALID_INPUT',
+  );
+
+  const smallCapMainnet = makeValidDagInput();
+  smallCapMainnet.quests[0].description = 'Bridge badge to m\u0251\u0269\u0578\u0578\u1D07\u1D1B today';
+  assert.throws(
+    () => validateQuestDag(smallCapMainnet),
+    (err) => err instanceof QuestDagError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+  );
+
+  const armenianRoi = makeValidDagInput();
+  armenianRoi.quests[0].title = 'Guaranteed r\u0585\u0269 boost';
+  assert.throws(
+    () => validateQuestDag(armenianRoi),
+    (err) => err instanceof QuestDagError && err.code === 'FINANCIAL_LANGUAGE_VIOLATION',
+  );
+});
