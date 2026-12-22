@@ -54,8 +54,8 @@ class TestVerifyAllBundles(unittest.TestCase):
 
         by_branch = {b["branch"]: b for b in bundles}
         self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "c9dab953")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "d0753a65")
-        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "d0fa8b8c")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "97ba37e7")
+        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "fedc3b90")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
         gc_core = next(
             c for c in by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["checks"]
@@ -69,6 +69,7 @@ class TestVerifyAllBundles(unittest.TestCase):
             if c["id"] == "tests-goalchain-extended"
         )
         self.assertIn("tests/test_goalchain_leaderboard_verifier.mjs", gc_extended["argv"])
+        self.assertIn("goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs", gc_extended["argv"])
 
         for bundle in bundles:
             self.assertEqual(bundle["status"], "DRY_RUN_VALID")

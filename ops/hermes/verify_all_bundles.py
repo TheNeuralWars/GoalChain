@@ -411,12 +411,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "d0753a65",
-        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Hardened Trailer-Pack Cut Readiness Matrix (7 Gates), Hardened Caption-Sync Bilingual EN/ES SRT/VTT CLI & Hardened Audio-Spec Loudness/Voice-Authenticity CLI",
+        "verified_head_sha": "97ba37e7",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Hardened Trailer-Pack Cut Readiness Matrix (7 Gates), Hardened Caption-Sync Bilingual EN/ES SRT/VTT CLI, Hardened Audio-Spec Loudness/Voice-Authenticity CLI & Storyboard-Pack Director Beat-Sheet CLI",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline, Festival-Bundle, Hardened Trailer-Pack, Caption-Sync & Hardened Audio-Spec unit tests (182 tests)",
+                "Run Neural Wars Film Pipeline, Festival-Bundle, Hardened Trailer-Pack, Caption-Sync, Hardened Audio-Spec & Storyboard-Pack unit tests (189 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -460,8 +460,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalchain-devnet-20261222",
         "merge_order": 3,
         "domain": "goalchain",
-        "verified_head_sha": "d0fa8b8c",
-        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Hardened Audit-Chain, Hardened Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
+        "verified_head_sha": "fedc3b90",
+        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Milestone-Escrow, Hardened Audit-Chain, Hardened Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
         "checks": (
             _check_spec(
                 "tests-goalchain-core",
@@ -481,7 +481,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-goalchain-extended",
-                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene & Hardened Leaderboard Replay Verifier Node tests (47 tests)",
+                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene, Hardened Leaderboard Replay Verifier & Milestone Escrow Verifier Node tests (54 tests)",
                 "unit_tests",
                 (
                     "node",
@@ -490,6 +490,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
                     "tests/test_goalchain_chaos_harness.mjs",
                     "tests/test_goalchain_devnet_hygiene.mjs",
                     "tests/test_goalchain_leaderboard_verifier.mjs",
+                    "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs",
                 ),
             ),
             _check_spec(

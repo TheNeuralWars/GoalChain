@@ -89,17 +89,17 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 650)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 664)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
         self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "c9dab953")
-        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "d0753a65")
-        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "d0fa8b8c")
+        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "97ba37e7")
+        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "fedc3b90")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
         self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 271)
-        self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 182)
-        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 138)
+        self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 189)
+        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 145)
         self.assertEqual(pr_by_id["peer-qa-relay"]["test_counts"]["total"], 59)
         for pr in prs:
             self.assertEqual(
@@ -107,7 +107,7 @@ class TestPrBundleManifest(unittest.TestCase):
                 pr["test_counts"]["total"],
                 msg=f"Suite sum mismatch for {pr['bundle_id']}",
             )
-        for sha in ("c9dab953", "d0753a65", "d0fa8b8c"):
+        for sha in ("c9dab953", "97ba37e7", "fedc3b90"):
             self.assertIn(sha, markdown)
         site_suites = {s["file"]: s["count"] for s in pr_by_id["goalworld-site"]["test_counts"]["suites"]}
         film_suites = {s["file"]: s["count"] for s in pr_by_id["film-pipeline"]["test_counts"]["suites"]}
@@ -121,10 +121,12 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_trailer_pack.py"], 11)
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_caption_sync.py"], 13)
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_audio_spec.py"], 15)
+        self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_storyboard_pack.py"], 7)
         self.assertEqual(gc_suites["goalchain-sdk/tests/seasonSnapshot.test.mjs"], 5)
         self.assertEqual(gc_suites["goalchain-sdk/tests/questDagVerifier.test.mjs"], 9)
         self.assertEqual(gc_suites["goalchain-sdk/tests/auditChainVerifier.test.mjs"], 9)
         self.assertEqual(gc_suites["tests/test_goalchain_leaderboard_verifier.mjs"], 11)
+        self.assertEqual(gc_suites["goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs"], 7)
         for recent_suite in (
             "goalworld_site/tools/tests/test_universe_canon_explorer.py",
             "goalworld_site/tools/tests/test_universe_glossary_and_timeline.py",
@@ -135,10 +137,12 @@ class TestPrBundleManifest(unittest.TestCase):
             "tools/neural_wars_pipeline/tests/test_trailer_pack.py",
             "tools/neural_wars_pipeline/tests/test_caption_sync.py",
             "tools/neural_wars_pipeline/tests/test_audio_spec.py",
+            "tools/neural_wars_pipeline/tests/test_storyboard_pack.py",
             "goalchain-sdk/tests/seasonSnapshot.test.mjs",
             "goalchain-sdk/tests/questDagVerifier.test.mjs",
             "goalchain-sdk/tests/auditChainVerifier.test.mjs",
             "tests/test_goalchain_leaderboard_verifier.mjs",
+            "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs",
         ):
             self.assertIn(recent_suite, markdown)
         self.assertIn("verify_all_bundles.py", markdown)

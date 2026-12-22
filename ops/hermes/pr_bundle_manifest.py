@@ -296,7 +296,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "film-pipeline": {
         "kind": "consolidated_bundle",
         "merge_order": 2,
-        "head_sha": "d0753a65",
+        "head_sha": "97ba37e7",
         "pr_title": "feat(film): consolidate Neural Wars Film Pipeline, Continuity QC & Pre-QC Review Board (2026-12-22)",
         "merge_rationale": (
             "Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual "
@@ -304,7 +304,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity gates, "
             "cross-account peer-reviewed hardening across `visual_drift_preqc.py`, "
             "`trailer_pack.py`, `caption_sync.py`, `festival_bundle.py`, `audio_spec.py`, "
-            "and `canon_lint.py` "
+            "`storyboard_pack.py`, and `canon_lint.py` "
             "(Armenian/Cyrillic homoglyph, Me enclosing-mark, Spanish-negation evasion & "
             "ZWSP/Braille filler folding, `O_NONBLOCK` dir opens & FIFO safety, strict finite "
             "JSON/bool-as-int/secret-key guards, canonical IDs, symlink/traversal refusal & "
@@ -312,16 +312,21 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "deterministic `preqc festival-bundle` Festival Dossier & Tech-Spec Pack CLI (8 fail-closed gates), "
             "the peer-review hardened `preqc trailer-pack` Teaser/Trailer Cut Readiness & Shot-Continuity "
             "Matrix CLI (7 fail-closed gates), the peer-review hardened `preqc caption-sync` bilingual EN/ES "
-            "SRT/VTT track validator & normalizer CLI, and the cross-account peer-review hardened "
+            "SRT/VTT track validator & normalizer CLI, the cross-account peer-review hardened "
             "`preqc audio-spec` CLI (`tools/neural_wars_pipeline/audio_spec.py`) validating Audio Mix & "
             "Voice-Authenticity Metadata Packs (LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across "
             "`x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing "
             "guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, "
-            "`O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety)."
+            "`O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), and the deterministic "
+            "`preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet exporter "
+            "(`tools/neural_wars_pipeline/storyboard_pack.py`) for 9:16 vertical reels and 16:9 trailer "
+            "cuts (beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, "
+            "Canon v7.1, `'Made with AI'` label, `human_nico`/`captions_only` zero-AI-voice guard, "
+            "and strict input safety)."
         ),
         "summary": (
-            "Consolidates The Neural Wars visual production and offline QC pipeline (`d0753a65`, "
-            "182 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
+            "Consolidates The Neural Wars visual production and offline QC pipeline (`97ba37e7`, "
+            "189 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
             "Asset-to-Reel 9:16 vertical shortform factory with 12 verified reel recipes (`FC-R01..FC-R12`) "
             "and pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, "
             "hardened `preqc review-sheet` HTML visual-drift review board (WCAG toolbar, palette swatches, "
@@ -358,6 +363,12 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` "
             "disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON "
             "depth/NUL/path safety), "
+            "the deterministic `preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet "
+            "exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into `visual_drift_preqc.py` "
+            "& `__main__.py`, `test_storyboard_pack.py` [7 tests]) for 9:16 vertical reels and 16:9 trailer "
+            "cuts (beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, "
+            "Canon v7.1, explicit `'Made with AI'` disclosure, `human_nico`/`captions_only` zero-AI-voice "
+            "guard, and strict input safety), "
             "plus the Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite."
         ),
         "included_branches": (
@@ -368,7 +379,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Run full Neural Wars Film Pipeline unittest suite (182 tests)",
+                "label": "Run full Neural Wars Film Pipeline unittest suite (189 tests)",
                 "command": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
                 "scope": "unit_tests",
             },
@@ -382,7 +393,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 182,
+            "total": 189,
             "runner": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
             "suites": (
                 {"file": "tools/neural_wars_pipeline/tests/test_audio_spec.py", "count": 15},
@@ -393,24 +404,25 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "tools/neural_wars_pipeline/tests/test_qc_reviewer.py", "count": 6},
                 {"file": "tools/neural_wars_pipeline/tests/test_reel_canon_and_disclosure_gate.py", "count": 13},
                 {"file": "tools/neural_wars_pipeline/tests/test_shortform_assembler.py", "count": 20},
+                {"file": "tools/neural_wars_pipeline/tests/test_storyboard_pack.py", "count": 7},
                 {"file": "tools/neural_wars_pipeline/tests/test_trailer_pack.py", "count": 11},
                 {"file": "tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py", "count": 39},
             ),
         },
         "checklist": (
-            "Verified head `d0753a65`: 182 film-pipeline unit tests green; includes cross-account peer-review hardened `preqc audio-spec` CLI (`tools/neural_wars_pipeline/audio_spec.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_audio_spec.py` [15 tests, including 6 peer-review regression tests] validating Audio Mix & Voice-Authenticity Metadata Packs: LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across `x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), cross-account peer-review hardened `preqc caption-sync` CLI (`caption_sync.py`, wired in `visual_drift_preqc.py` & `__main__.py`, `test_caption_sync.py` [13 tests] validating & normalizing bilingual EN/ES SRT/VTT tracks: monotonic timestamps, CPS/line-length, mandatory `'Made with AI'` end-card with Spanish-negation evasion defense, zero AI voiceover, Canon v7.1 homoglyph/Me-mark/ZWSP lint, `O_NONBLOCK` dir/FIFO/symlink safety), cross-account peer-review hardened `preqc trailer-pack` deterministic Teaser/Trailer Cut Readiness & Shot-Continuity Matrix CLI (`trailer_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_trailer_pack.py` [11 tests] enforcing 7 fail-closed gates: beat pacing/runtime, aspect/FPS uniformity, shot continuity, `'Made with AI'` end-card & captions with Spanish-negation evasion defense, zero-AI-voice with Armenian/Cyrillic homoglyph/Me-mark/ZWSP folding, Canon v7.1 lint, `O_NONBLOCK` dir/FIFO/symlink & strict finite JSON safety), cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/Me-mark/Spanish-negation/ZWSP/Braille filler folding, `O_NONBLOCK` dir opens & FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs, symlink/traversal refusal & 4 regression tests), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
-            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, director packs, festival bundles, trailer packs, bilingual EN/ES SRT/VTT caption tracks, and audio-spec metadata packs.",
-            "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels, festival dossiers, trailer packs, caption-sync tracks, audio-spec packs, and tooling).",
+            "Verified head `97ba37e7`: 189 film-pipeline unit tests green; includes deterministic `preqc storyboard-pack` CLI validator & JSON/Markdown director beat-sheet exporter (`tools/neural_wars_pipeline/storyboard_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_storyboard_pack.py` [7 tests] for 9:16 vertical reels and 16:9 trailer cuts: beat ordering/runtime budget, aspect-ratio consistency, transition/continuity cues, Canon v7.1, explicit `'Made with AI'` label, `human_nico`/`captions_only` zero-AI-voice guard, strict input safety), cross-account peer-review hardened `preqc audio-spec` CLI (`tools/neural_wars_pipeline/audio_spec.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_audio_spec.py` [15 tests, including 6 peer-review regression tests] validating Audio Mix & Voice-Authenticity Metadata Packs: LUFS/dBTP/sample-rate/channels/bool/NaN/Inf across `x`/`youtube`/`festival`, hardened zero-AI-voice `human_nico`/`captions_only` anti-spoofing guard, mandatory `'Made with AI'` disclosure, Canon v7.1 homoglyph/ZWSP/Me-mark lint, `O_NONBLOCK` FIFO/symlink & strict JSON depth/NUL/path safety), cross-account peer-review hardened `preqc caption-sync` CLI (`caption_sync.py`, wired in `visual_drift_preqc.py` & `__main__.py`, `test_caption_sync.py` [13 tests] validating & normalizing bilingual EN/ES SRT/VTT tracks: monotonic timestamps, CPS/line-length, mandatory `'Made with AI'` end-card with Spanish-negation evasion defense, zero AI voiceover, Canon v7.1 homoglyph/Me-mark/ZWSP lint, `O_NONBLOCK` dir/FIFO/symlink safety), cross-account peer-review hardened `preqc trailer-pack` deterministic Teaser/Trailer Cut Readiness & Shot-Continuity Matrix CLI (`trailer_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_trailer_pack.py` [11 tests] enforcing 7 fail-closed gates: beat pacing/runtime, aspect/FPS uniformity, shot continuity, `'Made with AI'` end-card & captions with Spanish-negation evasion defense, zero-AI-voice with Armenian/Cyrillic homoglyph/Me-mark/ZWSP folding, Canon v7.1 lint, `O_NONBLOCK` dir/FIFO/symlink & strict finite JSON safety), cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/Me-mark/Spanish-negation/ZWSP/Braille filler folding, `O_NONBLOCK` dir opens & FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs, symlink/traversal refusal & 4 regression tests), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
+            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, director packs, festival bundles, trailer packs, bilingual EN/ES SRT/VTT caption tracks, audio-spec metadata packs, and storyboard packs.",
+            "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels, festival dossiers, trailer packs, caption-sync tracks, audio-spec packs, storyboard packs, and tooling).",
             "Canon v7.1 visual invariants enforced: Neo-Citania palette, Mileo Chen, Kora Vega (Mileo Chen's partner / pareja), Sierra Catalano, 432 Hz -> 528 Hz visual resonance, release window `2027` only.",
             "Strict literary/film brand wall preserved (zero unverified retailer/store names, zero exact launch dates, zero Book 1 ending spoilers).",
-            "`preqc review-sheet`, `preqc director-pack`, `preqc festival-bundle`, `preqc trailer-pack`, `preqc caption-sync` & `preqc audio-spec` hardened against XSS/Markdown injection, homoglyph/Me-mark/ZWSP/Spanish-negation evasion, non-finite JSON, malformed hex/world/tech-spec tokens, SHA-256 asset mismatch, subprocess hangs, non-deterministic timestamp drift, craft-gate bypasses, `O_NONBLOCK` dir/FIFO traps, and parent/target symlink/traversal (`O_NOFOLLOW`).",
+            "`preqc review-sheet`, `preqc director-pack`, `preqc festival-bundle`, `preqc trailer-pack`, `preqc caption-sync`, `preqc audio-spec` & `preqc storyboard-pack` hardened against XSS/Markdown injection, homoglyph/Me-mark/ZWSP/Spanish-negation evasion, non-finite JSON, malformed hex/world/tech-spec tokens, SHA-256 asset mismatch, subprocess hangs, non-deterministic timestamp drift, craft-gate bypasses, `O_NONBLOCK` dir/FIFO traps, and parent/target symlink/traversal (`O_NOFOLLOW`).",
             "Zero secrets, zero paid API calls during offline QC, zero production deploy; awaits human review gate before merge to `main`.",
         ),
     },
     "goalchain-devnet": {
         "kind": "consolidated_bundle",
         "merge_order": 3,
-        "head_sha": "d0fa8b8c",
+        "head_sha": "fedc3b90",
         "pr_title": "feat(goalchain): consolidate Devnet Arcade Sandbox, Proof-of-Matchday & Ephemeral Session Keys (2026-12-22)",
         "merge_rationale": (
             "Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from "
@@ -432,10 +444,16 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/"
             "prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, "
             "strict devnet-only & zero-investment fail-closed guards), "
+            "the deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier "
+            "(`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt "
+            "`goalchain-sdk/dist/`: devnet-only & zero-investment/zero-token-sale guards, monotonic "
+            "`pending -> verified -> claimed | expired` state machine, idempotency keys & duplicate-claim "
+            "replay rejection, strict 64-hex/Base58 pubkey/timestamp/u64/TOCTOU/Proxy/prototype-pollution "
+            "guards, deterministic canonical digest), "
             "and Devnet-only guardrails."
         ),
         "summary": (
-            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`d0fa8b8c`) across SDK, API, "
+            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`fedc3b90`) across SDK, API, "
             "and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp "
             "E2E/i18n/a11y audit fixes (0 a11y/i18n/E2E findings), deterministic SHA-256 Proof-of-Matchday "
             "verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade "
@@ -459,17 +477,23 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "disconnected DAG deterministic validation, prerequisite-proof verification, idempotent "
             "replay protection, TOCTOU getter/Symbol/ZWSP-proto rejection, Armenian/small-cap "
             "homoglyph parity, BigInt u64 hardening, and strict devnet-only & zero-investment "
-            "fail-closed guards), and the cross-account peer-review hardened pure offline-testable "
+            "fail-closed guards), the cross-account peer-review hardened pure offline-testable "
             "Deterministic Devnet Event-Log & Audit-Trail Hash-Chain Verifier "
             "(`goalchain-sdk/src/auditChainVerifier.ts`, exported in `index.ts`, rebuilt "
             "`goalchain-sdk/dist/`: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain "
             "continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt "
             "u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, and strict devnet-only & "
-            "zero-investment fail-closed guards), "
-            "all 11 Node suites green (138 verified Node tests across core 91 [SDK, Season Snapshot, "
-            "Quest-DAG, Hardened Audit-Chain, API, Webapp, Arcade E2E] + extended 47 [a11y/i18n, chaos, "
-            "Devnet hygiene, 11/11 Leaderboard Replay Verifier]) plus 7/7 unified CI gates and unified "
-            "offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
+            "zero-investment fail-closed guards), and the deterministic offline-testable Devnet "
+            "Milestone Escrow State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, "
+            "exported in `index.ts`, rebuilt `goalchain-sdk/dist/`: devnet-only & zero-investment/"
+            "zero-token-sale guards, monotonic `pending -> verified -> claimed | expired` state machine, "
+            "idempotency keys & duplicate-claim replay rejection, strict 64-hex/Base58 pubkey/timestamp/"
+            "u64/TOCTOU/Proxy/prototype-pollution guards, and deterministic canonical digest), "
+            "all 12 Node suites green (145 verified Node tests across core 91 across 7 suites [SDK, "
+            "Season Snapshot, Quest-DAG, Hardened Audit-Chain, API, Webapp, Arcade E2E] + extended 54 "
+            "across 5 suites [a11y/i18n, chaos, Devnet hygiene, 11/11 Leaderboard Replay Verifier, "
+            "7/7 Milestone Escrow Verifier]) plus 7/7 unified CI gates and unified offline Devnet "
+            "Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
         ),
         "included_branches": (
             "feat/agy-goalchain-audit-innovation-20261221",
@@ -494,14 +518,15 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
             {
                 "label": (
-                    "Run Webapp a11y/i18n, Chaos Harness, Devnet Hygiene & "
-                    "Leaderboard Replay Verifier Node tests (47 tests)"
+                    "Run Webapp a11y/i18n, Chaos Harness, Devnet Hygiene, "
+                    "Leaderboard Replay Verifier & Milestone Escrow Verifier Node tests (54 tests)"
                 ),
                 "command": (
                     "node --test goalchain_webapp/tests/webapp_a11y_i18n_e2e.test.mjs "
                     "tests/test_goalchain_chaos_harness.mjs "
                     "tests/test_goalchain_devnet_hygiene.mjs "
-                    "tests/test_goalchain_leaderboard_verifier.mjs"
+                    "tests/test_goalchain_leaderboard_verifier.mjs "
+                    "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs"
                 ),
                 "scope": "unit_tests",
             },
@@ -512,14 +537,15 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 138,
+            "total": 145,
             "runner": (
                 "node --test goalchain-sdk/tests/sdk.test.mjs goalchain-sdk/tests/seasonSnapshot.test.mjs "
                 "goalchain-sdk/tests/questDagVerifier.test.mjs goalchain-sdk/tests/auditChainVerifier.test.mjs "
                 "goalchain_api/tests/api.test.mjs goalchain_webapp/tests/webapp.test.mjs "
                 "goalchain_webapp/tests/webapp_a11y_i18n_e2e.test.mjs "
                 "tests/test_goalchain_arcade_e2e.mjs tests/test_goalchain_chaos_harness.mjs "
-                "tests/test_goalchain_devnet_hygiene.mjs tests/test_goalchain_leaderboard_verifier.mjs"
+                "tests/test_goalchain_devnet_hygiene.mjs tests/test_goalchain_leaderboard_verifier.mjs "
+                "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs"
             ),
             "suites": (
                 {"file": "goalchain-sdk/tests/sdk.test.mjs", "count": 23},
@@ -533,11 +559,12 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "tests/test_goalchain_chaos_harness.mjs", "count": 16},
                 {"file": "tests/test_goalchain_devnet_hygiene.mjs", "count": 9},
                 {"file": "tests/test_goalchain_leaderboard_verifier.mjs", "count": 11},
+                {"file": "goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs", "count": 7},
             ),
         },
         "checklist": (
-            "Verified head `d0fa8b8c`: Devnet-only; includes cross-account peer-review hardened pure offline-testable Deterministic Devnet Event-Log & Audit-Trail Hash-Chain Verifier (`goalchain-sdk/src/auditChainVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/auditChainVerifier.test.mjs` [9 tests]: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened pure offline-testable Deterministic Devnet Quest-DAG & Milestone Unlock Verifier (`goalchain-sdk/src/questDagVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/questDagVerifier.test.mjs` [9 tests]: cycle detection, diamond & disconnected DAG deterministic validation, prerequisite-proof verification, idempotent replay protection, TOCTOU getter/Symbol/ZWSP-proto rejection, Armenian/small-cap homoglyph parity, BigInt u64 hardening, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/seasonSnapshot.test.mjs` [5 tests]: canonical JSON + odd-leaf domain-separated Merkle roots & proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema versioning, TOCTOU getter/Symbol/ZWSP-proto rejection & BigInt bounds hardening, strict devnet-only & zero-investment/zero-yield fail-closed guards), cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary), and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 11 Node suites green (`138` Node tests: core 91 + extended 47 + `7/7` unified CI gates + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
-            "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, audit-chain verifier, quest-DAG verifier, season snapshot verifier, leaderboard replay verifier, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
+            "Verified head `fedc3b90`: Devnet-only; includes deterministic offline-testable Devnet Milestone Escrow State-Machine & Replay Verifier (`goalchain-sdk/src/milestoneEscrowVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/milestoneEscrowVerifier.test.mjs` [7 tests]: devnet-only & zero-investment/zero-token-sale guards, monotonic `pending -> verified -> claimed | expired` state machine, idempotency keys & duplicate-claim replay rejection, strict 64-hex/Base58 pubkey/timestamp/u64/TOCTOU/Proxy/prototype-pollution guards, deterministic canonical digest), cross-account peer-review hardened pure offline-testable Deterministic Devnet Event-Log & Audit-Trail Hash-Chain Verifier (`goalchain-sdk/src/auditChainVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/auditChainVerifier.test.mjs` [9 tests]: strict 64-hex/genesis/seq/timestamp bounds, SHA-256 hash-chain continuity, tamper/gap/fork detection, TOCTOU/Proxy/Symbol/prototype-pollution & BigInt u64 bounds hardening, homoglyph/ZWSP/NFKC evasion defense, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened pure offline-testable Deterministic Devnet Quest-DAG & Milestone Unlock Verifier (`goalchain-sdk/src/questDagVerifier.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/questDagVerifier.test.mjs` [9 tests]: cycle detection, diamond & disconnected DAG deterministic validation, prerequisite-proof verification, idempotent replay protection, TOCTOU getter/Symbol/ZWSP-proto rejection, Armenian/small-cap homoglyph parity, BigInt u64 hardening, strict devnet-only & zero-investment fail-closed guards), cross-account peer-review hardened Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/seasonSnapshot.test.mjs` [5 tests]: canonical JSON + odd-leaf domain-separated Merkle roots & proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema versioning, TOCTOU getter/Symbol/ZWSP-proto rejection & BigInt bounds hardening, strict devnet-only & zero-investment/zero-yield fail-closed guards), cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary), and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 12 Node suites green (`145` Node tests: core 91 across 7 suites + extended 54 across 5 suites + `7/7` unified CI gates + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
+            "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, milestone-escrow verifier, audit-chain verifier, quest-DAG verifier, season snapshot verifier, leaderboard replay verifier, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
             "Arcade copy compliance verified: zero investment language, zero presale language, zero revenue-share language, zero yield language, zero P2E language.",
             "Brand-wall book guard verified in `goalchain_arcade_e2e_smoke.mjs --strict` (literary surfaces remain completely decoupled from Devnet arcade tooling).",
             "Canon v7.1 global copy discipline respected where referenced: `2027` window only, zero unverified retailer/store names, Kora Vega = Mileo Chen's partner / pareja, `'Made with AI'` & zero AI voice.",
@@ -630,7 +657,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Python 3 stdlib only; zero external network calls, zero destructive git ops, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py` + `verify_all_bundles.py`, 59 ops unit tests green).",
             "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal, trailing-slash/FIFO rejection, and atomic temp+replace writes verified on `--out-md`, `--out-json`, `--verify-json`, and `--bundle-status`.",
             "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term, secret, and offline-command guards; strict finite RFC 8259 JSON (`allow_nan=False`) and fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
-            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`c9dab953`, `d0753a65`, `d0fa8b8c`) + standalone ops branch (`4/4` branches, 650 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
+            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`c9dab953`, `97ba37e7`, `fedc3b90`) + standalone ops branch (`4/4` branches, 664 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",
