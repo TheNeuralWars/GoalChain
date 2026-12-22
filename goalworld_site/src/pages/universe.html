@@ -55,11 +55,12 @@
             {{UNIVERSE_MAP_BUTTONS}}
           </div>
           <p class="atlas-map-hint small faint">
-            Tip: Click, Tab-focus, or press Left/Right arrow keys on any map node to highlight direct canon links and inspect its dossier.
+            Tip: Select any node on the map or below, or focus the active node and press Arrow, Home, or End keys to trace direct canon links. On small screens, swipe the map horizontally or tap a node chip below.
           </p>
+          <p class="vh" role="status" aria-live="polite" data-map-live></p>
         </div>
 
-        <aside class="atlas-dossier card" aria-label="Selected canon node dossier" aria-live="polite" data-map-dossier>
+        <aside class="atlas-dossier card" aria-label="Selected canon node dossier" tabindex="-1" data-map-dossier>
           {{UNIVERSE_DOSSIER}}
         </aside>
       </div>

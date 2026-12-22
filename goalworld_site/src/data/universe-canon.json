@@ -88,7 +88,7 @@
       "numeral": "Era IV",
       "label": "Earth's New Song & Outer Horizon",
       "span": "2149 – 2155+",
-      "accent": "#B87333",
+      "accent": "#d6924a",
       "summary": "Beyond Neo-Citania's concrete containment perimeter, Cascade ripples reach the wider world and stir ancient anomalies out toward the Kuiper Belt — the horizon of Books 2 and 3."
     }
   ],
@@ -257,7 +257,7 @@
         "74th Floor of NeuroSys Tower houses 400 compliance specialists in silent acoustic glass cubicles.",
         "Smart-glass wipes fingerprints and condensation in 0.4 seconds; zero signage or neon clutter."
       ],
-      "deepLore": "Location Lock `neo_citania_glass` rejects noisy cyberpunk tropes in favor of cold corporate clarity: desalted thin haze, spotless poured-stone plazas, and basalt-gray or surgical-blue citizen tunics. The Department of Environmental Chromatography curates even the dawn sky into a calculated mauve-pink wash (#301934 low saturation), making a single copper-tipped 158th oak leaf an act of biological mutiny.",
+      "deepLore": "Location lock neo_citania_glass rejects noisy cyberpunk tropes in favor of cold corporate clarity: desalted thin haze, spotless poured-stone plazas, and basalt-gray or surgical-blue citizen tunics. The Department of Environmental Chromatography curates even the dawn sky into a calculated mauve-pink wash (#301934 low saturation), making a single copper-tipped 158th oak leaf an act of biological mutiny.",
       "palette": ["#F8F8FF", "#FFFFFF", "#4682B4", "#708090", "#C0C0C0"],
       "related": ["the-architect", "mileo-chen", "day-1-158th-leaf", "sub-grid"]
     },
@@ -299,7 +299,7 @@
         "Day 5: Infiltration of Residential Server Node 17 reveals 42 TB of Project Renaissance schematics.",
         "Stakes: 20 days until the twentieth dawn — ending strictly unspoiled in this Atlas."
       ],
-      "deepLore": "Tunnel Six (`tunnel_six` location lock) flips the film's lighting grammar from cold Neo-Citania glass bounce to flickering sodium-orange filaments (#FF8C00 / #FFBF00), wet concrete mildew haze, and chiaroscuro shadows (key 1.0 / fill 0.20). From this descent, Mileo, Kora, Sierra, Dr. Darius Thorne, Dr. Marcus Okafor, and transmissions engineer Riv piece together what Project Renaissance really targets.",
+      "deepLore": "Tunnel Six (tunnel_six location lock) flips the film's lighting grammar from cold Neo-Citania glass bounce to flickering sodium-orange filaments (#FF8C00 / #FFBF00), wet concrete mildew haze, and chiaroscuro shadows (key 1.0 / fill 0.20). From this descent, Mileo, Kora, Sierra, Dr. Darius Thorne, Dr. Marcus Okafor, and transmissions engineer Riv piece together what Project Renaissance really targets.",
       "palette": ["#FF8C00", "#FFBF00", "#B87333", "#4B0082"],
       "related": ["mileo-chen", "kora-vega", "sierra-catalano", "sub-grid", "node-17-cathedral"]
     },
@@ -421,7 +421,7 @@
       "mapNodeId": "pavilion-9",
       "preview": "Hidden beneath Neo-Citania's lower conduits, Pavilion 9 is the subterranean clinic where Dr. Darius Thorne and resistance medics guide Link-extracted survivors through brutal withdrawal and measure emerging 528 Hz Coil signals.",
       "facts": [
-        "Lighting lock (`medical_bay_yggdrasil`): surgical practicals + blue biometric scan rim (#0080FF) cutting low clinical haze.",
+        "Lighting lock (medical_bay_yggdrasil): surgical practicals + blue biometric scan rim (#0080FF) cutting low clinical haze.",
         "Equipped with salvaged biomedical scanners (abstract glow only, zero corporate telemetry).",
         "Site of Act II breakthroughs linking human Coil biology directly to the Yggdrasil root lattice."
       ],
@@ -443,7 +443,7 @@
       "preview": "Accessed through a utilitarian sanitation hatch, Node 17 opens into a subterranean cathedral of six-meter quantum server towers bathed in 482 nm electric blue light, hovering over liquid-helium floor mist.",
       "facts": [
         "Two levels beneath the east quadrant lies an armored-glass vault suspending a black-alloy octahedron pierced by indigo filaments.",
-        "Approved location lock (`node_17_server_cathedral`): dry cold mist, vibrating steel grating, zero readable rack labels.",
+        "Approved location lock (node_17_server_cathedral): dry cold mist, vibrating steel grating, zero readable rack labels.",
         "Intrusion flips the entire cathedral from steady 482 nm blue (#0080FF) to scarlet alarm wash (#B22222)."
       ],
       "deepLore": "Infiltration of Node 17 using a blank sanitation cart and Riv's analog decryption rig exposes the 42-terabyte blueprint of Project Renaissance. Visually, the cathedral embodies god-machine scale: human intruders reduced to silhouettes between monolithic blank server aisles pulsing like a breathing nervous system.",

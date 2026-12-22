@@ -110,8 +110,10 @@ class TestUniverseBuildAndCanon(unittest.TestCase):
         self.assertNotRegex(self.universe_html, r"\{\{[A-Z_]+\}\}")
 
     def test_universe_interactive_features_and_navigation(self) -> None:
-        # Interactive SVG Connection Map + key canon nodes
+        # Interactive SVG Connection Map + key canon nodes + ARIA/roving-tabindex hardening
         self.assertIn('class="atlas-map-svg"', self.universe_html)
+        self.assertIn('class="atlas-map-svg" viewBox="0 0 960 540" role="group"', self.universe_html)
+        self.assertNotIn('class="atlas-map-svg" viewBox="0 0 960 540" role="img"', self.universe_html)
         for node_id in (
             "mileo-chen",
             "kora-vega",
@@ -125,6 +127,21 @@ class TestUniverseBuildAndCanon(unittest.TestCase):
             "kuiper-monolith",
         ):
             self.assertIn(f'data-map-node="{node_id}"', self.universe_html)
+
+        # Exactly one active roving tabindex="0" node on the SVG map; rest are tabindex="-1"
+        tab0_nodes = re.findall(r'role="button"\s+tabindex="0"\s+data-map-node="([^"]+)"', self.universe_html)
+        tabm1_nodes = re.findall(r'role="button"\s+tabindex="-1"\s+data-map-node="([^"]+)"', self.universe_html)
+        self.assertEqual(["mileo-chen"], tab0_nodes)
+        self.assertEqual(len(self.canon["map"]["nodes"]) - 1, len(tabm1_nodes))
+
+        # Dedicated status live region; dossier focusable without verbose aria-live on full panel
+        self.assertIn('role="status" aria-live="polite" data-map-live', self.universe_html)
+        self.assertIn('tabindex="-1" data-map-dossier', self.universe_html)
+        self.assertNotRegex(self.universe_html, r'<aside[^>]*data-map-dossier[^>]*aria-live=')
+
+        # Collapsed timeline panels carry aria-hidden="true" inert; initially-open Day 1 card does not
+        self.assertIn('class="expand-panel open" id="atlas-detail-day-1-158th-leaf">', self.universe_html)
+        self.assertIn('class="expand-panel" id="atlas-detail-kora-vega" aria-hidden="true" inert>', self.universe_html)
 
         # Filter chips, search, spoiler-safe toggle
         for cat in ("all", "event", "character", "location", "tech"):
@@ -207,6 +224,12 @@ class TestUniverseBuildAndCanon(unittest.TestCase):
             r"\bblockchain\b",
             r"\bweb3\b",
             r"\bwallet\b",
+            r"\bNFTs?\b",
+            r"\bon-?chain\b",
+            r"\bstaking\b",
+            r"\bairdrops?\b",
+            r"\bDeFi\b",
+            r"\btokenomics\b",
             r"\bMatchday\b",
             r"\bDevnet\b",
             r"play\.goalworld\.fun",
@@ -223,6 +246,37 @@ class TestUniverseBuildAndCanon(unittest.TestCase):
             self.assertNotRegex(self.universe_html, rx, f"dist/universe.html violated {pattern}")
             self.assertNotRegex(self.universe_text, rx, f"dist/universe.html visible text violated {pattern}")
             self.assertNotRegex(self.canon_raw, rx, f"universe-canon.json violated {pattern}")
+
+    def test_bootstrap_and_jsonld_script_escaping_and_canon_cleanliness(self) -> None:
+        # Bootstrap JSON & JSON-LD must not contain raw <, >, &, U+2028, or U+2029 inside <script>
+        boot_m = re.search(
+            r'<script type="application/json" id="universe-canon-bootstrap">([\s\S]*?)</script>',
+            self.universe_html,
+        )
+        self.assertIsNotNone(boot_m, "Missing #universe-canon-bootstrap script")
+        boot_raw = boot_m.group(1)
+        for ch in ("<", ">", "&", "\u2028", "\u2029"):
+            self.assertNotIn(ch, boot_raw, f"Unescaped {ch!r} in bootstrap JSON")
+        self.assertEqual(self.canon, json.loads(boot_raw))
+
+        ld_blocks = re.findall(
+            r'<script type="application/ld\+json">([\s\S]*?)</script>',
+            self.universe_html,
+        )
+        self.assertTrue(ld_blocks, "Missing JSON-LD on universe.html")
+        for block in ld_blocks:
+            for ch in ("<", ">", "&", "\u2028", "\u2029"):
+                self.assertNotIn(ch, block, f"Unescaped {ch!r} in JSON-LD script")
+            json.loads(block)
+
+        # No raw markdown backticks in user-visible canon copy; Era IV accent updated for dark-mode contrast
+        for entry in self.canon["entries"]:
+            for field in ("preview", "deepLore"):
+                self.assertNotIn("`", entry.get(field, ""), f"Raw backtick in {entry['id']}.{field}")
+            for fact in entry.get("facts", []):
+                self.assertNotIn("`", fact, f"Raw backtick in {entry['id']}.facts")
+        era4 = next(e for e in self.canon["eras"] if e["id"] == "earths-new-song")
+        self.assertEqual("#d6924a", era4["accent"])
 
 
 class TestUniverseAtlasJS(unittest.TestCase):
@@ -270,10 +324,14 @@ class TestUniverseAtlasJS(unittest.TestCase):
         assert.ok(deepHtml.includes("canon-swatch"));
         assert.ok(deepHtml.includes("#B87333"));
 
-        // SVG Connection Map highlighting
+        // SVG Connection Map highlighting + ARIA role="group" + roving tabindex
         const svgHtml = atlas.renderMapSvg(canon, "kora-vega");
+        assert.ok(svgHtml.includes('role="group"'));
+        assert.ok(!svgHtml.includes('role="img"'));
         assert.ok(svgHtml.includes('is-selected" transform="translate('));
-        assert.ok(svgHtml.includes('data-map-node="kora-vega" aria-pressed="true"'));
+        assert.ok(svgHtml.includes('tabindex="0" data-map-node="kora-vega" aria-pressed="true"'));
+        assert.ok(svgHtml.includes('tabindex="-1" data-map-node="mileo-chen" aria-pressed="false"'));
+        assert.ok(svgHtml.includes('class="atlas-node-focus"'));
         assert.ok(svgHtml.includes('data-edge-from="mileo-chen" data-edge-to="kora-vega"'));
         assert.ok(svgHtml.includes("is-active"));
         console.log("JS_LOGIC_OK");
@@ -281,6 +339,109 @@ class TestUniverseAtlasJS(unittest.TestCase):
         res = subprocess.run(["node", "-e", script], cwd=SITE_DIR, capture_output=True, text=True, check=False)
         self.assertEqual(0, res.returncode, f"JS logic harness failed:\n{res.stdout}\n{res.stderr}")
         self.assertIn("JS_LOGIC_OK", res.stdout)
+
+    def test_universe_atlas_sanitizers_neutralize_crafted_json_injection(self) -> None:
+        script = r"""
+        const assert = require("node:assert/strict");
+        const path = require("node:path");
+        const atlas = require(path.resolve("src/assets/js/universe-atlas.js"));
+
+        // Pure sanitizer checks
+        assert.equal(atlas.safeColor("#B87333", "#e5a93c"), "#B87333");
+        assert.equal(atlas.safeColor("#fff", "#e5a93c"), "#fff");
+        assert.equal(atlas.safeColor("red; background:url(javascript:alert(1))", "#e5a93c"), "#e5a93c");
+        assert.equal(atlas.safeColor("expression(alert(1))", "#123456"), "#123456");
+
+        assert.equal(atlas.safeAssetUrl("/assets/img/char-kora-vega.webp"), "/assets/img/char-kora-vega.webp");
+        assert.equal(atlas.safeAssetUrl("javascript:alert(1)"), "");
+        assert.equal(atlas.safeAssetUrl("https://evil.example/x.png"), "");
+        assert.equal(atlas.safeAssetUrl("//evil.example/x.png"), "");
+        assert.equal(atlas.safeAssetUrl("/assets/../etc/passwd"), "");
+        assert.equal(atlas.safeAssetUrl("data:image/svg+xml,<svg/>"), "");
+
+        assert.equal(atlas.safeNum(42.5, 0), 42.5);
+        assert.equal(atlas.safeNum("100\" onload=\"alert(1)", 7), 7);
+        assert.equal(atlas.safeNum(Infinity, 9), 9);
+
+        assert.equal(atlas.safeViewBox("0 0 960 540"), "0 0 960 540");
+        assert.equal(atlas.safeViewBox("0 0 960 540\" onload=\"alert(1)"), "0 0 960 540");
+
+        // End-to-end rendering with hostile crafted canon payload
+        const hostile = {
+          eras: [{
+            id: "era-x",
+            numeral: "Era I",
+            label: "Test <script>alert(1)</script>",
+            span: "2148",
+            accent: "#000;background:url(javascript:alert(1))",
+            summary: "Summary"
+          }],
+          entries: [{
+            id: "e1\" onclick=\"alert(1)",
+            era: "era-x",
+            category: "character",
+            date: "2148",
+            title: "<b>Hostile</b>",
+            subtitle: "Sub",
+            preview: "Preview",
+            deepLore: "Deep <img src=x onerror=alert(1)>",
+            facts: ["Fact <script>1</script>"],
+            palette: ["#0080FF", "red;xss:1"],
+            image: "javascript:alert(1)",
+            mapNodeId: "n1"
+          }],
+          map: {
+            viewBox: "0 0 960 540\" onload=\"alert(1)",
+            nodes: [{
+              id: "n1",
+              label: "Node <svg/onload=alert(1)>",
+              sublabel: "Sub",
+              kind: "evil\" onclick=\"alert(1)",
+              entryId: "e1\" onclick=\"alert(1)",
+              x: "100\" onload=\"alert(1)",
+              y: NaN,
+              accent: "url(javascript:alert(1))"
+            }],
+            edges: [{
+              from: "n1",
+              to: "n1",
+              relation: "Rel",
+              emphasis: "bad\" onclick=\"alert(1)"
+            }]
+          }
+        };
+
+        const rendered = [
+          atlas.renderMapSvg(hostile, "n1"),
+          atlas.renderMapNodeButtons(hostile, "n1"),
+          atlas.renderDossierHtml(hostile, "n1", true),
+          atlas.renderEraScrubberHtml(hostile, "all"),
+          atlas.renderTimelineHtml(hostile, { era: "all", category: "all", query: "", deepLore: true, expanded: {} })
+        ].join("\n");
+
+        for (const forbidden of [
+          "javascript:",
+          "xss:1",
+          "<script>",
+          "<svg/onload",
+          "<img src=x",
+          "\" onload=",
+          "\" onclick=",
+          "kind-evil",
+          "edge-bad"
+        ]) {
+          assert.ok(!rendered.includes(forbidden), `Rendered output leaked forbidden token: ${forbidden}`);
+        }
+        assert.ok(rendered.includes('viewBox="0 0 960 540"'));
+        assert.ok(rendered.includes('transform="translate(0,0)"'));
+        assert.ok(rendered.includes("kind-location"));
+        assert.ok(rendered.includes("edge-path"));
+        assert.ok(rendered.includes('aria-hidden="true" inert'));
+        console.log("JS_SANITIZE_OK");
+        """
+        res = subprocess.run(["node", "-e", script], cwd=SITE_DIR, capture_output=True, text=True, check=False)
+        self.assertEqual(0, res.returncode, f"JS sanitizer harness failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("JS_SANITIZE_OK", res.stdout)
 
 
 class TestSiteHealthAudit(unittest.TestCase):
@@ -433,10 +594,151 @@ class TestSiteHealthAudit(unittest.TestCase):
             self.assertTrue(expected_codes.issubset(codes), f"Missing expected finding codes: {expected_codes - codes}")
             self.assertEqual(1, sha.main([tmp, "--strict"]))
 
-    def test_audit_cli_missing_dir_exits_2(self) -> None:
+    def test_audit_catches_v11_hardening_a11y_canon_links_and_data_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. SVG interactive inside role="img", duplicate IDs, aria-hidden-only button,
+            #    unlabeled input, <svg><title> must NOT corrupt <head><title>, broken link,
+            #    missing same-page & cross-page anchors, and path traversal.
+            bad_index = _valid_page_html(
+                slug="index",
+                title="GoalWorld · Clean Head Title",
+                body=(
+                    '<h1 id="dup">GoalWorld</h1>'
+                    '<div id="dup">Duplicate id</div>'
+                    '<svg role="img" aria-label="Bad map">'
+                    '  <title>Very long SVG title that must never be appended to document title length checks</title>'
+                    '  <g role="button" tabindex="0">Node</g>'
+                    '</svg>'
+                    '<button type="button"><span aria-hidden="true">&times;</span></button>'
+                    '<input type="text" name="unlabeled_field" />'
+                    '<a href="/does-not-exist.html">Missing page</a>'
+                    '<a href="#no-such-anchor">Bad local anchor</a>'
+                    '<a href="/book.html#missing-section">Bad cross anchor</a>'
+                    '<a href="/../../etc/passwd">Traversal link</a>'
+                    '<img src="/assets/img/missing-ref.webp" alt="Missing asset" />'
+                ),
+                extra_head='<link rel="preload" as="image" href="/../../etc/hosts" />',
+            )
+            _write(os.path.join(tmp, "index.html"), bad_index)
+
+            # 2. Mirror page with unsafe relative asset path
+            bad_mirror = _valid_page_html(
+                slug="about",
+                title="About GoalWorld · Mirror Page",
+                body='<h1>About</h1><img src="assets/img/rel.webp" alt="Relative asset" />',
+            )
+            _write(os.path.join(tmp, "about", "index.html"), bad_mirror)
+
+            # 3. Book surface with expanded crypto terms, Canon v7.1 drift, missing partner/chapters/year,
+            #    and Kit form missing submit control
+            bad_book = _valid_page_html(
+                slug="book",
+                title="Fractured Code · Book 1",
+                body=(
+                    "<h1>Fractured Code</h1>"
+                    "<p>Made with AI. Launching 2026 with 14 chapters for $4.99. "
+                    "Mint NFTs on-chain with staking, airdrop, DeFi, and tokenomics.</p>"
+                    '<form action="https://app.kit.com/forms/10366763/subscriptions" '
+                    'data-kit-endpoint="https://app.kit.com/forms/10366763/subscriptions" '
+                    'data-sv-form="10366763" method="post">'
+                    '<label for="e">Email</label><input id="e" type="email" name="email_address" />'
+                    '<button type="button">Not submit</button>'
+                    "</form>"
+                ),
+            )
+            _write(os.path.join(tmp, "book.html"), bad_book)
+
+            # 4. Malformed / hostile data/universe-canon.json
+            bad_canon = {
+                "version": "6.0",
+                "edition": {
+                    "releaseWindow": "2026",
+                    "structure": "12 chapters",
+                    "launchPrice": "$1.99",
+                    "regularPrice": "$5.99",
+                },
+                "eras": [{"id": "era-1", "accent": "red;xss:1"}],
+                "entries": [{
+                    "id": "entry-1",
+                    "era": "unknown-era",
+                    "mapNodeId": "unknown-node",
+                    "related": ["missing-entry"],
+                    "palette": ["javascript:alert(1)"],
+                    "image": "javascript:alert(1)",
+                    "preview": "NFT drop on-chain",
+                }, {
+                    "id": "entry-2",
+                    "era": "era-1",
+                    "image": "/assets/img/nonexistent.webp",
+                    "preview": "Missing image file",
+                }],
+                "map": {
+                    "nodes": [{
+                        "id": "n1",
+                        "entryId": "missing-entry",
+                        "x": "bad-x",
+                        "y": 10,
+                        "accent": "not-a-hex",
+                    }],
+                    "edges": [{"from": "n1", "to": "missing-node", "relation": "broken"}],
+                },
+            }
+            _write(os.path.join(tmp, "data", "universe-canon.json"), json.dumps(bad_canon))
+
+            # 5. Broken symlink in assets/img/
+            img_dir = os.path.join(tmp, "assets", "img")
+            os.makedirs(img_dir, exist_ok=True)
+            os.symlink(os.path.join(tmp, "no-such-target.webp"), os.path.join(img_dir, "broken.webp"))
+
+            report = sha.audit_dist(tmp, strict=True)
+            self.assertFalse(report["passed"])
+            codes = {f["code"] for f in report["findings"]}
+
+            # <svg><title> must not trigger seo-long-title on index.html
+            index_codes = {f["code"] for f in report["findings"] if f["target"] == "index.html"}
+            self.assertNotIn("seo-long-title", index_codes)
+
+            expected_codes = {
+                "a11y-svg-interactive-in-img",
+                "a11y-duplicate-id",
+                "a11y-unlabeled-control",
+                "a11y-unlabeled-input",
+                "link-broken-target",
+                "link-missing-anchor",
+                "link-path-traversal",
+                "asset-missing-ref",
+                "asset-unreadable",
+                "brand-nft",
+                "brand-onchain",
+                "brand-staking",
+                "brand-airdrop",
+                "brand-defi",
+                "brand-tokenomics",
+                "canon-stale-launch-year",
+                "canon-chapter-count-drift",
+                "canon-pricing-drift",
+                "canon-missing-chapter-count",
+                "canon-missing-launch-year",
+                "canon-kora-partner-missing",
+                "funnel-kit-submit-missing",
+                "canon-version-mismatch",
+                "canon-missing-pricing",
+                "canon-unsafe-color",
+                "asset-unsafe-canon-img",
+                "asset-missing-canon-img",
+                "canon-invalid-coord",
+                "canon-broken-ref",
+            }
+            self.assertTrue(expected_codes.issubset(codes), f"Missing expected v1.1 finding codes: {expected_codes - codes}")
+
+    def test_audit_cli_invalid_inputs_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             missing = os.path.join(tmp, "nonexistent_dist")
             self.assertEqual(2, sha.main([missing]))
+            not_a_dir = os.path.join(tmp, "plain.html")
+            _write(not_a_dir, "<html></html>")
+            self.assertEqual(2, sha.main([not_a_dir]))
+            self.assertEqual(2, sha.main([DIST_DIR, "--max-image-bytes", "0"]))
 
 
 if __name__ == "__main__":

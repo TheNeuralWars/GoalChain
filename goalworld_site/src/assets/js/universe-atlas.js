@@ -34,6 +34,19 @@
     cosmic: "Cosmic Substrate"
   };
 
+  var EDGE_EMPHASIS_ALLOWED = {
+    bond: true,
+    conflict: true,
+    path: true,
+    alliance: true,
+    science: true,
+    cosmic: true
+  };
+
+  var HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+  var ASSET_URL_RE = /^\/assets\/[A-Za-z0-9._\/-]+$/;
+  var VIEWBOX_RE = /^\s*-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}\s*$/;
+
   function esc(str) {
     return String(str == null ? "" : str).replace(/[&<>"']/g, function (c) {
       return {
@@ -44,6 +57,67 @@
         "'": "&#39;"
       }[c];
     });
+  }
+
+  function safeColor(val, fallback) {
+    var fb = typeof fallback === "string" && HEX_COLOR_RE.test(fallback) ? fallback : "#e5a93c";
+    if (typeof val !== "string") return fb;
+    var trimmed = val.trim();
+    return HEX_COLOR_RE.test(trimmed) ? trimmed : fb;
+  }
+
+  function safeAssetUrl(val) {
+    if (typeof val !== "string") return "";
+    var trimmed = val.trim();
+    if (!ASSET_URL_RE.test(trimmed)) return "";
+    if (trimmed.indexOf("..") !== -1 || trimmed.indexOf("//") !== -1) return "";
+    return trimmed;
+  }
+
+  function safeNum(val, fallback) {
+    var n = typeof val === "number" ? val : Number(val);
+    return Number.isFinite(n) ? n : (typeof fallback === "number" ? fallback : 0);
+  }
+
+  function safeViewBox(val) {
+    if (typeof val !== "string") return "0 0 960 540";
+    var trimmed = val.trim();
+    return VIEWBOX_RE.test(trimmed) ? trimmed : "0 0 960 540";
+  }
+
+  function safeToken(val, allowedMap, fallback) {
+    if (typeof val === "string" && Object.prototype.hasOwnProperty.call(allowedMap, val)) {
+      return val;
+    }
+    return fallback;
+  }
+
+  function safeSlug(val) {
+    return String(val == null ? "" : val).replace(/[^A-Za-z0-9_-]/g, "");
+  }
+
+  function prefersReducedMotion() {
+    return typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function scrollBehavior() {
+    return prefersReducedMotion() ? "auto" : "smooth";
+  }
+
+  function findByDataAttr(container, attr, value) {
+    if (!container || typeof container.querySelectorAll !== "function") return null;
+    var els = container.querySelectorAll("[" + attr + "]");
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].getAttribute(attr) === value) return els[i];
+    }
+    return null;
+  }
+
+  function focusSafely(el) {
+    if (!el || typeof el.focus !== "function") return;
+    try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
   }
 
   function byId(list) {
@@ -101,33 +175,41 @@
     if (!hexList || !hexList.length) return "";
     return '<div class="canon-swatches" aria-label="Locked visual canon color palette">' +
       hexList.map(function (hex) {
-        return '<span class="canon-swatch"><span class="canon-swatch-dot" style="background:' + esc(hex) + '" aria-hidden="true"></span><code>' + esc(hex) + "</code></span>";
+        var color = safeColor(hex, "#e5a93c");
+        return '<span class="canon-swatch"><span class="canon-swatch-dot" style="background:' + color + '" aria-hidden="true"></span><code>' + esc(color) + "</code></span>";
       }).join("") +
       "</div>";
   }
 
   function curvePath(a, b, idx) {
-    var mx = (a.x + b.x) / 2;
-    var my = (a.y + b.y) / 2;
-    var dx = b.x - a.x;
-    var dy = b.y - a.y;
+    var ax = safeNum(a && a.x, 0);
+    var ay = safeNum(a && a.y, 0);
+    var bx = safeNum(b && b.x, 0);
+    var by = safeNum(b && b.y, 0);
+    var mx = (ax + bx) / 2;
+    var my = (ay + by) / 2;
+    var dx = bx - ax;
+    var dy = by - ay;
     var len = Math.sqrt(dx * dx + dy * dy) || 1;
     var bend = (idx % 2 === 0 ? 1 : -1) * Math.min(28, len * 0.11);
     var cx = mx + (-dy / len) * bend;
     var cy = my + (dx / len) * bend;
-    return "M " + a.x + " " + a.y + " Q " + cx.toFixed(1) + " " + cy.toFixed(1) + " " + b.x + " " + b.y;
+    return "M " + ax + " " + ay + " Q " + cx.toFixed(1) + " " + cy.toFixed(1) + " " + bx + " " + by;
   }
 
   function renderMapSvg(data, selectedId) {
     var map = (data && data.map) || { viewBox: "0 0 960 540", nodes: [], edges: [] };
-    var nodes = map.nodes || [];
-    var edges = map.edges || [];
+    var nodes = Array.isArray(map.nodes) ? map.nodes : [];
+    var edges = Array.isArray(map.edges) ? map.edges : [];
     var nodeMap = byId(nodes);
     var activeId = nodeMap[selectedId] ? selectedId : (nodes[0] ? nodes[0].id : "");
     var connected = getNeighborSet(edges, activeId);
+    var viewBox = safeViewBox(map.viewBox);
 
     var svg = [];
-    svg.push('<svg class="atlas-map-svg" viewBox="' + esc(map.viewBox || "0 0 960 540") + '" role="img" aria-label="Interactive Neural Wars Universe Connection Map showing canonical relationships between characters, factions, locations, and cosmic architecture">');
+    svg.push('<svg class="atlas-map-svg" viewBox="' + viewBox + '" role="group" aria-label="Interactive Neural Wars Universe Connection Map showing canonical relationships between characters, factions, locations, and cosmic architecture">');
+    svg.push('<title>The Neural Wars Universe Connection Map</title>');
+    svg.push('<desc>Interactive graph of verified Canon v7.1 characters, locations, system antagonist, and cosmic substrate. Use Arrow, Home, or End keys to navigate nodes.</desc>');
     svg.push("<defs>");
     svg.push('<radialGradient id="atlas-bg-glow" cx="46%" cy="50%" r="58%">');
     svg.push('<stop offset="0%" stop-color="#3F00FF" stop-opacity="0.16" />');
@@ -159,30 +241,37 @@
       var b = nodeMap[edge.to];
       if (!a || !b) return;
       var isActive = edge.from === activeId || edge.to === activeId;
-      var cls = "atlas-edge edge-" + esc(edge.emphasis || "path") + (isActive ? " is-active" : " is-dim");
+      var emphasis = safeToken(edge.emphasis, EDGE_EMPHASIS_ALLOWED, "path");
+      var cls = "atlas-edge edge-" + emphasis + (isActive ? " is-active" : " is-dim");
       svg.push('<path class="' + cls + '" d="' + curvePath(a, b, idx) + '" data-edge-from="' + esc(edge.from) + '" data-edge-to="' + esc(edge.to) + '"><title>' + esc(a.label + " ↔ " + b.label + ": " + edge.relation) + "</title></path>");
     });
     svg.push("</g>");
 
-    // Nodes
+    // Nodes (roving tabindex: active node gets tabindex="0", others tabindex="-1")
     svg.push('<g class="atlas-nodes">');
     nodes.forEach(function (node) {
       var isSelected = node.id === activeId;
       var isNeighbor = !isSelected && !!connected[node.id];
-      var cls = "atlas-node kind-" + esc(node.kind || "location") +
+      var kind = safeToken(node.kind, NODE_KIND_LABELS, "location");
+      var accent = safeColor(node.accent, "#e5a93c");
+      var nx = safeNum(node.x, 0);
+      var ny = safeNum(node.y, 0);
+      var cls = "atlas-node kind-" + kind +
         (isSelected ? " is-selected" : (isNeighbor ? " is-neighbor" : " is-dim"));
       var r = isSelected ? 22 : (isNeighbor ? 18 : 16);
-      var placeAbove = node.y < 150 || node.y > 410;
+      var placeAbove = ny < 150 || ny > 410;
       var labelY = placeAbove ? -34 : 36;
       var subY = placeAbove ? -20 : 50;
 
-      svg.push('<g class="' + cls + '" transform="translate(' + node.x + ',' + node.y + ')" role="button" tabindex="0" data-map-node="' + esc(node.id) + '" aria-pressed="' + (isSelected ? "true" : "false") + '" aria-label="' + esc(node.label + " — " + node.sublabel) + '">');
+      svg.push('<g class="' + cls + '" transform="translate(' + nx + ',' + ny + ')" role="button" tabindex="' + (isSelected ? "0" : "-1") + '" data-map-node="' + esc(node.id) + '" aria-pressed="' + (isSelected ? "true" : "false") + '" aria-label="' + esc(node.label + " — " + node.sublabel) + '">');
+      svg.push('<circle class="atlas-node-hit" r="30" fill="transparent" />');
+      svg.push('<circle class="atlas-node-focus" r="' + (r + 10) + '" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-dasharray="4 3" />');
       if (isSelected) {
-        svg.push('<circle class="atlas-node-pulse" r="32" fill="none" stroke="' + esc(node.accent || "#e5a93c") + '" stroke-width="1.6" />');
+        svg.push('<circle class="atlas-node-pulse" r="32" fill="none" stroke="' + accent + '" stroke-width="1.6" />');
       }
-      svg.push('<circle class="atlas-node-halo" r="' + (r + 6) + '" fill="' + esc(node.accent || "#e5a93c") + '" fill-opacity="' + (isSelected ? "0.24" : (isNeighbor ? "0.14" : "0.06")) + '" />');
-      svg.push('<circle class="atlas-node-ring" r="' + r + '" fill="#10121a" stroke="' + esc(node.accent || "#e5a93c") + '" stroke-width="' + (isSelected ? "2.8" : "1.8") + '"' + (isSelected ? ' filter="url(#atlas-node-glow)"' : "") + " />");
-      svg.push('<circle class="atlas-node-core" r="' + (isSelected ? 7.5 : 5.5) + '" fill="' + esc(node.accent || "#e5a93c") + '" />');
+      svg.push('<circle class="atlas-node-halo" r="' + (r + 6) + '" fill="' + accent + '" fill-opacity="' + (isSelected ? "0.24" : (isNeighbor ? "0.14" : "0.06")) + '" />');
+      svg.push('<circle class="atlas-node-ring" r="' + r + '" fill="#10121a" stroke="' + accent + '" stroke-width="' + (isSelected ? "2.8" : "1.8") + '"' + (isSelected ? ' filter="url(#atlas-node-glow)"' : "") + " />");
+      svg.push('<circle class="atlas-node-core" r="' + (isSelected ? 7.5 : 5.5) + '" fill="' + accent + '" />');
       svg.push('<text class="atlas-node-label" x="0" y="' + labelY + '" text-anchor="middle">' + esc(node.label) + "</text>");
       svg.push('<text class="atlas-node-sublabel" x="0" y="' + subY + '" text-anchor="middle">' + esc(node.sublabel) + "</text>");
       svg.push("</g>");
@@ -193,12 +282,13 @@
   }
 
   function renderMapNodeButtons(data, selectedId) {
-    var nodes = (data && data.map && data.map.nodes) || [];
+    var nodes = (data && data.map && Array.isArray(data.map.nodes)) ? data.map.nodes : [];
     var activeId = selectedId || (nodes[0] ? nodes[0].id : "");
     return nodes.map(function (n) {
       var active = n.id === activeId;
+      var accent = safeColor(n.accent, "#e5a93c");
       return '<button type="button" class="chip map-node-chip" data-map-select="' + esc(n.id) + '" aria-pressed="' + (active ? "true" : "false") + '">' +
-        '<span class="map-chip-dot" style="background:' + esc(n.accent || "#e5a93c") + '" aria-hidden="true"></span>' +
+        '<span class="map-chip-dot" style="background:' + accent + '" aria-hidden="true"></span>' +
         esc(n.label) +
         "</button>";
     }).join("");
@@ -214,18 +304,20 @@
     var entry = entryMap[node.entryId];
     var edges = getConnectedEdges(map.edges, node.id);
     var kindLabel = NODE_KIND_LABELS[node.kind] || "Canon Node";
+    var nodeAccent = safeColor(node.accent, "#e5a93c");
+    var imgSrc = entry ? safeAssetUrl(entry.image) : "";
 
     var html = [];
     html.push('<div class="dossier-head">');
-    if (entry && entry.image) {
+    if (imgSrc) {
       html.push('<figure class="dossier-thumb">');
-      html.push('<img src="' + esc(entry.image) + '" alt="' + esc(entry.imageAlt || node.label) + '" width="240" height="160" loading="lazy" />');
+      html.push('<img src="' + esc(imgSrc) + '" alt="' + esc(entry.imageAlt || node.label) + '" width="240" height="160" loading="lazy" />');
       html.push('<figcaption class="dossier-ai-badge">Made with AI</figcaption>');
       html.push("</figure>");
     }
     html.push('<div class="dossier-meta">');
     html.push('<div class="dossier-badges">');
-    html.push('<span class="atlas-badge" style="--badge-accent:' + esc(node.accent || "#e5a93c") + '">' + esc(kindLabel) + "</span>");
+    html.push('<span class="atlas-badge" style="--badge-accent:' + nodeAccent + '">' + esc(kindLabel) + "</span>");
     if (entry && entry.date) {
       html.push('<span class="atlas-date">' + esc(entry.date) + "</span>");
     }
@@ -268,8 +360,9 @@
         var otherId = edge.from === node.id ? edge.to : edge.from;
         var other = nodeMap[otherId];
         if (!other) return;
-        html.push('<li><button type="button" class="dossier-edge-btn" data-map-select="' + esc(other.id) + '">');
-        html.push('<span class="dossier-edge-target"><span class="map-chip-dot" style="background:' + esc(other.accent || "#e5a93c") + '" aria-hidden="true"></span><strong>' + esc(other.label) + "</strong></span>");
+        var otherAccent = safeColor(other.accent, "#e5a93c");
+        html.push('<li><button type="button" class="dossier-edge-btn" data-map-select="' + esc(other.id) + '" data-map-origin="dossier">');
+        html.push('<span class="dossier-edge-target"><span class="map-chip-dot" style="background:' + otherAccent + '" aria-hidden="true"></span><strong>' + esc(other.label) + "</strong></span>");
         html.push('<span class="dossier-edge-rel">' + esc(edge.relation) + "</span>");
         html.push("</button></li>");
       });
@@ -287,26 +380,29 @@
 
   function renderEntryCard(entry, eraMap, entryMap, state) {
     var era = eraMap[entry.era] || { numeral: "", label: entry.era, accent: "#e5a93c" };
+    var eraAccent = safeColor(era.accent, "#e5a93c");
     var catMeta = CATEGORY_META[entry.category] || { badge: entry.category };
     var expandedMap = (state && state.expanded) || {};
     var isOpen = !!expandedMap[entry.id];
     var deepLore = !!(state && state.deepLore);
-    var detailId = "atlas-detail-" + entry.id;
+    var entrySlug = safeSlug(entry.id);
+    var detailId = "atlas-detail-" + entrySlug;
+    var imgSrc = safeAssetUrl(entry.image);
 
     var out = [];
-    out.push('<article class="atlas-card" id="entry-' + esc(entry.id) + '" data-entry-id="' + esc(entry.id) + '" data-era="' + esc(entry.era) + '" data-category="' + esc(entry.category) + '">');
-    out.push('<div class="atlas-card-rail" style="--era-accent:' + esc(era.accent || "#e5a93c") + '" aria-hidden="true"></div>');
+    out.push('<article class="atlas-card" id="entry-' + entrySlug + '" data-entry-id="' + esc(entry.id) + '" data-era="' + esc(entry.era) + '" data-category="' + esc(entry.category) + '">');
+    out.push('<div class="atlas-card-rail" style="--era-accent:' + eraAccent + '" aria-hidden="true"></div>');
 
     out.push('<div class="atlas-card-top">');
-    if (entry.image) {
+    if (imgSrc) {
       out.push('<figure class="atlas-card-thumb">');
-      out.push('<img src="' + esc(entry.image) + '" alt="' + esc(entry.imageAlt || entry.title) + '" width="320" height="200" loading="lazy" />');
+      out.push('<img src="' + esc(imgSrc) + '" alt="' + esc(entry.imageAlt || entry.title) + '" width="320" height="200" loading="lazy" />');
       out.push('<figcaption>Made with AI</figcaption>');
       out.push("</figure>");
     }
     out.push('<div class="atlas-card-main">');
     out.push('<div class="atlas-card-meta">');
-    out.push('<span class="atlas-badge" style="--badge-accent:' + esc(era.accent || "#e5a93c") + '">' + esc(catMeta.badge) + "</span>");
+    out.push('<span class="atlas-badge" style="--badge-accent:' + eraAccent + '">' + esc(catMeta.badge) + "</span>");
     out.push('<span class="atlas-era-pill">' + esc(era.numeral) + "</span>");
     out.push('<span class="atlas-date">' + esc(entry.date) + "</span>");
     out.push("</div>");
@@ -315,7 +411,7 @@
     out.push('<p class="atlas-preview">' + esc(entry.preview) + "</p>");
 
     out.push('<div class="atlas-card-controls">');
-    out.push('<button type="button" class="expand-btn atlas-expand-btn" data-entry-toggle="' + esc(entry.id) + '" aria-expanded="' + (isOpen ? "true" : "false") + '" aria-controls="' + esc(detailId) + '">');
+    out.push('<button type="button" class="expand-btn atlas-expand-btn" data-entry-toggle="' + esc(entry.id) + '" aria-expanded="' + (isOpen ? "true" : "false") + '" aria-controls="' + detailId + '">');
     out.push('<span class="lbl">' + (isOpen ? "Hide canon dossier" : "Expand canon dossier") + '</span> <span class="chev" aria-hidden="true">&#9662;</span>');
     out.push("</button>");
     if (entry.mapNodeId) {
@@ -324,7 +420,7 @@
     out.push("</div>");
     out.push("</div></div>");
 
-    out.push('<div class="expand-panel' + (isOpen ? " open" : "") + '" id="' + esc(detailId) + '"><div>');
+    out.push('<div class="expand-panel' + (isOpen ? " open" : "") + '" id="' + detailId + '"' + (isOpen ? "" : ' aria-hidden="true" inert') + "><div>");
     out.push('<div class="atlas-detail-body">');
 
     out.push('<div class="atlas-detail-col">');
@@ -371,8 +467,8 @@
   }
 
   function renderTimelineHtml(data, state) {
-    var eras = (data && data.eras) || [];
-    var entries = (data && data.entries) || [];
+    var eras = (data && Array.isArray(data.eras)) ? data.eras : [];
+    var entries = (data && Array.isArray(data.entries)) ? data.entries : [];
     var eraMap = byId(eras);
     var entryMap = byId(entries);
     var filtered = filterEntries(entries, state);
@@ -395,8 +491,9 @@
     eras.forEach(function (era) {
       var list = byEra[era.id];
       if (!list || !list.length) return;
+      var eraAccent = safeColor(era.accent, "#e5a93c");
       chunks.push('<div class="atlas-era-group" data-era-group="' + esc(era.id) + '">');
-      chunks.push('<header class="atlas-era-head" style="--era-accent:' + esc(era.accent || "#e5a93c") + '">');
+      chunks.push('<header class="atlas-era-head" style="--era-accent:' + eraAccent + '">');
       chunks.push('<div class="atlas-era-head-meta"><span class="atlas-era-numeral">' + esc(era.numeral) + '</span><span class="atlas-era-span">' + esc(era.span) + "</span></div>");
       chunks.push("<h3>" + esc(era.label) + "</h3>");
       chunks.push('<p class="muted">' + esc(era.summary) + "</p>");
@@ -412,7 +509,7 @@
   }
 
   function renderEraScrubberHtml(data, selectedEra) {
-    var eras = (data && data.eras) || [];
+    var eras = (data && Array.isArray(data.eras)) ? data.eras : [];
     var active = selectedEra || "all";
     var out = [];
     out.push('<button type="button" class="era-tab" data-era-filter="all" aria-pressed="' + (active === "all" ? "true" : "false") + '">');
@@ -420,7 +517,8 @@
     out.push("</button>");
     eras.forEach(function (era) {
       var isOn = active === era.id;
-      out.push('<button type="button" class="era-tab" data-era-filter="' + esc(era.id) + '" aria-pressed="' + (isOn ? "true" : "false") + '" style="--era-accent:' + esc(era.accent || "#e5a93c") + '">');
+      var eraAccent = safeColor(era.accent, "#e5a93c");
+      out.push('<button type="button" class="era-tab" data-era-filter="' + esc(era.id) + '" aria-pressed="' + (isOn ? "true" : "false") + '" style="--era-accent:' + eraAccent + '">');
       out.push('<span class="era-tab-num">' + esc(era.numeral) + "</span><strong>" + esc(era.span) + '</strong><span class="era-tab-sub">' + esc(era.label) + "</span>");
       out.push("</button>");
     });
@@ -484,6 +582,7 @@
 
     var mapStage = rootEl.querySelector("[data-map-stage]");
     var mapBar = rootEl.querySelector("[data-map-node-bar]");
+    var mapLiveEl = rootEl.querySelector("[data-map-live]");
     var dossierEl = rootEl.querySelector("[data-map-dossier]");
     var eraRail = rootEl.querySelector("[data-era-scrubber]");
     var timelineEl = rootEl.querySelector("[data-atlas-timeline]");
@@ -556,22 +655,53 @@
       renderTimeline();
     }
 
-    function selectMapNode(nodeId, preserveFocus) {
-      if (!data || !data.map) return;
+    function centerSelectedNodeInStage(nodeId) {
+      if (!mapStage || !data || !data.map || !Array.isArray(data.map.nodes)) return;
+      if (mapStage.scrollWidth <= mapStage.clientWidth + 2) return;
+      var node = byId(data.map.nodes)[nodeId];
+      if (!node) return;
+      var vbParts = safeViewBox(data.map.viewBox).split(/\s+/);
+      var vbWidth = safeNum(vbParts[2], 960) || 960;
+      var targetX = (safeNum(node.x, 480) / vbWidth) * mapStage.scrollWidth;
+      var nextLeft = Math.max(0, Math.min(mapStage.scrollWidth - mapStage.clientWidth, targetX - mapStage.clientWidth / 2));
+      if (typeof mapStage.scrollTo === "function") {
+        mapStage.scrollTo({ left: nextLeft, behavior: scrollBehavior() });
+      } else {
+        mapStage.scrollLeft = nextLeft;
+      }
+    }
+
+    function announceMapSelection(nodeId) {
+      if (!mapLiveEl || !data || !data.map) return;
+      var node = byId(data.map.nodes)[nodeId];
+      if (!node) return;
+      var edgeCount = getConnectedEdges(data.map.edges, node.id).length;
+      mapLiveEl.textContent = "Selected " + node.label + " — " + node.sublabel + ". " +
+        edgeCount + " connected canon " + (edgeCount === 1 ? "node" : "nodes") + ".";
+    }
+
+    function selectMapNode(nodeId, focusTarget, announce) {
+      if (!data || !data.map || !Array.isArray(data.map.nodes)) return;
       var exists = data.map.nodes.some(function (n) { return n.id === nodeId; });
-      if (!exists || state.selectedNode === nodeId) return;
+      if (!exists) return;
+      var changed = state.selectedNode !== nodeId;
       state.selectedNode = nodeId;
-      renderMap();
-      if (preserveFocus && mapStage) {
-        var el = mapStage.querySelector('[data-map-node="' + nodeId + '"]');
-        if (el) {
-          try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
-        }
+      if (changed) {
+        renderMap();
+        centerSelectedNodeInStage(nodeId);
+        if (announce !== false) announceMapSelection(nodeId);
+      }
+      if (focusTarget === "svg" && mapStage) {
+        focusSafely(findByDataAttr(mapStage, "data-map-node", nodeId));
+      } else if (focusTarget === "bar" && mapBar) {
+        focusSafely(findByDataAttr(mapBar, "data-map-select", nodeId));
+      } else if (focusTarget === "dossier" && dossierEl) {
+        focusSafely(dossierEl);
       }
     }
 
     function jumpToEntry(entryId) {
-      if (!data) return;
+      if (!data || !Array.isArray(data.entries)) return;
       var visible = filterEntries(data.entries, state).some(function (e) { return e.id === entryId; });
       if (!visible) {
         state.era = "all";
@@ -583,27 +713,34 @@
       }
       state.expanded[entryId] = true;
       renderTimeline();
-      var card = document.getElementById("entry-" + entryId);
+      var card = document.getElementById("entry-" + safeSlug(entryId));
       if (card) {
-        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
         card.classList.add("is-flash");
         window.setTimeout(function () { card.classList.remove("is-flash"); }, 1400);
+        var toggle = card.querySelector("[data-entry-toggle]");
+        focusSafely(toggle || card);
       }
     }
 
     function applyHash() {
       if (!data || !location.hash) return;
       var h = location.hash.slice(1);
-      if (h.indexOf("node=") === 0) {
-        var nid = decodeURIComponent(h.slice(5));
-        if (data.map.nodes.some(function (n) { return n.id === nid; })) {
-          state.selectedNode = nid;
+      var decoded = "";
+      try {
+        if (h.indexOf("node=") === 0) {
+          decoded = decodeURIComponent(h.slice(5));
+          if (data.map && Array.isArray(data.map.nodes) && data.map.nodes.some(function (n) { return n.id === decoded; })) {
+            state.selectedNode = decoded;
+          }
+        } else if (h.indexOf("entry=") === 0) {
+          decoded = decodeURIComponent(h.slice(6));
+          if (Array.isArray(data.entries) && data.entries.some(function (e) { return e.id === decoded; })) {
+            state.expanded[decoded] = true;
+          }
         }
-      } else if (h.indexOf("entry=") === 0) {
-        var eid = decodeURIComponent(h.slice(6));
-        if (data.entries.some(function (e) { return e.id === eid; })) {
-          state.expanded[eid] = true;
-        }
+      } catch (_) {
+        /* Ignore malformed percent-encoding in URL hash */
       }
     }
 
@@ -611,20 +748,21 @@
     rootEl.addEventListener("click", function (e) {
       var nodeEl = e.target.closest("[data-map-node]");
       if (nodeEl) {
-        selectMapNode(nodeEl.getAttribute("data-map-node"), false);
+        selectMapNode(nodeEl.getAttribute("data-map-node"), "svg", true);
         return;
       }
       var selBtn = e.target.closest("[data-map-select]");
       if (selBtn) {
-        selectMapNode(selBtn.getAttribute("data-map-select"), false);
+        var origin = selBtn.getAttribute("data-map-origin") === "dossier" ? "dossier" : "bar";
+        selectMapNode(selBtn.getAttribute("data-map-select"), origin, true);
         return;
       }
       var focusMapBtn = e.target.closest("[data-focus-map]");
       if (focusMapBtn) {
         var nid = focusMapBtn.getAttribute("data-focus-map");
-        selectMapNode(nid, false);
+        selectMapNode(nid, "svg", true);
         var mapSec = document.getElementById("connection-map");
-        if (mapSec) mapSec.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (mapSec) mapSec.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         return;
       }
       var jumpBtn = e.target.closest("[data-jump-entry]");
@@ -656,10 +794,19 @@
       }
       var deepInline = e.target.closest("[data-set-deep-lore]");
       if (deepInline) {
+        var inDossier = !!(dossierEl && dossierEl.contains(deepInline));
+        var parentCard = deepInline.closest("[data-entry-id]");
+        var parentEntryId = parentCard ? parentCard.getAttribute("data-entry-id") : "";
         state.deepLore = deepInline.getAttribute("data-set-deep-lore") === "true";
         syncSpoilerUi();
         renderMap();
         renderTimeline();
+        if (inDossier && dossierEl) {
+          focusSafely(dossierEl);
+        } else if (parentEntryId) {
+          var refreshedCard = document.getElementById("entry-" + safeSlug(parentEntryId));
+          focusSafely(refreshedCard ? refreshedCard.querySelector("[data-entry-toggle]") : null);
+        }
         return;
       }
       var toggleBtn = e.target.closest("[data-entry-toggle]");
@@ -670,8 +817,19 @@
         toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
         var lbl = toggleBtn.querySelector(".lbl");
         if (lbl) lbl.textContent = isOpen ? "Hide canon dossier" : "Expand canon dossier";
-        var panel = document.getElementById("atlas-detail-" + eid);
-        if (panel) panel.classList.toggle("open", isOpen);
+        var panel = document.getElementById("atlas-detail-" + safeSlug(eid));
+        if (panel) {
+          panel.classList.toggle("open", isOpen);
+          if (isOpen) {
+            panel.removeAttribute("aria-hidden");
+            panel.removeAttribute("inert");
+            panel.inert = false;
+          } else {
+            panel.setAttribute("aria-hidden", "true");
+            panel.setAttribute("inert", "");
+            panel.inert = true;
+          }
+        }
         return;
       }
       if (e.target.closest("[data-atlas-reset]")) {
@@ -680,6 +838,7 @@
         state.query = "";
         if (searchEl) searchEl.value = "";
         renderAll();
+        if (searchEl) focusSafely(searchEl);
         return;
       }
       if (e.target.closest("[data-atlas-expand-all]")) {
@@ -692,11 +851,11 @@
       }
     });
 
-    // Keyboard navigation & focus preview on SVG map nodes
+    // Roving-tabindex keyboard navigation on SVG map nodes
     if (mapStage) {
       mapStage.addEventListener("keydown", function (e) {
         var nodeEl = e.target.closest("[data-map-node]");
-        if (!nodeEl || !data || !data.map) return;
+        if (!nodeEl || !data || !data.map || !Array.isArray(data.map.nodes) || !data.map.nodes.length) return;
         var nodes = data.map.nodes;
         var curId = nodeEl.getAttribute("data-map-node");
         var idx = -1;
@@ -705,22 +864,19 @@
         }
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          selectMapNode(curId, true);
+          selectMapNode(curId, "svg", true);
         } else if ((e.key === "ArrowRight" || e.key === "ArrowDown") && idx >= 0) {
           e.preventDefault();
-          selectMapNode(nodes[(idx + 1) % nodes.length].id, true);
+          selectMapNode(nodes[(idx + 1) % nodes.length].id, "svg", true);
         } else if ((e.key === "ArrowLeft" || e.key === "ArrowUp") && idx >= 0) {
           e.preventDefault();
-          selectMapNode(nodes[(idx - 1 + nodes.length) % nodes.length].id, true);
-        }
-      });
-
-      mapStage.addEventListener("focusin", function (e) {
-        var nodeEl = e.target.closest("[data-map-node]");
-        if (!nodeEl) return;
-        var nid = nodeEl.getAttribute("data-map-node");
-        if (nid && nid !== state.selectedNode) {
-          selectMapNode(nid, true);
+          selectMapNode(nodes[(idx - 1 + nodes.length) % nodes.length].id, "svg", true);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          selectMapNode(nodes[0].id, "svg", true);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          selectMapNode(nodes[nodes.length - 1].id, "svg", true);
         }
       });
     }
@@ -771,7 +927,7 @@
       fetch("/data/universe-canon.json", { cache: "no-cache" })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(function (fresh) {
-          if (!fresh || !Array.isArray(fresh.entries)) return;
+          if (!fresh || !Array.isArray(fresh.entries) || !fresh.map || !Array.isArray(fresh.map.nodes)) return;
           var prevJson = data ? JSON.stringify(data) : "";
           if (JSON.stringify(fresh) !== prevJson) {
             data = fresh;
@@ -788,6 +944,10 @@
   return {
     CATEGORY_META: CATEGORY_META,
     esc: esc,
+    safeColor: safeColor,
+    safeAssetUrl: safeAssetUrl,
+    safeNum: safeNum,
+    safeViewBox: safeViewBox,
     filterEntries: filterEntries,
     renderMapSvg: renderMapSvg,
     renderMapNodeButtons: renderMapNodeButtons,

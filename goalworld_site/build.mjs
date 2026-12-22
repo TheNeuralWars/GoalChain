@@ -95,9 +95,18 @@ function loadUniverseRenderer() {
   return mod.exports;
 }
 
+function safeJsonForScript(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 function prerenderUniverse(body, canon, U) {
   const initial = U.renderInitialMarkup(canon);
-  const bootstrapJson = JSON.stringify(canon).replace(/</g, "\\u003c");
+  const bootstrapJson = safeJsonForScript(canon);
   return fill(body, {
     UNIVERSE_MAP_SVG: initial.mapSvg,
     UNIVERSE_MAP_BUTTONS: initial.mapButtons,
@@ -205,8 +214,8 @@ function buildJsonLd(slug, canonical, meta, body) {
       description: meta.description,
     });
   }
-  // Escape "<" so the payload can never terminate the <script> block early.
-  return JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(/</g, "\\u003c");
+  // Escape HTML/script-breaking characters so the payload can never terminate <script> early.
+  return safeJsonForScript({ "@context": "https://schema.org", "@graph": graph });
 }
 
 function build() {
