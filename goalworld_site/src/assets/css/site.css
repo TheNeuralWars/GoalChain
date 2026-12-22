@@ -5289,6 +5289,8 @@ a.lang-pill:hover {
   .chapter-clear-bookmarks-btn,
   .chapter-bookmark-btn,
   .chapter-spoiler-badge,
+  .chapter-card-num,
+  .chapter-card-act-badge,
   .chapter-focus-tag {
     border: 1px solid CanvasText;
   }

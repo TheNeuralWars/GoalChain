@@ -5,7 +5,10 @@
        without JavaScript.
      - Reading bookmarks persist exclusively in browser localStorage wrapped in try/catch,
        validated against the strict 16-entry canonical allowlist Set (ch-01..ch-15 + epilogue)
-       with explicit prototype-pollution key rejection.
+       with explicit prototype-pollution key rejection and graceful fallback under disabled
+       localStorage (SecurityError), QuotaExceededError, corrupted/wrong-type/oversized payloads.
+     - Optional URL query/hash act filter & chapter anchor hydration strictly validated against
+       allowlists, falling back safely to showing all 16 entries on invalid/unknown inputs.
      - Uses textContent, dataset, getAttribute/setAttribute, Map, Set, and Object.create(null)
        only — zero HTML string sinks, zero dynamic code execution. */
 (function (root, factory) {
@@ -31,7 +34,11 @@
 
   var STORAGE_KEY = "gw_fc_v71_chapter_bookmarks";
   var MAX_STORAGE_BYTES = 2048;
+  var MAX_STORED_ITEMS = 64;
   var MAX_RAW_KEY_LENGTH = 64;
+  var MAX_URL_LENGTH = 512;
+  var MAX_URL_PAIRS = 16;
+  var URL_ACT_PARAM_KEYS = new Set(["act", "chapter-act", "chapter-filter"]);
 
   var CANONICAL_CHAPTER_LIST = Object.freeze([
     "ch-01",
@@ -87,6 +94,7 @@
     countBookmarked: "Showing {visible} of {total} bookmarked entries ({act}) \u00b7 {bookmarked} saved locally",
     empty: "No entries match the current act filter and bookmark view.",
     cleared: "Cleared all local reading bookmarks.",
+    bookmarksOnlyLabel: "Bookmarked only",
     bookmarkAdd: "Bookmark",
     bookmarkSaved: "Bookmarked",
     bookmarkAriaAdd: "Bookmark {label}: {title}",
@@ -99,6 +107,7 @@
     countBookmarked: "Mostrando {visible} de {total} entradas guardadas ({act}) \u00b7 {bookmarked} en local",
     empty: "Ninguna entrada coincide con el filtro de acto y vista de guardados actual.",
     cleared: "Se borraron todos los marcadores locales de lectura.",
+    bookmarksOnlyLabel: "Solo guardados",
     bookmarkAdd: "Guardar",
     bookmarkSaved: "Guardado",
     bookmarkAriaAdd: "Guardar {label}: {title}",
@@ -150,7 +159,93 @@
   }
 
   function normalizeWhitespace(value) {
-    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+    if (typeof value !== "string") return "";
+    return value.replace(/\s+/g, " ").trim();
+  }
+
+  function extractActParamFromKv(rawSegment, isQueryString) {
+    if (typeof rawSegment !== "string" || !rawSegment) {
+      return { hasParam: false, rawValue: "" };
+    }
+    var trimmed = rawSegment.length > MAX_URL_LENGTH ? rawSegment.slice(0, MAX_URL_LENGTH) : rawSegment;
+    var pairs = trimmed.split("&");
+    var limit = pairs.length < MAX_URL_PAIRS ? pairs.length : MAX_URL_PAIRS;
+    for (var i = 0; i < limit; i++) {
+      var pair = pairs[i];
+      if (!pair) continue;
+      var eq = pair.indexOf("=");
+      if (eq <= 0) continue;
+      var rawKey = pair.slice(0, eq);
+      var key = "";
+      try {
+        key = decodeURIComponent(isQueryString ? rawKey.replace(/\+/g, " ") : rawKey).trim().toLowerCase();
+      } catch (_) {
+        continue;
+      }
+      if (!URL_ACT_PARAM_KEYS.has(key)) continue;
+      var rawVal = pair.slice(eq + 1);
+      if (isQueryString) {
+        rawVal = rawVal.replace(/\+/g, " ");
+      }
+      try {
+        return { hasParam: true, rawValue: decodeURIComponent(rawVal) };
+      } catch (_) {
+        return { hasParam: true, rawValue: "" };
+      }
+    }
+    return { hasParam: false, rawValue: "" };
+  }
+
+  function parseUrlActFilter(searchStr, hashStr, allowedSet) {
+    var result = {
+      hasParam: false,
+      valid: false,
+      act: "all",
+      chapterAnchorId: ""
+    };
+
+    var cleanSearch = typeof searchStr === "string" ? searchStr.replace(/^\?/, "") : "";
+    var qHashIdx = cleanSearch.indexOf("#");
+    if (qHashIdx >= 0) {
+      cleanSearch = cleanSearch.slice(0, qHashIdx);
+    }
+    if (cleanSearch) {
+      var fromSearch = extractActParamFromKv(cleanSearch, true);
+      if (fromSearch.hasParam) {
+        result.hasParam = true;
+        var searchValid = isSafeKey(fromSearch.rawValue) &&
+          (!allowedSet || typeof allowedSet.has !== "function" || allowedSet.has(fromSearch.rawValue.trim().toLowerCase()));
+        result.valid = searchValid;
+        result.act = normalizeAct(fromSearch.rawValue, allowedSet);
+      }
+    }
+
+    var cleanHash = typeof hashStr === "string" ? hashStr.replace(/^#/, "") : "";
+    if (cleanHash) {
+      if (cleanHash.length > MAX_URL_LENGTH) {
+        cleanHash = cleanHash.slice(0, MAX_URL_LENGTH);
+      }
+      var hashKv = cleanHash;
+      var hashQIdx = cleanHash.indexOf("?");
+      if (hashQIdx >= 0) {
+        hashKv = cleanHash.slice(hashQIdx + 1);
+      }
+      var fromHash = extractActParamFromKv(hashKv, hashQIdx >= 0);
+      if (fromHash.hasParam) {
+        result.hasParam = true;
+        var hashValid = isSafeKey(fromHash.rawValue) &&
+          (!allowedSet || typeof allowedSet.has !== "function" || allowedSet.has(fromHash.rawValue.trim().toLowerCase()));
+        result.valid = hashValid;
+        result.act = normalizeAct(fromHash.rawValue, allowedSet);
+      } else if (cleanHash.toLowerCase().indexOf("companion-") === 0 && cleanHash.indexOf("=") === -1) {
+        var anchorSlug = cleanHash.slice(10);
+        if (isCanonicalChapterId(anchorSlug)) {
+          result.chapterAnchorId = anchorSlug.trim().toLowerCase();
+        }
+      }
+    }
+
+    return result;
   }
 
   function buildAllowedActSet(buttons) {
@@ -201,13 +296,13 @@
 
   function parseStoredBookmarks(rawJson) {
     var result = new Set();
-    if (typeof rawJson !== "string" || !rawJson.trim() || rawJson.length > MAX_STORAGE_BYTES) {
+    if (typeof rawJson !== "string" || rawJson.length === 0 || rawJson.length > MAX_STORAGE_BYTES || !rawJson.trim()) {
       return result;
     }
     var parsed;
     try {
       parsed = JSON.parse(rawJson, function (key, value) {
-        if (key && FORBIDDEN_KEYS.has(key)) {
+        if (key && (FORBIDDEN_KEYS.has(key) || FORBIDDEN_KEYS.has(String(key).toLowerCase()))) {
           return undefined;
         }
         return value;
@@ -218,7 +313,7 @@
     if (!Array.isArray(parsed)) {
       return result;
     }
-    var limit = parsed.length < CANONICAL_CHAPTER_LIST.length * 2 ? parsed.length : CANONICAL_CHAPTER_LIST.length * 2;
+    var limit = parsed.length < MAX_STORED_ITEMS ? parsed.length : MAX_STORED_ITEMS;
     for (var i = 0; i < limit; i++) {
       var candidate = parsed[i];
       if (isCanonicalChapterId(candidate)) {
@@ -242,25 +337,43 @@
     return null;
   }
 
-  function readBookmarksFromStorage(storage) {
-    if (!storage || typeof storage.getItem !== "function") {
-      return new Set();
+  function readBookmarksFromStorageSafe(storage) {
+    if (!storage) {
+      return { ok: false, bookmarks: new Set() };
     }
     try {
+      if (typeof storage.getItem !== "function") {
+        return { ok: false, bookmarks: new Set() };
+      }
       var raw = storage.getItem(STORAGE_KEY);
-      return parseStoredBookmarks(raw);
+      return { ok: true, bookmarks: parseStoredBookmarks(raw) };
     } catch (_) {
-      return new Set();
+      return { ok: false, bookmarks: new Set() };
     }
+  }
+
+  function readBookmarksFromStorage(storage) {
+    return readBookmarksFromStorageSafe(storage).bookmarks;
   }
 
   function writeBookmarksToStorage(storage, bookmarkSet) {
     if (!storage) return false;
     var ordered = orderCanonicalIds(bookmarkSet);
     try {
-      if (ordered.length === 0 && typeof storage.removeItem === "function") {
-        storage.removeItem(STORAGE_KEY);
-        return true;
+      if (ordered.length === 0) {
+        if (typeof storage.removeItem === "function") {
+          try {
+            storage.removeItem(STORAGE_KEY);
+            return true;
+          } catch (_) {
+            // Fall back to overwriting with empty array if removeItem is blocked
+          }
+        }
+        if (typeof storage.setItem === "function") {
+          storage.setItem(STORAGE_KEY, "[]");
+          return true;
+        }
+        return false;
       }
       if (typeof storage.setItem === "function") {
         storage.setItem(STORAGE_KEY, JSON.stringify(ordered));
@@ -327,9 +440,12 @@
   }
 
   function formatBookmarkAria(template, label, title) {
-    return String(template || "")
-      .replace(/\{label\}/g, function () { return String(label || ""); })
-      .replace(/\{title\}/g, function () { return String(title || ""); });
+    var safeTpl = typeof template === "string" ? template : "";
+    var safeLabel = typeof label === "string" ? label : "";
+    var safeTitle = typeof title === "string" ? title : "";
+    return safeTpl
+      .replace(/\{label\}/g, function () { return safeLabel; })
+      .replace(/\{title\}/g, function () { return safeTitle; });
   }
 
   function focusSafely(el) {
@@ -403,6 +519,9 @@
     var countFilteredTemplate = readDataAttr(sectionEl, "countFilteredTemplate", "data-count-filtered-template") || copy.countFiltered;
     var countBookmarkedTemplate = readDataAttr(sectionEl, "countBookmarkedTemplate", "data-count-bookmarked-template") || copy.countBookmarked;
     var clearedMessage = readDataAttr(sectionEl, "clearedMessage", "data-cleared-message") || copy.cleared;
+    var bookmarksOnlyLabel =
+      (bookmarkedOnlyBtn && readDataAttr(bookmarkedOnlyBtn, "bookmarksOnlyLabel", "data-bookmarks-only-label")) ||
+      copy.bookmarksOnlyLabel;
     var bookmarkAddLabel = readDataAttr(sectionEl, "bookmarkAddLabel", "data-bookmark-add-label") || copy.bookmarkAdd;
     var bookmarkSavedLabel = readDataAttr(sectionEl, "bookmarkSavedLabel", "data-bookmark-saved-label") || copy.bookmarkSaved;
     var bookmarkAriaAdd = readDataAttr(sectionEl, "bookmarkAriaAdd", "data-bookmark-aria-add") || copy.bookmarkAriaAdd;
@@ -468,6 +587,7 @@
 
       if (bookmarkedOnlyBtn) {
         bookmarkedOnlyBtn.setAttribute("aria-pressed", bookmarkedOnly ? "true" : "false");
+        bookmarkedOnlyBtn.setAttribute("aria-label", bookmarksOnlyLabel + " (" + String(bookmarks.size) + ")");
         if (bookmarkedOnlyBtn.classList) {
           bookmarkedOnlyBtn.classList.toggle("is-active", bookmarkedOnly);
         }
@@ -561,6 +681,38 @@
       return render("");
     }
 
+    function applyUrlFilter(searchStr, hashStr) {
+      var parsed = parseUrlActFilter(searchStr, hashStr, allowedActs);
+      if (parsed.hasParam) {
+        activeAct = parsed.act;
+        if (parsed.chapterAnchorId && cardById.has(parsed.chapterAnchorId)) {
+          var anchorCard = cardById.get(parsed.chapterAnchorId);
+          var anchorActRaw = readDataAttr(anchorCard, "chapterAct", "data-chapter-act");
+          var anchorAct = isSafeKey(anchorActRaw) ? anchorActRaw.trim().toLowerCase() : "";
+          if (activeAct !== "all" && anchorAct !== activeAct) {
+            activeAct = "all";
+          }
+          if (bookmarkedOnly && !bookmarks.has(parsed.chapterAnchorId)) {
+            bookmarkedOnly = false;
+          }
+        }
+        return render("");
+      }
+      if (parsed.chapterAnchorId && cardById.has(parsed.chapterAnchorId)) {
+        var cardForAnchor = cardById.get(parsed.chapterAnchorId);
+        var cardActRaw = readDataAttr(cardForAnchor, "chapterAct", "data-chapter-act");
+        var cardAct = isSafeKey(cardActRaw) ? cardActRaw.trim().toLowerCase() : "";
+        var needsActReset = activeAct !== "all" && cardAct !== activeAct;
+        var needsBmReset = bookmarkedOnly && !bookmarks.has(parsed.chapterAnchorId);
+        if (needsActReset || needsBmReset) {
+          if (needsActReset) activeAct = "all";
+          if (needsBmReset) bookmarkedOnly = false;
+          return render("");
+        }
+      }
+      return cards.filter(function (item) { return !item.hidden; }).length;
+    }
+
     function clearBookmarks() {
       var hadAny = bookmarks.size > 0;
       bookmarks = new Set();
@@ -613,19 +765,36 @@
       bookmarkedOnlyBtn.addEventListener("click", function () {
         setBookmarkedOnly(!bookmarkedOnly);
       });
+      bookmarkedOnlyBtn.addEventListener("keydown", function (event) {
+        if (!event || event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        if (event.key === "Escape" && (activeAct !== "all" || bookmarkedOnly)) {
+          event.preventDefault();
+          bookmarkedOnly = false;
+          setAct("all");
+          focusSafely(actButtons[allBtnIndex]);
+        }
+      });
     }
 
     if (clearBtn) {
       clearBtn.addEventListener("click", function () {
         clearBookmarks();
+        if (clearBtn.disabled) {
+          focusSafely(bookmarkedOnlyBtn || actButtons[allBtnIndex]);
+        }
       });
     }
 
-    if (typeof window !== "undefined" && typeof window.addEventListener === "function" && opts.storage === undefined) {
+    if (storage && typeof window !== "undefined" && typeof window.addEventListener === "function" && opts.storage === undefined) {
       window.addEventListener("storage", function (ev) {
         if (!ev || ev.key === null || ev.key === STORAGE_KEY) {
-          bookmarks = readBookmarksFromStorage(storage);
-          render("");
+          var refreshed = readBookmarksFromStorageSafe(storage);
+          if (refreshed.ok) {
+            bookmarks = refreshed.bookmarks;
+            render("");
+          }
         }
       });
     }
@@ -634,11 +803,33 @@
       sectionEl.classList.add("is-enhanced");
     }
 
+    var loc = opts.location || (typeof window !== "undefined" ? window.location : null);
+    var initialSearch = loc && typeof loc.search === "string" ? loc.search : "";
+    var initialHash = loc && typeof loc.hash === "string" ? loc.hash : "";
+    var initialParsed = parseUrlActFilter(initialSearch, initialHash, allowedActs);
+    activeAct = initialParsed.hasParam ? initialParsed.act : "all";
+    if (initialParsed.chapterAnchorId && cardById.has(initialParsed.chapterAnchorId)) {
+      var initAnchorCard = cardById.get(initialParsed.chapterAnchorId);
+      var initAnchorActRaw = readDataAttr(initAnchorCard, "chapterAct", "data-chapter-act");
+      var initAnchorAct = isSafeKey(initAnchorActRaw) ? initAnchorActRaw.trim().toLowerCase() : "";
+      if (activeAct !== "all" && initAnchorAct !== activeAct) {
+        activeAct = "all";
+      }
+    }
+
     render("");
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !opts.location) {
+      window.addEventListener("hashchange", function () {
+        var curHash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
+        applyUrlFilter("", curHash);
+      });
+    }
 
     return {
       getActiveAct: function () { return activeAct; },
       setAct: setAct,
+      applyUrlFilter: applyUrlFilter,
       isBookmarkedOnly: function () { return bookmarkedOnly; },
       setBookmarkedOnly: setBookmarkedOnly,
       getBookmarks: function () { return orderCanonicalIds(bookmarks); },
@@ -667,9 +858,11 @@
     isCanonicalChapterId: isCanonicalChapterId,
     buildAllowedActSet: buildAllowedActSet,
     normalizeAct: normalizeAct,
+    parseUrlActFilter: parseUrlActFilter,
     parseStoredBookmarks: parseStoredBookmarks,
     computeNextIndex: computeNextIndex,
     formatStatusText: formatStatusText,
+    formatBookmarkAria: formatBookmarkAria,
     mountChapterGuide: mountChapterGuide,
     mount: mount
   });

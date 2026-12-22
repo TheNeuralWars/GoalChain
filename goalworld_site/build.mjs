@@ -2469,10 +2469,18 @@ const CHAPTER_GUIDE_ENTRY_LANG_KEYS = [
   "focus_tags",
 ];
 
+const CHAPTER_GUIDE_HTML_SYNTAX_RE =
+  /[<>]|<!--|-->|javascript:|vbscript:|data\s*:\s*text\/html|\bon[a-z]+\s*=/i;
+
 const CHAPTER_GUIDE_EXTRA_SPOILER_RULES = [
   { code: "spoiler-architect-ally", re: /Architect[^.!?\n]{0,80}(?:converted\s+ally|parasite\s+to\s+facilitator|quiet\s+bridge)/i },
-  { code: "spoiler-spire-petals", re: /emitter\s+petals\s+stood\s+wide\s+open/i },
-  { code: "spoiler-martin-cage", re: /Martin\s+Catalano[^.!?\n]{0,80}(?:cage|harness|spine)/i },
+  { code: "spoiler-architect-ally-es", re: /Arquitecto[^.!?\n]{0,80}(?:aliado\s+convertido|puente\s+silencioso|parasito\s+a\s+facilitador)/i },
+  { code: "spoiler-spire-petals", re: /emitter\s+petals\s+stood\s+wide\s+open|petalos\s+emisores[^.!?\n]{0,40}abiertos/i },
+  { code: "spoiler-martin-cage", re: /Martin\s+Catalano[^.!?\n]{0,80}(?:cage|harness|spine|jaula|arnes|columna)/i },
+  {
+    code: "canon-kora-not-partner",
+    re: /\bKora(?:\s+Vega)?\b[^.!?\n]{0,80}\b(?:not|never|no\s+longer|no\s+es|nunca\s+(?:fue|es))\b[^.!?\n]{0,40}\b(?:partner|pareja)\b/i,
+  },
 ];
 
 function assertExactChapterGuideKeys(obj, expectedKeys, pathLabel) {
@@ -2516,7 +2524,7 @@ function assertSafeChapterGuideText(text, fieldPath) {
       `chapter-guide.json: ${fieldPath} contains forbidden control, invisible, bidi, fullwidth, or homoglyph characters`
     );
   }
-  if (UNIVERSE_GLOSSARY_HTML_SYNTAX_RE.test(text)) {
+  if (UNIVERSE_GLOSSARY_HTML_SYNTAX_RE.test(text) || CHAPTER_GUIDE_HTML_SYNTAX_RE.test(text)) {
     throw new Error(`chapter-guide.json: ${fieldPath} contains forbidden script/HTML/event syntax`);
   }
 }
@@ -2709,7 +2717,12 @@ function validateChapterGuideData(rawData) {
   }
 
   assertExactChapterGuideKeys(rawData.section, ["en", "es"], "section");
-  if (JSON.stringify(Object.keys(rawData.section.en)) !== JSON.stringify(Object.keys(rawData.section.es))) {
+  const sectionEnKeys = Object.keys(rawData.section.en);
+  const sectionEsKeys = Object.keys(rawData.section.es);
+  if (
+    JSON.stringify(sectionEnKeys) !== JSON.stringify(CHAPTER_GUIDE_SECTION_KEYS) ||
+    JSON.stringify(sectionEnKeys) !== JSON.stringify(sectionEsKeys)
+  ) {
     throw new Error("chapter-guide.json: section.en and section.es key order parity mismatch");
   }
   const normalizedSection = Object.create(null);
@@ -2772,6 +2785,9 @@ function validateChapterGuideData(rawData) {
   for (let i = 0; i < rawData.acts.length; i++) {
     const act = rawData.acts[i];
     assertExactChapterGuideKeys(act, ["id", "en", "es"], `acts[${i}]`);
+    if (JSON.stringify(Object.keys(act)) !== JSON.stringify(["id", "en", "es"])) {
+      throw new Error(`chapter-guide.json: acts[${i}] key order must be ["id", "en", "es"]`);
+    }
     if (
       typeof act.id !== "string" ||
       !BOOK_FAQ_ID_RE.test(act.id) ||
@@ -2863,7 +2879,12 @@ function validateChapterGuideData(rawData) {
     lastActPos = actPos;
     usedActs.add(entry.act);
 
-    if (JSON.stringify(Object.keys(entry.en)) !== JSON.stringify(Object.keys(entry.es))) {
+    const entryEnKeys = Object.keys(entry.en);
+    const entryEsKeys = Object.keys(entry.es);
+    if (
+      JSON.stringify(entryEnKeys) !== JSON.stringify(CHAPTER_GUIDE_ENTRY_LANG_KEYS) ||
+      JSON.stringify(entryEnKeys) !== JSON.stringify(entryEsKeys)
+    ) {
       throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") EN/ES field key order mismatch`);
     }
 
@@ -2902,6 +2923,18 @@ function validateChapterGuideData(rawData) {
         spoiler_free_hook: blk.spoiler_free_hook,
         focus_tags: normTags,
       });
+    }
+    const expectedEnLabel = isEpilogue ? "Epilogue" : `Chapter ${expectedNum}`;
+    const expectedEsLabel = isEpilogue ? "Epílogo" : `Capítulo ${expectedNum}`;
+    if (normEntry.en.label !== expectedEnLabel) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}] ("${entry.id}") en.label must be "${expectedEnLabel}" (got "${normEntry.en.label}")`
+      );
+    }
+    if (normEntry.es.label !== expectedEsLabel) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}] ("${entry.id}") es.label must be "${expectedEsLabel}" (got "${normEntry.es.label}")`
+      );
     }
     if (normEntry.en.focus_tags.length !== normEntry.es.focus_tags.length) {
       throw new Error(
@@ -3009,6 +3042,9 @@ function renderBookChapterCompanionSection(data, lang) {
   if (data.acts[0].id !== "all") {
     throw new Error('renderBookChapterCompanionSection: acts[0].id must be "all"');
   }
+  if (data.acts[data.acts.length - 1].id !== "epilogue") {
+    throw new Error('renderBookChapterCompanionSection: final act id must be "epilogue"');
+  }
   actCountById.set("all", totalCount);
 
   const seenEntryIds = new Set();
@@ -3037,8 +3073,34 @@ function renderBookChapterCompanionSection(data, lang) {
     ) {
       throw new Error(`renderBookChapterCompanionSection: invalid act "${entry.act}" on "${entry.id}"`);
     }
+    if ((i === 15 && entry.act !== "epilogue") || (i !== 15 && entry.act === "epilogue")) {
+      throw new Error(`renderBookChapterCompanionSection: mismatched epilogue act on "${entry.id}"`);
+    }
     if (!Object.prototype.hasOwnProperty.call(entry, lang) || !entry[lang] || typeof entry[lang] !== "object") {
       throw new Error(`renderBookChapterCompanionSection: missing "${lang}" block for "${entry.id}"`);
+    }
+    const item = entry[lang];
+    for (const reqField of ["label", "title", "spoiler_free_hook"]) {
+      if (
+        !Object.prototype.hasOwnProperty.call(item, reqField) ||
+        typeof item[reqField] !== "string" ||
+        !item[reqField].trim()
+      ) {
+        throw new Error(`renderBookChapterCompanionSection: missing/empty ${lang}.${reqField} on "${entry.id}"`);
+      }
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(item, "focus_tags") ||
+      !Array.isArray(item.focus_tags) ||
+      item.focus_tags.length < 2 ||
+      item.focus_tags.length > 4
+    ) {
+      throw new Error(`renderBookChapterCompanionSection: invalid ${lang}.focus_tags on "${entry.id}"`);
+    }
+    for (let t = 0; t < item.focus_tags.length; t++) {
+      if (typeof item.focus_tags[t] !== "string" || !item.focus_tags[t].trim()) {
+        throw new Error(`renderBookChapterCompanionSection: invalid ${lang}.focus_tags[${t}] on "${entry.id}"`);
+      }
     }
     actCountById.set(entry.act, (actCountById.get(entry.act) || 0) + 1);
   }
@@ -3050,10 +3112,9 @@ function renderBookChapterCompanionSection(data, lang) {
       const isAll = idx === 0 && act.id === "all";
       const activeCls = isAll ? " is-active" : "";
       const pressed = isAll ? "true" : "false";
-      const tabIdx = isAll ? "0" : "-1";
       const count = actCountById.get(act.id) || 0;
       return [
-        `            <button type="button" class="chapter-act-btn${activeCls}" data-chapter-act="${escActId}" data-chapter-act-label="${escActLabel}" aria-pressed="${pressed}" aria-controls="chapter-companion-list" tabindex="${tabIdx}">`,
+        `            <button type="button" class="chapter-act-btn${activeCls}" data-chapter-act="${escActId}" data-chapter-act-label="${escActLabel}" aria-pressed="${pressed}" aria-controls="chapter-companion-list">`,
         `              ${escActLabel} <span class="chapter-act-count" aria-hidden="true">${count}</span>`,
         `            </button>`,
       ].join("\n");
@@ -3132,7 +3193,7 @@ function renderBookChapterCompanionSection(data, lang) {
     `          </div>`,
     `        </div>`,
     `        <div class="chapter-bookmark-controls" role="group" aria-label="${escapeHtml(bookmarkGroupLabel)}">`,
-    `          <button type="button" class="chapter-bookmark-filter-btn" data-chapter-bookmarked-only aria-pressed="false" aria-controls="chapter-companion-list">`,
+    `          <button type="button" class="chapter-bookmark-filter-btn" data-chapter-bookmarked-only data-bookmarks-only-label="${escapeHtml(sec.bookmarksOnlyLabel)}" aria-pressed="false" aria-controls="chapter-companion-list" aria-label="${escapeHtml(`${sec.bookmarksOnlyLabel} (0)`)}">`,
     `            ${escapeHtml(sec.bookmarksOnlyLabel)} <span class="chapter-bookmark-count-pill" data-chapter-bookmark-count aria-hidden="true">0</span>`,
     `          </button>`,
     `          <button type="button" class="chapter-clear-bookmarks-btn" data-chapter-clear-bookmarks disabled>${escapeHtml(sec.clearBookmarksLabel)}</button>`,
@@ -3165,8 +3226,41 @@ function extractBookChapterCompanion(html) {
   if (/<script\b/i.test(sectionHtml)) {
     throw new Error("extractBookChapterCompanion: inline <script> tag forbidden inside chapter companion section");
   }
+  if (/<!--|-->/i.test(sectionHtml)) {
+    throw new Error("extractBookChapterCompanion: raw HTML comment sequence forbidden inside chapter companion section");
+  }
+  if (/\b(?:javascript|vbscript):/i.test(sectionHtml)) {
+    throw new Error("extractBookChapterCompanion: unsafe URI scheme forbidden inside chapter companion section");
+  }
   if (/\son[a-z]+\s*=/i.test(sectionHtml)) {
     throw new Error("extractBookChapterCompanion: inline event handler attribute forbidden inside chapter companion section");
+  }
+
+  const bookmarkedOnlyMatch = sectionHtml.match(/<button\b([^>]*data-chapter-bookmarked-only[^>]*)>/);
+  if (
+    !bookmarkedOnlyMatch ||
+    !/\btype="button"/.test(bookmarkedOnlyMatch[1]) ||
+    !/\baria-pressed="false"/.test(bookmarkedOnlyMatch[1]) ||
+    !/\baria-controls="chapter-companion-list"/.test(bookmarkedOnlyMatch[1])
+  ) {
+    throw new Error("extractBookChapterCompanion: missing or malformed bookmarked-only toggle button");
+  }
+  const clearBtnMatch = sectionHtml.match(/<button\b([^>]*data-chapter-clear-bookmarks[^>]*)>/);
+  if (!clearBtnMatch || !/\btype="button"/.test(clearBtnMatch[1]) || !/\bdisabled(?:\s|=|$)/.test(clearBtnMatch[1])) {
+    throw new Error("extractBookChapterCompanion: missing or malformed clear-bookmarks button");
+  }
+  const statusMatch = sectionHtml.match(/<p\b([^>]*data-chapter-status[^>]*)>/);
+  if (
+    !statusMatch ||
+    !/\brole="status"/.test(statusMatch[1]) ||
+    !/\baria-live="polite"/.test(statusMatch[1]) ||
+    !/\baria-atomic="true"/.test(statusMatch[1])
+  ) {
+    throw new Error("extractBookChapterCompanion: missing or malformed aria-live status region");
+  }
+  const emptyMatch = sectionHtml.match(/<p\b([^>]*data-chapter-empty[^>]*)>/);
+  if (!emptyMatch || !/\bhidden(?:\s|=|$)/.test(emptyMatch[1])) {
+    throw new Error("extractBookChapterCompanion: empty state message must be hidden in static HTML");
   }
 
   const actButtons = [];
@@ -3181,6 +3275,9 @@ function extractBookChapterCompanion(html) {
     }
     if (!/\btype="button"/.test(attrs) || !/\baria-controls="chapter-companion-list"/.test(attrs)) {
       throw new Error(`extractBookChapterCompanion: act button "${actId}" missing type="button" or aria-controls`);
+    }
+    if (/\btabindex="-?\d+"/.test(attrs)) {
+      throw new Error(`extractBookChapterCompanion: act button "${actId}" must not hardcode static tabindex (applied progressively by JS)`);
     }
     actButtons.push({
       id: actId,
@@ -3201,6 +3298,9 @@ function extractBookChapterCompanion(html) {
     const number = Number((attrs.match(/\bdata-chapter-number="([^"]+)"/) || [])[1] || "0");
     if (!BOOK_FAQ_ID_RE.test(cid) || isForbiddenGlossaryKey(cid) || domId !== `companion-${cid}`) {
       throw new Error(`extractBookChapterCompanion: card DOM id mismatch (id="${domId}", data-chapter-id="${cid}")`);
+    }
+    if (!BOOK_FAQ_ID_RE.test(act) || isForbiddenGlossaryKey(act) || act === "all") {
+      throw new Error(`extractBookChapterCompanion: invalid card data-chapter-act "${act}" on "${cid}"`);
     }
     if (/\bhidden(?:\s|=|$)/i.test(attrs)) {
       throw new Error(`extractBookChapterCompanion: card "${cid}" must not be hidden in static HTML`);
@@ -3530,7 +3630,7 @@ function build() {
         throw new Error(`book.html missing 2027 Launch Roadmap markup`);
       }
       for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
-        if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+        if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
           throw new Error(`book.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
         }
       }
@@ -3601,7 +3701,7 @@ function build() {
         throw new Error(`es/book.html missing 2027 Launch Roadmap markup`);
       }
       for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
-        if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+        if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
           throw new Error(`es/book.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
         }
       }

@@ -92,9 +92,15 @@
   .glossary-empty,
   [data-glossary-empty],
   .chapter-companion-controls,
+  .chapter-filter-row,
+  .chapter-act-group-wrap,
   .chapter-act-filter-bar,
   [data-chapter-act-bar],
   .chapter-bookmark-controls,
+  .chapter-bookmark-filter-btn,
+  [data-chapter-bookmarked-only],
+  .chapter-clear-bookmarks-btn,
+  [data-chapter-clear-bookmarks],
   .chapter-bookmark-btn,
   [data-chapter-bookmark],
   .chapter-companion-status,
@@ -458,7 +464,13 @@
 
   .chapter-companion-list {
     list-style: none !important;
+    margin: 0 !important;
     padding: 0 !important;
+  }
+
+  .chapter-card.is-bookmarked {
+    border-color: #888888 !important;
+    box-shadow: none !important;
   }
 
   .chapter-spoiler-badge,

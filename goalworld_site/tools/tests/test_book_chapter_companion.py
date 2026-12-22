@@ -1042,20 +1042,682 @@ class TestBookChapterCompanion(unittest.TestCase):
 
         for print_marker in (
             ".chapter-companion-controls,",
+            ".chapter-filter-row,",
+            ".chapter-act-group-wrap,",
             ".chapter-act-filter-bar,",
             "[data-chapter-act-bar],",
             ".chapter-bookmark-controls,",
+            ".chapter-bookmark-filter-btn,",
+            "[data-chapter-bookmarked-only],",
+            ".chapter-clear-bookmarks-btn,",
+            "[data-chapter-clear-bookmarks],",
             ".chapter-bookmark-btn,",
             "[data-chapter-bookmark],",
             ".chapter-companion-status,",
             "[data-chapter-status],",
+            ".chapter-companion-empty,",
+            "[data-chapter-empty],",
             ".chapter-card[hidden],",
             "[data-chapter-id][hidden],",
             ".chapter-companion-list,",
             ".chapter-card,",
+            ".chapter-card.is-bookmarked {",
             "break-inside: avoid;",
         ):
             self.assertIn(print_marker, print_css, f"print-dossier.css missing print rule: {print_marker!r}")
+
+    def test_07_xss_html_and_script_closing_escaping_hardening(self) -> None:
+        # 1. Every embedded JSON-LD block in dist/book.html and dist/es/book.html must contain zero
+        #    unescaped HTML/script-closing characters (<, >, &, ', U+2028, U+2029, </script, <!--, -->)
+        ld_re = re.compile(r'<script\s+type="application/ld\+json">([\s\S]*?)</script>', re.IGNORECASE)
+        unsafe_json_re = re.compile(r"[<>&'\u2028\u2029]|</script|<!--|-->", re.IGNORECASE)
+        for rel_label, html_text, min_blocks in (
+            ("dist/book.html", self.en_html, 3),
+            ("dist/es/book.html", self.es_html, 2),
+        ):
+            blocks = ld_re.findall(html_text)
+            self.assertGreaterEqual(len(blocks), min_blocks, f"{rel_label}: expected >= {min_blocks} JSON-LD blocks")
+            for idx, payload in enumerate(blocks):
+                self.assertNotRegex(
+                    payload,
+                    unsafe_json_re,
+                    f"{rel_label} JSON-LD block #{idx} leaked unescaped HTML/script-closing syntax",
+                )
+                parsed = json.loads(payload)
+                self.assertIsInstance(parsed, dict)
+
+        # 2. Probe build.mjs escapeHtml, escapeGlossaryHtml, safeJsonForScript, validator, renderer & extractor
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+        xss_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("function build()");
+        assert.ok(start > 0 && end > start);
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", "ORIGIN", helperCode + `
+          return {{
+            escapeHtml,
+            escapeGlossaryHtml,
+            safeJsonForScript,
+            validateChapterGuideData,
+            renderBookChapterCompanionSection,
+            extractBookChapterCompanion,
+          }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl, "https://goalworld.fun");
+
+        const hostile = '</ScRiPt><!--comment--><img src=x onerror=alert(1)>&"\\'\\u2028\\u2029Made with AI';
+        const escHtml = H.escapeHtml(hostile);
+        for (const ch of ["<", ">", '"', "'", "\\u2028", "\\u2029"]) {{
+          assert.ok(!escHtml.includes(ch), "escapeHtml leaked raw char: " + JSON.stringify(ch));
+        }}
+        assert.ok(escHtml.includes("&lt;/ScRiPt&gt;&lt;!--comment--&gt;"));
+        assert.ok(escHtml.includes("&#x2028;&#x2029;"));
+
+        const esWrapped = H.escapeGlossaryHtml(hostile, "es");
+        assert.ok(esWrapped.includes('<span lang="en">Made with AI</span>'));
+        assert.ok(!esWrapped.includes("<img src=x"));
+        assert.ok(!esWrapped.includes("</ScRiPt>"));
+
+        const escJson = H.safeJsonForScript({{ payload: hostile }});
+        assert.ok(!/[<>&'\\u2028\\u2029]|<\\/script|<!--|-->/i.test(escJson));
+        assert.equal(JSON.parse(escJson).payload, hostile);
+
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+
+        // Direct renderer defense-in-depth escapes hostile strings across titles, arcs, hooks, tags & attributes
+        for (const lang of ["en", "es"]) {{
+          const fakeData = cloneValid();
+          fakeData.section[lang].kicker = hostile;
+          fakeData.section[lang].badge = hostile;
+          fakeData.section[lang].heading = hostile;
+          fakeData.section[lang].lead = hostile;
+          fakeData.section[lang].bookmarksOnlyLabel = hostile;
+          fakeData.acts[1][lang] = hostile;
+          fakeData.entries[0][lang].title = hostile;
+          fakeData.entries[0][lang].spoiler_free_hook = hostile;
+          fakeData.entries[0][lang].focus_tags[0] = hostile;
+          const html = H.renderBookChapterCompanionSection(fakeData, lang);
+          assert.ok(!html.includes("</ScRiPt>"), lang + ": leaked </ScRiPt>");
+          assert.ok(!html.includes("<!--comment-->"), lang + ": leaked HTML comment");
+          assert.ok(!html.includes("<img src=x"), lang + ": leaked raw <img>");
+          assert.ok(!html.includes("\\u2028") && !html.includes("\\u2029"), lang + ": leaked LS/PS");
+          assert.ok(html.includes("&lt;/ScRiPt&gt;&lt;!--comment--&gt;"));
+          if (lang === "es") {{
+            assert.ok(html.includes('<span lang="en">Made with AI</span>'));
+          }}
+        }}
+
+        // Direct renderer fails closed on malformed/missing localized fields
+        const badMissingTitle = cloneValid();
+        badMissingTitle.entries[0].en.title = "";
+        assert.throws(() => H.renderBookChapterCompanionSection(badMissingTitle, "en"), /missing\\/empty/i);
+        const badMissingTags = cloneValid();
+        badMissingTags.entries[0].es.focus_tags = "not-an-array";
+        assert.throws(() => H.renderBookChapterCompanionSection(badMissingTags, "es"), /focus_tags/i);
+        const badTagElement = cloneValid();
+        badTagElement.entries[0].en.focus_tags[1] = 12345;
+        assert.throws(() => H.renderBookChapterCompanionSection(badTagElement, "en"), /focus_tags/i);
+
+        // Validator rejects raw angle brackets, script-closing, comments, javascript:/vbscript:/data:text/html & handlers
+        const hostilePayloads = [
+          "<script>alert(1)</script>",
+          "</script><script>alert(1)</script>",
+          "<!-- hidden comment -->",
+          "<img src=x>",
+          "<svg onload=alert(1)>",
+          "javascript:alert(1)",
+          "vbscript:msgbox(1)",
+          "data:text/html,<b>hi</b>",
+          "click onclick=alert(1)",
+          "line\\u2028break",
+          "para\\u2029break",
+        ];
+        for (const bad of hostilePayloads) {{
+          const m = cloneValid();
+          m.entries[0].en.spoiler_free_hook = "Clean intro " + bad;
+          assert.throws(() => H.validateChapterGuideData(m), "Validator failed to reject: " + bad);
+        }}
+
+        // Extractor fails closed on injected comment, javascript:, or missing aria-live
+        const cleanHtml = H.renderBookChapterCompanionSection(cloneValid(), "en");
+        assert.throws(() => H.extractBookChapterCompanion(cleanHtml.replace("</ol>", "<!-- x --></ol>")), /comment/i);
+        assert.throws(() => H.extractBookChapterCompanion(cleanHtml.replace("</ol>", "javascript:void(0)</ol>")), /URI/i);
+        assert.throws(() => H.extractBookChapterCompanion(cleanHtml.replace('aria-live="polite"', '')), /status region/i);
+        console.log("CHAPTER_XSS_ESCAPING_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", xss_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"XSS hardening probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("CHAPTER_XSS_ESCAPING_HARDENING_OK", proc.stdout)
+
+    def test_08_prototype_pollution_storage_resilience_and_url_fallback(self) -> None:
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+        resilience_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const mod = require({self.src_js_path!r});
+
+        // A. Build-time parser, validator & renderer reject prototype-pollution & unknown keys
+        const buildSrc = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = buildSrc.indexOf("function safeJsonForScript(");
+        const end = buildSrc.indexOf("function build()");
+        const helperCode = buildSrc.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", "ORIGIN", helperCode + `
+          return {{
+            parseChapterGuideJsonSafe,
+            validateChapterGuideData,
+            renderBookChapterCompanionSection,
+          }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl, "https://goalworld.fun");
+
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+        const protoKeys = [
+          "__proto__", "__PROTO__", "constructor", "Constructor", "prototype",
+          "hasOwnProperty", "toString", "valueOf", "isPrototypeOf"
+        ];
+        for (const key of protoKeys) {{
+          assert.throws(() => H.parseChapterGuideJsonSafe(JSON.stringify({{ [key]: {{ pwn: 1 }} }})), /prototype/i);
+          const badAct = cloneValid();
+          badAct.acts[1].id = key;
+          assert.throws(() => H.validateChapterGuideData(badAct));
+          assert.throws(() => H.renderBookChapterCompanionSection(badAct, "en"));
+          const badEntry = cloneValid();
+          badEntry.entries[0].id = key;
+          assert.throws(() => H.validateChapterGuideData(badEntry));
+          assert.throws(() => H.renderBookChapterCompanionSection(badEntry, "en"));
+        }}
+        assert.equal(({{}}).pwn, undefined);
+
+        // B. Client-side key allowlists, corrupted/oversized/wrong-type/polluted storage parsing
+        for (const key of protoKeys) {{
+          assert.equal(mod.isSafeKey(key), false, "isSafeKey accepted: " + key);
+          assert.equal(mod.isCanonicalChapterId(key), false, "isCanonicalChapterId accepted: " + key);
+          assert.equal(mod.normalizeAct(key), "all");
+        }}
+        for (const badPayload of [
+          "",
+          "   ",
+          "not-json",
+          "{{bad",
+          "null",
+          "true",
+          "123",
+          '"ch-01"',
+          '{{"ch-01":true}}',
+          '{{"__proto__":{{"polluted":true}}}}',
+          '[{{"__proto__":{{"polluted":true}}}}]',
+          "[" + '"ch-01",'.repeat(500) + '"ch-02"]',
+          "x".repeat(50000),
+          null,
+          undefined,
+          42,
+          {{}},
+          Object.create(null),
+        ]) {{
+          const s = mod.parseStoredBookmarks(badPayload);
+          assert.equal(s.size, 0, "Corrupted/oversized payload should yield empty Set: " + typeof badPayload);
+        }}
+        assert.equal(({{}}).polluted, undefined);
+
+        // Mixed valid + case-variant proto keys + unknown IDs -> only canonical IDs in canonical order
+        const sanitized = mod.parseStoredBookmarks(
+          JSON.stringify(["epilogue", "__PROTO__", "Constructor", "hasOwnProperty", "toString", "valueOf", "ch-99", "ch-00", "ch-05", 123, null, "ch-02", "ch-05"])
+        );
+        assert.deepEqual(Array.from(sanitized), ["ch-02", "ch-05", "epilogue"]);
+
+        // C. URL query/hash act filter & chapter anchor parsing + hostile fallback to "all"
+        const allowed = new Set(["all", "act-1", "act-2", "act-3", "epilogue"]);
+        assert.equal(mod.parseUrlActFilter("?act=act-2", "", allowed).act, "act-2");
+        assert.equal(mod.parseUrlActFilter("?chapter-act=epilogue", "", allowed).act, "epilogue");
+        assert.equal(mod.parseUrlActFilter("?chapter-filter=act-1", "", allowed).act, "act-1");
+        assert.equal(mod.parseUrlActFilter("", "#act=act-3", allowed).act, "act-3");
+        assert.equal(mod.parseUrlActFilter("", "#chapter-companion?act=act-2", allowed).act, "act-2");
+        assert.equal(mod.parseUrlActFilter("", "#companion-ch-09", allowed).chapterAnchorId, "ch-09");
+        assert.equal(mod.parseUrlActFilter("", "#companion-epilogue", allowed).chapterAnchorId, "epilogue");
+        assert.equal(mod.parseUrlActFilter("", "#companion-__proto__", allowed).chapterAnchorId, "");
+        assert.equal(mod.parseUrlActFilter("", "#companion-ch-99", allowed).chapterAnchorId, "");
+
+        const hostileUrls = [
+          ["?act=__proto__", ""],
+          ["?act=constructor", ""],
+          ["?act=prototype", ""],
+          ["?act=hasOwnProperty", ""],
+          ["?act=toString", ""],
+          ["?act=valueOf", ""],
+          ["?act=<script>alert(1)</script>", ""],
+          ["?act=unknown-act", ""],
+          ["?chapter-act=%E0%A4%A", ""],
+          ["", "#act=__proto__"],
+          ["", "#chapter-companion?chapter-filter=constructor"],
+          ["?act=" + "a".repeat(2000), ""],
+        ];
+        for (const [sStr, hStr] of hostileUrls) {{
+          const res = mod.parseUrlActFilter(sStr, hStr, allowed);
+          assert.equal(res.act, "all", "Hostile URL did not fall back to all: " + sStr + hStr);
+          assert.equal(res.valid, false);
+        }}
+
+        // Dollar-sign replacement safety in status and aria templates
+        const dollarStatus = mod.formatStatusText({{
+          lang: "en",
+          visible: 5,
+          total: 16,
+          bookmarked: 1,
+          act: "act-1",
+          actLabel: "$$ $& $' Act I",
+          bookmarkedOnly: false
+        }});
+        assert.ok(dollarStatus.includes("($$ $& $' Act I)"));
+        const dollarAria = mod.formatBookmarkAria("Bookmark {{label}}: {{title}}", "Chapter 1", "$$ $& $' Title");
+        assert.equal(dollarAria, "Bookmark Chapter 1: $$ $& $' Title");
+
+        // D. DOM harness testing disabled storage (SecurityError on getter), QuotaExceededError,
+        //    removeItem fallback, storage-event non-wiping, URL hydration & chapter anchor reveal
+        function makeEl(attrs, text, tagName) {{
+          const map = Object.assign({{}}, attrs || {{}});
+          const dataset = {{}};
+          for (const [k, v] of Object.entries(map)) {{
+            if (k.startsWith("data-")) {{
+              const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+              dataset[camel] = v;
+            }}
+          }}
+          const listeners = {{}};
+          const classes = new Set();
+          const children = [];
+          return {{
+            tagName: tagName || "DIV",
+            dataset,
+            hidden: map.hidden === "true",
+            disabled: map.disabled === "true",
+            textContent: text || "",
+            focused: false,
+            children,
+            classList: {{
+              add: (c) => classes.add(c),
+              toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+              contains: (c) => classes.has(c)
+            }},
+            getAttribute: (k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null),
+            setAttribute: (k, v) => {{ map[k] = String(v); }},
+            removeAttribute: (k) => {{ delete map[k]; }},
+            addEventListener: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+            dispatch: (ev, payload) => {{ (listeners[ev] || []).forEach((fn) => fn(payload || {{ preventDefault() {{}} }})); }},
+            focus: function () {{ this.focused = true; }},
+            querySelector: (sel) => children.find((c) => c._match === sel) || null
+          }};
+        }}
+
+        function buildDom(lang) {{
+          const actBtns = [
+            makeEl({{ "data-chapter-act": "all", "data-chapter-act-label": "All 16", "aria-pressed": "true" }}, "All 16", "BUTTON"),
+            makeEl({{ "data-chapter-act": "act-1", "data-chapter-act-label": "Act I", "aria-pressed": "false" }}, "Act I", "BUTTON"),
+            makeEl({{ "data-chapter-act": "epilogue", "data-chapter-act-label": "Epilogue", "aria-pressed": "false" }}, "Epilogue", "BUTTON")
+          ];
+          const cards = [
+            makeEl({{ "data-chapter-id": "ch-01", "data-chapter-act": "act-1" }}, "Ch 1", "LI"),
+            makeEl({{ "data-chapter-id": "ch-02", "data-chapter-act": "act-1" }}, "Ch 2", "LI"),
+            makeEl({{ "data-chapter-id": "epilogue", "data-chapter-act": "epilogue" }}, "Ep", "LI")
+          ];
+          const bkBtns = ["ch-01", "ch-02", "epilogue"].map((cid) => {{
+            const b = makeEl({{
+              "data-chapter-bookmark": cid,
+              "data-chapter-label": cid,
+              "data-chapter-title": "Title " + cid,
+              "aria-pressed": "false"
+            }}, "", "BUTTON");
+            return b;
+          }});
+          const bkOnlyBtn = makeEl({{ "data-chapter-bookmarked-only": "", "data-bookmarks-only-label": "Bookmarked only", "aria-pressed": "false" }}, "Bookmarked only", "BUTTON");
+          const bkCount = makeEl({{ "data-chapter-bookmark-count": "" }}, "0", "SPAN");
+          const clearBtn = makeEl({{ "data-chapter-clear-bookmarks": "", disabled: "true" }}, "Clear", "BUTTON");
+          const statusEl = makeEl({{ "data-chapter-status": "" }}, "", "P");
+          const emptyEl = makeEl({{ "data-chapter-empty": "", hidden: "true" }}, "", "P");
+          const sec = makeEl({{ "data-chapter-companion": "v7.1", "data-chapter-lang": lang }}, "", "SECTION");
+          sec.querySelectorAll = (sel) => {{
+            if (sel === "[data-chapter-act]") return actBtns.concat(cards);
+            if (sel === "[data-chapter-id]") return cards;
+            if (sel === "[data-chapter-bookmark]") return bkBtns;
+            return [];
+          }};
+          sec.querySelector = (sel) => ({{
+            "[data-chapter-bookmarked-only]": bkOnlyBtn,
+            "[data-chapter-bookmark-count]": bkCount,
+            "[data-chapter-clear-bookmarks]": clearBtn,
+            "[data-chapter-status]": statusEl,
+            "[data-chapter-empty]": emptyEl
+          }}[sel] || null);
+          return {{ sec, actBtns, cards, bkBtns, bkOnlyBtn, bkCount, clearBtn, statusEl, emptyEl }};
+        }}
+
+        // 1) Restricted Proxy storage throwing SecurityError even on .getItem property access
+        const restrictedStorage = Object.defineProperties({{}}, {{
+          getItem: {{ get() {{ throw new Error("SecurityError: storage disabled"); }} }},
+          setItem: {{ get() {{ throw new Error("SecurityError: storage disabled"); }} }},
+          removeItem: {{ get() {{ throw new Error("SecurityError: storage disabled"); }} }}
+        }});
+        const d1 = buildDom("en");
+        const c1 = mod.mountChapterGuide(d1.sec, {{ storage: restrictedStorage, location: {{ search: "?act=__proto__", hash: "" }} }});
+        assert.equal(c1.getActiveAct(), "all");
+        assert.equal(d1.cards.filter((c) => !c.hidden).length, 3);
+        assert.equal(c1.toggleBookmark("ch-01"), true);
+        assert.deepEqual(c1.getBookmarks(), ["ch-01"]);
+
+        // 2) QuotaExceededError on setItem + removeItem throwing falls back to setItem("[]") when available
+        let storedVal = null;
+        const removeFailingStorage = {{
+          getItem: () => storedVal,
+          setItem: (_k, v) => {{ storedVal = v; }},
+          removeItem: () => {{ throw new Error("SecurityError: removeItem blocked"); }}
+        }};
+        const d2 = buildDom("en");
+        const c2 = mod.mountChapterGuide(d2.sec, {{ storage: removeFailingStorage, location: {{ search: "?act=act-1", hash: "" }} }});
+        assert.equal(c2.getActiveAct(), "act-1");
+        assert.equal(d2.cards[2].hidden, true);
+        c2.toggleBookmark("ch-01");
+        assert.equal(storedVal, '["ch-01"]');
+        c2.clearBookmarks();
+        assert.equal(storedVal, "[]");
+        assert.deepEqual(c2.getBookmarks(), []);
+
+        // 3) URL anchor #companion-epilogue clears incompatible act filter AND bookmarkedOnly filter
+        c2.setAct("act-1");
+        c2.toggleBookmark("ch-01");
+        c2.setBookmarkedOnly(true);
+        assert.equal(d2.cards[2].hidden, true);
+        c2.applyUrlFilter("", "#companion-epilogue");
+        assert.equal(c2.getActiveAct(), "all");
+        assert.equal(c2.isBookmarkedOnly(), false);
+        assert.equal(d2.cards[2].hidden, false);
+
+        // 4) QuotaExceededError never breaks UI state
+        const quotaStorage = {{
+          getItem: () => "CORRUPTED{{{{" ,
+          setItem: () => {{ const e = new Error("Quota exceeded"); e.name = "QuotaExceededError"; throw e; }},
+          removeItem: () => {{ throw new Error("QuotaExceededError"); }}
+        }};
+        const d3 = buildDom("es");
+        const c3 = mod.mountChapterGuide(d3.sec, {{ storage: quotaStorage, location: {{ search: "?act=invalid", hash: "" }} }});
+        assert.equal(c3.getActiveAct(), "all");
+        assert.deepEqual(c3.getBookmarks(), []);
+        c3.toggleBookmark("epilogue");
+        assert.deepEqual(c3.getBookmarks(), ["epilogue"]);
+        assert.equal(d3.bkBtns[2].getAttribute("aria-pressed"), "true");
+        assert.equal(d3.bkCount.textContent, "1");
+        assert.equal(d3.bkOnlyBtn.getAttribute("aria-label"), "Bookmarked only (1)");
+
+        // 5) Real window.localStorage throwing SecurityError on getter (opts.storage omitted)
+        const prevWindow = globalThis.window;
+        try {{
+          const winListeners = {{}};
+          const blockedWin = {{
+            location: {{ search: "?act=constructor", hash: "" }},
+            addEventListener: (ev, fn) => {{ (winListeners[ev] = winListeners[ev] || []).push(fn); }}
+          }};
+          Object.defineProperty(blockedWin, "localStorage", {{
+            get() {{ const e = new Error("Access denied"); e.name = "SecurityError"; throw e; }}
+          }});
+          globalThis.window = blockedWin;
+          const d4 = buildDom("en");
+          const c4 = mod.mountChapterGuide(d4.sec);
+          assert.equal(c4.getActiveAct(), "all");
+          assert.deepEqual(c4.getBookmarks(), []);
+          assert.equal(c4.toggleBookmark("ch-01"), true);
+          assert.deepEqual(c4.getBookmarks(), ["ch-01"]);
+          assert.equal((winListeners["storage"] || []).length, 0, "storage listener must not attach when localStorage is blocked");
+
+          // 6) Cross-tab storage event throwing SecurityError must NOT wipe in-memory bookmarks
+          let failLater = false;
+          const flakyListeners = {{}};
+          const flakyWin = {{
+            location: {{ search: "", hash: "" }},
+            localStorage: {{
+              getItem: () => {{ if (failLater) throw new Error("SecurityError"); return '["ch-01"]'; }},
+              setItem: () => {{}},
+              removeItem: () => {{}}
+            }},
+            addEventListener: (ev, fn) => {{ (flakyListeners[ev] = flakyListeners[ev] || []).push(fn); }}
+          }};
+          globalThis.window = flakyWin;
+          const d5 = buildDom("en");
+          const c5 = mod.mountChapterGuide(d5.sec);
+          assert.deepEqual(c5.getBookmarks(), ["ch-01"]);
+          failLater = true;
+          (flakyListeners["storage"] || []).forEach((fn) => fn({{ key: mod.STORAGE_KEY }}));
+          assert.deepEqual(c5.getBookmarks(), ["ch-01"]);
+        }} finally {{
+          if (prevWindow === undefined) {{
+            delete globalThis.window;
+          }} else {{
+            globalThis.window = prevWindow;
+          }}
+        }}
+
+        console.log("CHAPTER_PROTO_STORAGE_URL_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", resilience_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Resilience probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("CHAPTER_PROTO_STORAGE_URL_HARDENING_OK", proc.stdout)
+
+    def test_09_strict_en_es_parity_and_canon_v7_1_copy_guardrails(self) -> None:
+        # 1. Exact 15 chapters + epilogue = 16 entries parity across JSON, dist/book.html, and dist/es/book.html
+        self.assertEqual(16, len(self.en_doc.cards))
+        self.assertEqual(16, len(self.es_doc.cards))
+        self.assertEqual([c["chapter_id"] for c in self.en_doc.cards], [c["chapter_id"] for c in self.es_doc.cards])
+        self.assertEqual([c["act"] for c in self.en_doc.cards], [c["act"] for c in self.es_doc.cards])
+        self.assertEqual([c["kind"] for c in self.en_doc.cards], [c["kind"] for c in self.es_doc.cards])
+        self.assertEqual([c["number"] for c in self.en_doc.cards], [c["number"] for c in self.es_doc.cards])
+        self.assertEqual(
+            [b.get("data-chapter-act") for b in self.en_doc.act_buttons],
+            [b.get("data-chapter-act") for b in self.es_doc.act_buttons],
+        )
+        for idx, entry in enumerate(self.data["entries"]):
+            expected_en_lbl = "Epilogue" if idx == 15 else f"Chapter {idx + 1}"
+            expected_es_lbl = "Epílogo" if idx == 15 else f"Capítulo {idx + 1}"
+            self.assertEqual(expected_en_lbl, entry["en"]["label"])
+            self.assertEqual(expected_es_lbl, entry["es"]["label"])
+            self.assertEqual(len(self.en_doc.cards[idx]["focus_tags"]), len(self.es_doc.cards[idx]["focus_tags"]))
+
+        # 2. Verify build.mjs validator rejects mismatched chapter labels, Kora partner negation,
+        #    Spanish spoilers, exact dates, stores, crypto/investment & AI voice
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+        canon_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("function build()");
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", "ORIGIN", helperCode + `
+          return {{ validateChapterGuideData }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl, "https://goalworld.fun");
+
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+        const canonMutations = [
+          ["wrong-en-chapter-label", (d) => {{ d.entries[0].en.label = "Chapter 2"; }}],
+          ["wrong-es-chapter-label", (d) => {{ d.entries[14].es.label = "Capítulo 14"; }}],
+          ["wrong-epilogue-label", (d) => {{ d.entries[15].en.label = "Chapter 16"; }}],
+          ["act-key-order-drift", (d) => {{ d.acts[1] = {{ en: d.acts[1].en, id: d.acts[1].id, es: d.acts[1].es }}; }}],
+          ["kora-not-partner-en", (d) => {{ d.entries[4].en.spoiler_free_hook += " Kora Vega is not Mileo's partner."; }}],
+          ["kora-not-partner-es", (d) => {{ d.entries[4].es.spoiler_free_hook += " Kora Vega no es pareja de Mileo."; }}],
+          ["kora-chen", (d) => {{ d.entries[1].en.spoiler_free_hook += " Kora Chen arrives."; }}],
+          ["es-spoiler-architect", (d) => {{ d.entries[15].es.spoiler_free_hook += " El Arquitecto actúa como puente silencioso."; }}],
+          ["es-exact-date", (d) => {{ d.entries[15].es.spoiler_free_hook += " Estreno el 8 de febrero de 2027."; }}],
+          ["q1-2027", (d) => {{ d.section.en.lead += " Coming Q1 2027."; }}],
+          ["store-mercadolibre", (d) => {{ d.section.es.lead += " Disponible en Mercado Libre."; }}],
+          ["mainnet-leak", (d) => {{ d.section.en.craftDisclosure += " Minted on mainnet."; }}],
+          ["devnet-leak-literary", (d) => {{ d.section.en.craftDisclosure += " Runs on Solana Devnet."; }}],
+          ["ai-voice-es", (d) => {{ d.section.es.craftDisclosure += " Incluye voz generada por IA."; }}],
+          ["missing-made-with-ai-en", (d) => {{ d.section.en.craftDisclosure = d.section.en.craftDisclosure.replace(/Made with AI/g, "studio visuals"); }}],
+          ["missing-made-with-ai-es", (d) => {{ d.section.es.craftDisclosure = d.section.es.craftDisclosure.replace(/Made with AI/g, "visuales de estudio"); }}],
+        ];
+        for (const [label, mutate] of canonMutations) {{
+          const m = cloneValid();
+          mutate(m);
+          assert.throws(() => H.validateChapterGuideData(m), "Failed to reject canon violation: " + label);
+        }}
+        console.log("CHAPTER_CANON_PARITY_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", canon_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Canon/parity probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("CHAPTER_CANON_PARITY_HARDENING_OK", proc.stdout)
+
+    def test_10_keyboard_screen_reader_a11y_no_js_and_print_hardening(self) -> None:
+        # 1. No-JS static HTML: no hardcoded negative tabindex on act filter buttons, all 16 cards visible,
+        #    and dynamic aria-label initialized on bookmarked-only button
+        for lang, doc in (("en", self.en_doc), ("es", self.es_doc)):
+            for btn in doc.act_buttons:
+                self.assertNotIn("tabindex", btn, f"{lang}: act button must not hardcode static tabindex before JS mounts")
+            self.assertIn("(0)", doc.bookmarked_only_buttons[0].get("aria-label", ""))
+            self.assertTrue(all(not c["hidden"] for c in doc.cards), f"{lang}: all 16 cards must be visible without JS")
+
+        # 2. Full keyboard & focus management verification in chapter-guide.js
+        a11y_probe = f"""
+        const assert = require("node:assert/strict");
+        const mod = require({self.src_js_path!r});
+
+        function makeEl(attrs, text, tagName) {{
+          const map = Object.assign({{}}, attrs || {{}});
+          const dataset = {{}};
+          for (const [k, v] of Object.entries(map)) {{
+            if (k.startsWith("data-")) {{
+              const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+              dataset[camel] = v;
+            }}
+          }}
+          const listeners = {{}};
+          const classes = new Set();
+          return {{
+            tagName: tagName || "DIV",
+            dataset,
+            hidden: map.hidden === "true",
+            disabled: map.disabled === "true",
+            textContent: text || "",
+            focused: false,
+            classList: {{
+              add: (c) => classes.add(c),
+              toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+              contains: (c) => classes.has(c)
+            }},
+            getAttribute: (k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null),
+            setAttribute: (k, v) => {{ map[k] = String(v); }},
+            removeAttribute: (k) => {{ delete map[k]; }},
+            addEventListener: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+            dispatch: (ev, payload) => {{ (listeners[ev] || []).forEach((fn) => fn(payload || {{ preventDefault() {{}} }})); }},
+            focus: function () {{ this.focused = true; }},
+            querySelector: () => null
+          }};
+        }}
+
+        const actBtns = [
+          makeEl({{ "data-chapter-act": "all", "data-chapter-act-label": "All 16", "aria-pressed": "true" }}, "All 16", "BUTTON"),
+          makeEl({{ "data-chapter-act": "act-1", "data-chapter-act-label": "Act I", "aria-pressed": "false" }}, "Act I", "BUTTON"),
+          makeEl({{ "data-chapter-act": "act-2", "data-chapter-act-label": "Act II", "aria-pressed": "false" }}, "Act II", "BUTTON"),
+          makeEl({{ "data-chapter-act": "epilogue", "data-chapter-act-label": "Epilogue", "aria-pressed": "false" }}, "Epilogue", "BUTTON")
+        ];
+        const cards = [
+          makeEl({{ "data-chapter-id": "ch-01", "data-chapter-act": "act-1" }}, "Ch 1", "LI"),
+          makeEl({{ "data-chapter-id": "ch-06", "data-chapter-act": "act-2" }}, "Ch 6", "LI"),
+          makeEl({{ "data-chapter-id": "epilogue", "data-chapter-act": "epilogue" }}, "Ep", "LI")
+        ];
+        const bkBtns = ["ch-01", "ch-06", "epilogue"].map((cid) =>
+          makeEl({{ "data-chapter-bookmark": cid, "data-chapter-label": cid, "data-chapter-title": cid, "aria-pressed": "false" }}, "", "BUTTON")
+        );
+        const bkOnlyBtn = makeEl({{ "data-chapter-bookmarked-only": "", "data-bookmarks-only-label": "Bookmarked only", "aria-pressed": "false" }}, "Bookmarked only", "BUTTON");
+        const bkCount = makeEl({{ "data-chapter-bookmark-count": "" }}, "0", "SPAN");
+        const clearBtn = makeEl({{ "data-chapter-clear-bookmarks": "", disabled: "true" }}, "Clear", "BUTTON");
+        const statusEl = makeEl({{ "data-chapter-status": "" }}, "", "P");
+        const emptyEl = makeEl({{ "data-chapter-empty": "", hidden: "true" }}, "", "P");
+        const sec = makeEl({{ "data-chapter-companion": "v7.1", "data-chapter-lang": "en" }}, "", "SECTION");
+        sec.querySelectorAll = (sel) => {{
+          if (sel === "[data-chapter-act]") return actBtns.concat(cards);
+          if (sel === "[data-chapter-id]") return cards;
+          if (sel === "[data-chapter-bookmark]") return bkBtns;
+          return [];
+        }};
+        sec.querySelector = (sel) => ({{
+          "[data-chapter-bookmarked-only]": bkOnlyBtn,
+          "[data-chapter-bookmark-count]": bkCount,
+          "[data-chapter-clear-bookmarks]": clearBtn,
+          "[data-chapter-status]": statusEl,
+          "[data-chapter-empty]": emptyEl
+        }}[sel] || null);
+
+        const ctrl = mod.mountChapterGuide(sec, {{ storage: null, location: {{ search: "", hash: "" }} }});
+
+        // Progressive roving tabindex initialized on mount
+        assert.deepEqual(actBtns.map((b) => b.getAttribute("tabindex")), ["0", "-1", "-1", "-1"]);
+
+        // ArrowRight moves roving tabindex & focus without prematurely activating
+        actBtns[0].dispatch("keydown", {{ key: "ArrowRight", preventDefault() {{}} }});
+        assert.deepEqual(actBtns.map((b) => b.getAttribute("tabindex")), ["-1", "0", "-1", "-1"]);
+        assert.equal(actBtns[1].focused, true);
+        assert.equal(ctrl.getActiveAct(), "all");
+
+        // Enter activates focused button
+        actBtns[1].dispatch("keydown", {{ key: "Enter", preventDefault() {{}} }});
+        assert.equal(ctrl.getActiveAct(), "act-1");
+        assert.equal(actBtns[1].getAttribute("aria-pressed"), "true");
+        assert.equal(cards[0].hidden, false);
+        assert.equal(cards[1].hidden, true);
+
+        // End jumps to final act button; Space activates it
+        actBtns[1].dispatch("keydown", {{ key: "End", preventDefault() {{}} }});
+        assert.deepEqual(actBtns.map((b) => b.getAttribute("tabindex")), ["-1", "-1", "-1", "0"]);
+        assert.equal(actBtns[3].focused, true);
+        actBtns[3].dispatch("keydown", {{ key: " ", preventDefault() {{}} }});
+        assert.equal(ctrl.getActiveAct(), "epilogue");
+        assert.equal(cards[2].hidden, false);
+        assert.equal(cards[0].hidden, true);
+
+        // Home jumps back to All 16; ArrowLeft wraps to Epilogue
+        actBtns[3].dispatch("keydown", {{ key: "Home", preventDefault() {{}} }});
+        assert.equal(actBtns[0].getAttribute("tabindex"), "0");
+        actBtns[0].dispatch("keydown", {{ key: "ArrowLeft", preventDefault() {{}} }});
+        assert.equal(actBtns[3].getAttribute("tabindex"), "0");
+
+        // Escape on bookmarkedOnlyBtn resets active act + bookmarkedOnly and focuses All 16
+        actBtns[0].focused = false;
+        ctrl.setBookmarkedOnly(true);
+        bkOnlyBtn.dispatch("keydown", {{ key: "Escape", preventDefault() {{}} }});
+        assert.equal(ctrl.getActiveAct(), "all");
+        assert.equal(ctrl.isBookmarkedOnly(), false);
+        assert.equal(actBtns[0].focused, true);
+
+        // Clearing bookmarks moves focus away from newly disabled Clear button to Bookmarked only button
+        bkOnlyBtn.focused = false;
+        bkBtns[0].dispatch("click");
+        assert.equal(clearBtn.disabled, false);
+        assert.equal(bkOnlyBtn.getAttribute("aria-label"), "Bookmarked only (1)");
+        clearBtn.dispatch("click");
+        assert.equal(clearBtn.disabled, true);
+        assert.equal(bkOnlyBtn.focused, true);
+        assert.equal(bkOnlyBtn.getAttribute("aria-label"), "Bookmarked only (0)");
+
+        console.log("CHAPTER_A11Y_KEYBOARD_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", a11y_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"A11y/keyboard probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("CHAPTER_A11Y_KEYBOARD_HARDENING_OK", proc.stdout)
+
+        # 3. Verify @media print block explicitly forces hidden chapter cards visible and hides all interactive controls
+        with open(os.path.join(DIST_DIR, "assets", "css", "print-dossier.css"), encoding="utf-8") as fh:
+            print_css = fh.read()
+        self.assertRegex(
+            print_css,
+            r"\.chapter-card\[hidden\],\s*\[data-chapter-id\]\[hidden\][\s\S]*?display:\s*block\s*!important;[\s\S]*?visibility:\s*visible\s*!important;",
+        )
+        self.assertRegex(
+            print_css,
+            r"\.chapter-companion-controls,[\s\S]*?\.chapter-bookmark-btn,[\s\S]*?\[data-chapter-bookmark\],[\s\S]*?\.chapter-companion-empty,[\s\S]*?\[data-chapter-empty\][\s\S]*?display:\s*none\s*!important;",
+        )
 
 
 if __name__ == "__main__":
