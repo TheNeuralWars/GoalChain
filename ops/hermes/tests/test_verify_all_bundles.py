@@ -53,9 +53,9 @@ class TestVerifyAllBundles(unittest.TestCase):
         self.assertEqual([b["merge_order"] for b in bundles], [1, 2, 3, 4])
 
         by_branch = {b["branch"]: b for b in bundles}
-        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "5a49ed19")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "50111d0c")
-        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "70303611")
+        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "23affdd4")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "3a4d00a8")
+        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "79680f8a")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
         gc_core = next(
             c for c in by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["checks"]
@@ -63,6 +63,7 @@ class TestVerifyAllBundles(unittest.TestCase):
         )
         self.assertIn("goalchain-sdk/tests/seasonSnapshot.test.mjs", gc_core["argv"])
         self.assertIn("goalchain-sdk/tests/questDagVerifier.test.mjs", gc_core["argv"])
+        self.assertIn("goalchain-sdk/tests/auditChainVerifier.test.mjs", gc_core["argv"])
         gc_extended = next(
             c for c in by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["checks"]
             if c["id"] == "tests-goalchain-extended"

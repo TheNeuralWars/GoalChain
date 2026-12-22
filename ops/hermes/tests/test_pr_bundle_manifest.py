@@ -89,19 +89,19 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 611)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 632)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
-        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "5a49ed19")
-        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "50111d0c")
-        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "70303611")
+        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "23affdd4")
+        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "3a4d00a8")
+        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "79680f8a")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
-        self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 256)
-        self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 167)
-        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 129)
+        self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 263)
+        self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 176)
+        self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 134)
         self.assertEqual(pr_by_id["peer-qa-relay"]["test_counts"]["total"], 59)
-        for sha in ("5a49ed19", "50111d0c", "70303611"):
+        for sha in ("23affdd4", "3a4d00a8", "79680f8a"):
             self.assertIn(sha, markdown)
         site_suites = {s["file"]: s["count"] for s in pr_by_id["goalworld-site"]["test_counts"]["suites"]}
         film_suites = {s["file"]: s["count"] for s in pr_by_id["film-pipeline"]["test_counts"]["suites"]}
@@ -109,21 +109,27 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_universe_canon_explorer.py"], 9)
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_book_roadmap_and_quotes.py"], 6)
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_press_pack_export_and_print_css.py"], 9)
+        self.assertEqual(site_suites["goalworld_site/tools/tests/test_book_faq_and_jsonld.py"], 7)
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_festival_bundle.py"], 13)
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_trailer_pack.py"], 11)
         self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_caption_sync.py"], 13)
+        self.assertEqual(film_suites["tools/neural_wars_pipeline/tests/test_audio_spec.py"], 9)
         self.assertEqual(gc_suites["goalchain-sdk/tests/seasonSnapshot.test.mjs"], 5)
         self.assertEqual(gc_suites["goalchain-sdk/tests/questDagVerifier.test.mjs"], 9)
+        self.assertEqual(gc_suites["goalchain-sdk/tests/auditChainVerifier.test.mjs"], 5)
         self.assertEqual(gc_suites["tests/test_goalchain_leaderboard_verifier.mjs"], 11)
         for recent_suite in (
             "goalworld_site/tools/tests/test_universe_canon_explorer.py",
             "goalworld_site/tools/tests/test_book_roadmap_and_quotes.py",
             "goalworld_site/tools/tests/test_press_pack_export_and_print_css.py",
+            "goalworld_site/tools/tests/test_book_faq_and_jsonld.py",
             "tools/neural_wars_pipeline/tests/test_festival_bundle.py",
             "tools/neural_wars_pipeline/tests/test_trailer_pack.py",
             "tools/neural_wars_pipeline/tests/test_caption_sync.py",
+            "tools/neural_wars_pipeline/tests/test_audio_spec.py",
             "goalchain-sdk/tests/seasonSnapshot.test.mjs",
             "goalchain-sdk/tests/questDagVerifier.test.mjs",
+            "goalchain-sdk/tests/auditChainVerifier.test.mjs",
             "tests/test_goalchain_leaderboard_verifier.mjs",
         ):
             self.assertIn(recent_suite, markdown)
