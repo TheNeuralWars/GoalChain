@@ -100,6 +100,9 @@
   .gw-toast,
   .lore-drawer,
   [data-lore-drawer],
+  .depth-callout,
+  [data-depth-callout],
+  .lore-hint-inline,
   [role="dialog"],
   [aria-modal="true"],
   .modal,
@@ -107,10 +110,22 @@
   input,
   textarea,
   select,
-  button,
+  button:not(.lore-trigger),
   video,
   audio {
     display: none !important;
+  }
+
+  /* Preserve inline canon entity triggers inside Chapter 1 prose as plain readable text */
+  button.lore-trigger {
+    display: inline !important;
+    border: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    font: inherit !important;
+    color: #000000 !important;
+    text-decoration: none !important;
+    vertical-align: baseline !important;
   }
 
   /* ---- Print-only Canon v7.1 masthead & colophon ---- */
@@ -163,7 +178,7 @@
     margin-bottom: 0 !important;
   }
 
-  /* ---- Expand tabbed / collapsed editorial content for full printouts ---- */
+  /* ---- Expand tabbed / collapsed / scroll-revealed editorial content for full printouts ---- */
   [data-dossier-tabs] [role="tabpanel"][hidden],
   .expand-panel,
   #sample-more {
@@ -175,8 +190,18 @@
     visibility: visible !important;
   }
 
-  .expand-panel > div {
+  .expand-panel > div,
+  #sample-more > div {
+    display: block !important;
     overflow: visible !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  .reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    visibility: visible !important;
   }
 
   /* ---- Full-width paper layout & rhythm ---- */
@@ -210,7 +235,9 @@
   h3,
   h4,
   h5,
-  h6 {
+  h6,
+  summary,
+  .copy-box-head {
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif !important;
     color: #000000 !important;
     break-after: avoid;
@@ -341,7 +368,8 @@
   }
 
   .dossier-portrait .ai-pill,
-  .card-img .ai-pill {
+  .card-img .ai-pill,
+  .ai-pill {
     position: static !important;
     display: inline-block !important;
     margin-top: 3pt !important;
@@ -420,6 +448,11 @@
     width: auto !important;
   }
 
+  .card-img img {
+    max-height: 180pt !important;
+    width: auto !important;
+  }
+
   /* ---- Readable URL expansion without leaking hash or script junk ---- */
   a {
     color: #000000 !important;
@@ -446,10 +479,20 @@
   }
 
   a[href^="#"]::after,
+  main a[href^="#"]::after,
   a[href^="javascript:"]::after,
+  a[href^="javascript:" i]::after,
+  main a[href^="javascript:" i]::after,
   a[href^="data:"]::after,
+  a[href^="data:" i]::after,
+  main a[href^="data:" i]::after,
+  a[href^="vbscript:" i]::after,
+  a[href^="blob:" i]::after,
   a[href^="mailto:"]::after,
-  a.no-print-url::after {
+  a[href^="mailto:" i]::after,
+  a[href^="tel:" i]::after,
+  a.no-print-url::after,
+  main a.no-print-url::after {
     content: none !important;
   }
 }

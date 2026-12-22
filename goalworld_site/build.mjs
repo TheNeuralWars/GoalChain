@@ -114,18 +114,35 @@ function loadBookQuotes() {
   return mod.exports;
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function canonicalizeJson(value) {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error(`press-pack export: non-finite number encountered (${value})`);
+  }
   if (Array.isArray(value)) {
     return value.map((item) => canonicalizeJson(item));
   }
   if (value && typeof value === "object") {
-    const out = {};
-    for (const key of Object.keys(value).sort()) {
+    const out = Object.create(null);
+    const keys = Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const key of keys) {
+      if (FORBIDDEN_JSON_KEYS.has(key)) {
+        throw new Error(`press-pack export: forbidden prototype key "${key}"`);
+      }
       out[key] = canonicalizeJson(value[key]);
     }
     return out;
   }
   return value;
+}
+
+function serializeCanonicalJson(value) {
+  return (
+    JSON.stringify(canonicalizeJson(value), null, 2)
+      .replace(/\u2028/g, "\\u2028")
+      .replace(/\u2029/g, "\\u2029") + "\n"
+  );
 }
 
 function assertCanonPressSources(pressMeta, universeCanon, dossierSnippets) {
@@ -138,7 +155,11 @@ function assertCanonPressSources(pressMeta, universeCanon, dossierSnippets) {
   if (!dossierSnippets || dossierSnippets.canon_version !== "v7.1" || !dossierSnippets.entities) {
     throw new Error("press-pack export: invalid src/data/dossier-snippets.json (expected Canon v7.1)");
   }
-  if (pressMeta.book.chapters !== 15 || pressMeta.book.has_epilogue !== true) {
+  if (
+    pressMeta.book.chapters !== 15 ||
+    pressMeta.book.has_epilogue !== true ||
+    pressMeta.book.structure !== "15 chapters + epilogue"
+  ) {
     throw new Error("press-pack export: Canon v7.1 requires 15 chapters + epilogue");
   }
   if (
@@ -150,10 +171,20 @@ function assertCanonPressSources(pressMeta, universeCanon, dossierSnippets) {
   }
   if (
     !pressMeta.book.pricing ||
+    pressMeta.book.pricing.currency !== "USD" ||
     pressMeta.book.pricing.launch_week !== "$0.99" ||
     pressMeta.book.pricing.regular !== "$3.99"
   ) {
-    throw new Error("press-pack export: Canon v7.1 pricing mismatch (must be $0.99 / $3.99)");
+    throw new Error("press-pack export: Canon v7.1 pricing mismatch (must be USD $0.99 / $3.99)");
+  }
+  if (
+    !universeCanon.frequencies ||
+    !universeCanon.frequencies.control ||
+    universeCanon.frequencies.control.hz !== 432 ||
+    !universeCanon.frequencies.awakening ||
+    universeCanon.frequencies.awakening.hz !== 528
+  ) {
+    throw new Error("press-pack export: Canon v7.1 frequencies mismatch (expected 432 Hz / 528 Hz)");
   }
   if (pressMeta.ai_disclosure.visual_media_label !== "Made with AI") {
     throw new Error("press-pack export: visual media disclosure must be 'Made with AI'");
@@ -173,9 +204,25 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
   );
   const snippetEntities = dossierSnippets.entities || {};
 
-  const toAbsUrl = (pathOrUrl) => {
-    if (!pathOrUrl) return "";
-    return /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : `${ORIGIN}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
+  const toAbsUrl = (pathOrUrl, fieldLabel = "url") => {
+    if (typeof pathOrUrl !== "string" || !pathOrUrl.trim()) {
+      throw new Error(`press-pack export: empty URL for ${fieldLabel}`);
+    }
+    const raw = pathOrUrl.trim();
+    if (/[\u0000-\u001F\u007F\\]/.test(raw) || raw.includes("..")) {
+      throw new Error(`press-pack export: unsafe URL characters in ${fieldLabel}: ${raw}`);
+    }
+    if (raw.startsWith(`${ORIGIN}/`)) {
+      const rest = raw.slice(ORIGIN.length);
+      if (rest.includes("//")) {
+        throw new Error(`press-pack export: malformed path in ${fieldLabel}: ${raw}`);
+      }
+      return raw;
+    }
+    if (/^\/(?!\/)[a-zA-Z0-9._/-]+$/.test(raw)) {
+      return `${ORIGIN}${raw}`;
+    }
+    throw new Error(`press-pack export: URL for ${fieldLabel} must be same-origin https://goalworld.fun path (got ${raw})`);
   };
 
   const CHAR_SPECS = [
@@ -228,7 +275,7 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
       universeId: "sierra-catalano",
       pressName: "Sierra Catalano",
       snippetId: null,
-      fallbackFrequency: "528 Hz",
+      fallbackFrequency: "Unlinked · Quantum-Deaf",
       dossierAnchor: "sierra-catalano",
       enRelationship: "Commander of The Fractured; ally of Mileo Chen, Kora Vega, and Dr. Darius Thorne",
       es: {
@@ -250,7 +297,7 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
       universeId: "darius-thorne",
       pressName: "Dr. Darius Thorne",
       snippetId: null,
-      fallbackFrequency: "528 Hz",
+      fallbackFrequency: "Pavilion 9 · 528 Hz Research",
       dossierAnchor: "darius-thorne",
       enRelationship: "Pavilion 9 biophysicist allied with Commander Sierra Catalano and The Fractured",
       es: {
@@ -320,19 +367,22 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
       const pChar = pressCharByName.get(spec.pressName) || {};
       const sEnt = spec.snippetId ? snippetEntities[spec.snippetId] : null;
       const portraitPath = uEntry && uEntry.image ? uEntry.image : "/assets/img/keyframe-skybridge.webp";
-      const portraitUrl = toAbsUrl(portraitPath);
+      const portraitUrl = toAbsUrl(portraitPath, `canonCharacters[${spec.id}].portrait.url`);
       const dossierUrl = `${ORIGIN}/dossier.html#${spec.dossierAnchor}`;
       const frequency = sEnt && sEnt.frequency ? sEnt.frequency : spec.fallbackFrequency;
       const age = typeof pChar.age === "number" ? pChar.age : null;
       const canonId = uEntry && uEntry.canonId ? uEntry.canonId : spec.id.replace(/-/g, "_");
 
       if (lang === "es") {
-        const esFrequency =
-          frequency === "Outer Perimeter"
-            ? "Perímetro Exterior"
-            : frequency === "Unlinked · Sector 14"
-            ? "Sin vínculo · Sector 14"
-            : frequency;
+        const esFrequencyMap = {
+          "Outer Perimeter": "Perímetro Exterior",
+          "Unlinked · Sector 14": "Sin vínculo · Sector 14",
+          "Unlinked · Quantum-Deaf": "Sin vínculo · Sorda a la red cuántica",
+          "Pavilion 9 · 528 Hz Research": "Pabellón 9 · Investigación 528 Hz"
+        };
+        const esFrequency = Object.prototype.hasOwnProperty.call(esFrequencyMap, frequency)
+          ? esFrequencyMap[frequency]
+          : frequency;
         return {
           id: spec.id,
           canonId,
@@ -405,12 +455,13 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
   };
 
   const sharedAssets = {
-    logoSvg: pressMeta.assets.logo_svg,
-    logoPng: pressMeta.assets.logo_png,
-    heroNeoCitaniaJpg: pressMeta.assets.hero_neo_citania_jpg,
-    workingCoverJpg: pressMeta.assets.working_cover_jpg,
-    keyframeSeveringJpg: pressMeta.assets.keyframe_severing_jpg
+    logoSvg: toAbsUrl(pressMeta.assets.logo_svg, "assets.logoSvg"),
+    logoPng: toAbsUrl(pressMeta.assets.logo_png, "assets.logoPng"),
+    heroNeoCitaniaJpg: toAbsUrl(pressMeta.assets.hero_neo_citania_jpg, "assets.heroNeoCitaniaJpg"),
+    workingCoverJpg: toAbsUrl(pressMeta.assets.working_cover_jpg, "assets.workingCoverJpg"),
+    keyframeSeveringJpg: toAbsUrl(pressMeta.assets.keyframe_severing_jpg, "assets.keyframeSeveringJpg")
   };
+  const pressKitZipUrl = toAbsUrl(pressMeta.assets.press_kit_zip, "links.pressKitZip");
 
   const sourceCanonFiles = [
     "src/assets/press-metadata.json",
@@ -524,7 +575,7 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
       dossier: `${ORIGIN}/dossier.html`,
       press: `${ORIGIN}/press.html`,
       pressMetadata: `${ORIGIN}/assets/press-metadata.json`,
-      pressKitZip: pressMeta.assets.press_kit_zip,
+      pressKitZip: pressKitZipUrl,
       pressPackEn: `${ORIGIN}/press-pack-en.json`,
       pressPackEs: `${ORIGIN}/press-pack-es.json`,
       printStylesheet: `${ORIGIN}/assets/css/print-dossier.css`,
@@ -645,7 +696,7 @@ function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, boo
       dossier: `${ORIGIN}/dossier.html`,
       press: `${ORIGIN}/press.html`,
       pressMetadata: `${ORIGIN}/assets/press-metadata.json`,
-      pressKitZip: pressMeta.assets.press_kit_zip,
+      pressKitZip: pressKitZipUrl,
       pressPackEn: `${ORIGIN}/press-pack-en.json`,
       pressPackEs: `${ORIGIN}/press-pack-es.json`,
       printStylesheet: `${ORIGIN}/assets/css/print-dossier.css`,
@@ -929,7 +980,9 @@ function build() {
   mkdirSync(DIST, { recursive: true });
 
   const layout = readFileSync(join(SRC, "layout.html"), "utf8");
-  const pageFiles = readdirSync(join(SRC, "pages")).filter((f) => f.endsWith(".html"));
+  const pageFiles = readdirSync(join(SRC, "pages"))
+    .filter((f) => f.endsWith(".html"))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const pages = pageFiles.map((f) => parsePage(join(SRC, "pages", f)));
 
   const feedPath = join(SRC, "data/live-feed.json");
@@ -1108,8 +1161,8 @@ function build() {
     dossierSnippetsObj,
     bookQuotesMod
   );
-  const enPackJson = JSON.stringify(enPack, null, 2) + "\n";
-  const esPackJson = JSON.stringify(esPack, null, 2) + "\n";
+  const enPackJson = serializeCanonicalJson(enPack);
+  const esPackJson = serializeCanonicalJson(esPack);
   writeFileSync(join(DIST, "press-pack-en.json"), enPackJson, "utf8");
   writeFileSync(join(DIST, "press-pack-es.json"), esPackJson, "utf8");
   console.log(
@@ -1289,9 +1342,13 @@ function build() {
     const extractAttrList = (raw, attr) => [...raw.matchAll(new RegExp(`${attr}="([^"]+)"`, "g"))].map((m) => m[1]);
     const enQuoteIds = extractAttrList(enBookHtml, "data-quote-select");
     const esQuoteIds = extractAttrList(esBookHtml, "data-quote-select");
-    if (!enQuoteIds.length || JSON.stringify(enQuoteIds) !== JSON.stringify(esQuoteIds)) {
+    if (
+      !enQuoteIds.length ||
+      JSON.stringify(enQuoteIds) !== JSON.stringify(esQuoteIds) ||
+      JSON.stringify(enQuoteIds) !== JSON.stringify(bookQuotesMod.PRESET_IDS)
+    ) {
       throw new Error(
-        `Book Canon Quote preset ID parity drift: EN=${JSON.stringify(enQuoteIds)} vs ES=${JSON.stringify(esQuoteIds)}`
+        `Book Canon Quote preset ID parity drift: EN=${JSON.stringify(enQuoteIds)} vs ES=${JSON.stringify(esQuoteIds)} vs JS=${JSON.stringify(bookQuotesMod.PRESET_IDS)}`
       );
     }
     const enMilestones = [...enBookHtml.matchAll(/data-milestone-id="([^"]+)"\s+data-milestone-status="([^"]+)"/g)].map(
@@ -1317,20 +1374,54 @@ function build() {
   if (!existsSync(printCssDist)) {
     throw new Error("missing built dist/assets/css/print-dossier.css");
   }
-  const enPackParsed = JSON.parse(readFileSync(enPackDist, "utf8"));
-  const esPackParsed = JSON.parse(readFileSync(esPackDist, "utf8"));
+  const enPackRaw = readFileSync(enPackDist, "utf8");
+  const esPackRaw = readFileSync(esPackDist, "utf8");
+  const enPackParsed = JSON.parse(enPackRaw);
+  const esPackParsed = JSON.parse(esPackRaw);
   const keySignature = (obj) => {
-    if (Array.isArray(obj)) return obj.length ? [keySignature(obj[0])] : [];
-    if (obj && typeof obj === "object") {
-      return Object.fromEntries(Object.keys(obj).sort().map((k) => [k, keySignature(obj[k])]));
+    if (obj === null) return "null";
+    if (Array.isArray(obj)) return obj.map((item) => keySignature(item));
+    if (typeof obj === "object") {
+      return Object.fromEntries(
+        Object.keys(obj)
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+          .map((k) => [k, keySignature(obj[k])])
+      );
     }
     return typeof obj;
   };
   if (JSON.stringify(keySignature(enPackParsed)) !== JSON.stringify(keySignature(esPackParsed))) {
     throw new Error("press-pack-en.json and press-pack-es.json schema parity drift");
   }
+  if (enPackRaw !== serializeCanonicalJson(enPackParsed) || esPackRaw !== serializeCanonicalJson(esPackParsed)) {
+    throw new Error("press-pack JSON exports are not canonically key-sorted");
+  }
   if (enPackParsed.lang !== "en" || esPackParsed.lang !== "es") {
     throw new Error(`press-pack lang mismatch: en=${enPackParsed.lang}, es=${esPackParsed.lang}`);
+  }
+  const PRESS_PACK_FORBIDDEN_LEAKS = [
+    { label: "volatile build date", re: new RegExp(`\\b${BUILD_DATE}\\b`) },
+    { label: "filesystem path leak", re: /\/(?:workspace|home|Users)\/|\\Users\\|[A-Za-z]:\\/ },
+    { label: "mainnet claim", re: /\bmainnet\b/i },
+    { label: "financial/investment claim", re: /\binvest(?:ment|ors?|ing)?\b|\brevenue[-\s]?share\b|\bfinancial\s+returns?\b|\bROI\b|\bbuybacks?\b|\bplay[-\s]?to[-\s]?earn\b|\bairdrops?\b|\bDeFi\b|\btokenomics\b/i },
+    { label: "non-canon entity leak", re: /\bNeo[-\s]?Veridia\b|Voice\s+of\s+the\s+Void|\bEli\s+Roth\b/i },
+    { label: "non-allowlisted Kit form", re: /app\.kit\.com\/forms\/(?!10366763\b)\d+/i },
+  ];
+  for (const [packLabel, packRaw, packObj] of [
+    ["press-pack-en.json", enPackRaw, enPackParsed],
+    ["press-pack-es.json", esPackRaw, esPackParsed],
+  ]) {
+    for (const volatileKey of ["generatedAt", "timestamp", "buildDate", "updated", "updatedAt"]) {
+      if (Object.prototype.hasOwnProperty.call(packObj, volatileKey)) {
+        throw new Error(`${packLabel} contains volatile timestamp key "${volatileKey}"`);
+      }
+    }
+    for (const { label, re } of PRESS_PACK_FORBIDDEN_LEAKS) {
+      const m = packRaw.match(re);
+      if (m) {
+        throw new Error(`${packLabel} failed press-pack safety guard (${label}: ${m[0]})`);
+      }
+    }
   }
   for (const relPage of ["press.html", "dossier.html", "book.html", "es/book.html"]) {
     const pageHtml = readFileSync(join(DIST, relPage), "utf8");

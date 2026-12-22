@@ -215,11 +215,11 @@ FORBIDDEN_CANON_AND_VOICE_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = 
 
 
 def _schema_signature(obj: Any) -> Any:
-    """Return recursive key/type signature so EN and ES schema parity can be verified."""
+    """Return recursive key/type signature across all array items so EN/ES parity cannot drift."""
     if isinstance(obj, dict):
         return {k: _schema_signature(v) for k, v in sorted(obj.items())}
     if isinstance(obj, list):
-        return [_schema_signature(obj[0])] if obj else []
+        return [_schema_signature(item) for item in obj]
     if obj is None:
         return "null"
     return type(obj).__name__
@@ -828,6 +828,112 @@ class TestPressPackExportAndPrintCss(unittest.TestCase):
                 docs_root_files,
                 "docs/press-pack-es.json would overwrite dist/press-pack-es.json during Vercel assembly",
             )
+
+    def test_08_full_array_schema_parity_timezone_determinism_and_canon_character_accuracy(self) -> None:
+        # 1. Full array schema parity catches drift in non-zero array items and array lengths
+        mutated_es = copy.deepcopy(self.es_pack)
+        del mutated_es["canonCharacters"][3]["frequency"]
+        self.assertNotEqual(
+            _schema_signature(self.en_pack),
+            _schema_signature(mutated_es),
+            "_schema_signature must detect drift in non-zero array elements",
+        )
+        mutated_len = copy.deepcopy(self.es_pack)
+        mutated_len["approvedQuotes"].pop()
+        self.assertNotEqual(
+            _schema_signature(self.en_pack),
+            _schema_signature(mutated_len),
+            "_schema_signature must detect array length drift",
+        )
+
+        # 2. Canon v7.1 character frequency accuracy: Sierra Catalano is quantum-deaf (never 528 Hz)
+        en_sierra = next(c for c in self.en_pack["canonCharacters"] if c["id"] == "sierra-catalano")
+        es_sierra = next(c for c in self.es_pack["canonCharacters"] if c["id"] == "sierra-catalano")
+        self.assertIn("Quantum-Deaf", en_sierra["frequency"])
+        self.assertNotIn("528 Hz", en_sierra["frequency"])
+        self.assertIn("Sorda", es_sierra["frequency"])
+        self.assertNotIn("528 Hz", es_sierra["frequency"])
+
+        en_thorne = next(c for c in self.en_pack["canonCharacters"] if c["id"] == "darius-thorne")
+        es_thorne = next(c for c in self.es_pack["canonCharacters"] if c["id"] == "darius-thorne")
+        self.assertIn("528 Hz", en_thorne["frequency"])
+        self.assertIn("528 Hz", es_thorne["frequency"])
+        self.assertNotIn("Research", es_thorne["frequency"])
+
+        # 3. Zero filesystem path leaks or unescaped JS line/paragraph separators (U+2028/U+2029)
+        path_leak_rx = re.compile(r"/(?:workspace|home|Users)/|\\Users\\|[A-Za-z]:\\")
+        for label, txt in (("EN", self.en_text), ("ES", self.es_text)):
+            self.assertNotRegex(txt, path_leak_rx, f"Filesystem path leak in press-pack-{label}")
+            self.assertNotIn("\u2028", txt, f"Unescaped U+2028 in press-pack-{label}")
+            self.assertNotIn("\u2029", txt, f"Unescaped U+2029 in press-pack-{label}")
+
+        # 4. Timezone-independent byte-for-byte determinism across different TZ environments
+        for tz in ("UTC", "Pacific/Auckland"):
+            env = dict(os.environ, TZ=tz)
+            proc = subprocess.run(
+                ["node", os.path.join(SITE_DIR, "build.mjs")],
+                cwd=REPO_ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, proc.returncode, f"build.mjs failed under TZ={tz}:\n{proc.stderr}")
+            with open(self.en_path, "rb") as fh:
+                self.assertEqual(self.en_bytes_1, fh.read(), f"press-pack-en.json drifted under TZ={tz}")
+            with open(self.es_path, "rb") as fh:
+                self.assertEqual(self.es_bytes_1, fh.read(), f"press-pack-es.json drifted under TZ={tz}")
+
+    def test_09_print_dossier_css_preserves_inline_lore_triggers_and_expanded_prose(self) -> None:
+        with open(self.src_print_css_path, encoding="utf-8") as fh:
+            src_css = fh.read()
+
+        # Inline prose <button class="lore-trigger"> in /reader.html must NOT be deleted in print
+        self.assertIn("button:not(.lore-trigger)", src_css)
+        self.assertRegex(
+            src_css,
+            r"button\.lore-trigger\s*\{[^}]*display\s*:\s*inline\s*!important",
+            "print-dossier.css must preserve inline .lore-trigger prose text on /reader.html",
+        )
+
+        # Collapsed Chapter 1 continuation (.expand-panel > div) must override site.css visibility:hidden
+        self.assertRegex(
+            src_css,
+            r"\.expand-panel\s*>\s*div[^{]*\{[^}]*visibility\s*:\s*visible\s*!important",
+            "print-dossier.css must override visibility:hidden on .expand-panel > div for /book.html printing",
+        )
+
+        # Scroll-reveal elements must print visibly even if not scrolled into view yet
+        self.assertRegex(
+            src_css,
+            r"\.reveal\s*\{[^}]*opacity\s*:\s*1\s*!important",
+            "print-dossier.css must force .reveal elements to opacity: 1",
+        )
+
+        # Floating reader depth-callout & interactive inline hint hidden cleanly in print
+        self.assertIn(".depth-callout", src_css)
+        self.assertIn(".lore-hint-inline", src_css)
+
+        # Generalized .ai-pill disclosure badge & portrait image height cap
+        self.assertRegex(src_css, r"\.ai-pill\s*\{[^}]*position\s*:\s*static\s*!important")
+        self.assertRegex(src_css, r"\.card-img\s+img\s*\{[^}]*max-height\s*:")
+
+        # Case-insensitive dangerous scheme suppression & zero external CSS url()/@import leaks
+        for marker in (
+            'a[href^="javascript:" i]::after',
+            'a[href^="data:" i]::after',
+            'a[href^="vbscript:" i]::after',
+            'a[href^="blob:" i]::after',
+            'a[href^="tel:" i]::after',
+        ):
+            self.assertIn(marker, src_css, f"print-dossier.css missing hardened URL suppression selector: {marker}")
+
+        self.assertNotRegex(src_css, re.compile(r"@import\b", re.IGNORECASE), "print-dossier.css must not use @import")
+        self.assertNotRegex(
+            src_css,
+            re.compile(r"url\(\s*['\"]?https?://", re.IGNORECASE),
+            "print-dossier.css must not embed external url() fetches",
+        )
 
 
 if __name__ == "__main__":

@@ -765,6 +765,227 @@ class TestBookRoadmapAndQuotes(unittest.TestCase):
         self.assertEqual(0, proc.returncode, f"JS runtime test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
         self.assertIn("BOOK_QUOTES_RUNTIME_OK", proc.stdout)
 
+    def test_06_hardened_hash_deeplinks_pathname_safety_and_aria_contracts(self) -> None:
+        # 1. Static ARIA 1.2 hardening checks on built dist/book.html & dist/es/book.html
+        for side, raw_html, expected_link_aria, expected_text_aria, status_prefix in (
+            (
+                "EN",
+                self.en_html,
+                'aria-label="Copy quote link: Grief &amp; Love"',
+                'aria-label="Copy quote text: Grief &amp; Love"',
+                '<span class="vh">Status: </span>',
+            ),
+            (
+                "ES",
+                self.es_html,
+                'aria-label="Copiar enlace de cita: Duelo y amor"',
+                'aria-label="Copiar texto de cita: Duelo y amor"',
+                '<span class="vh">Estado: </span>',
+            ),
+        ):
+            self.assertIn(
+                '<article class="canon-quote-stage" id="canon-quotes-stage" aria-labelledby="canon-quotes-cite">',
+                raw_html,
+                f"{side}: quote stage article must reference distinct cite id (not duplicate section heading)",
+            )
+            self.assertIn('id="canon-quotes-cite"', raw_html, f"{side}: missing canon-quotes-cite id")
+            self.assertIn(
+                'data-quote-url-preview tabindex="0" aria-describedby="canon-quotes-url-label"',
+                raw_html,
+                f"{side}: URL preview <code> must be keyboard-focusable with aria-describedby (not prohibited aria-labelledby)",
+            )
+            self.assertNotIn(
+                'data-quote-url-preview aria-labelledby=',
+                raw_html,
+                f"{side}: prohibited aria-labelledby on <code> must not be present",
+            )
+            self.assertIn(expected_link_aria, raw_html, f"{side}: missing contextual copy-link aria-label")
+            self.assertIn(expected_text_aria, raw_html, f"{side}: missing contextual copy-text aria-label")
+            self.assertIn(
+                'data-milestone-id="bilingual-proofing-typography" data-milestone-status="in-progress" aria-current="step"',
+                raw_html,
+                f"{side}: active in-progress roadmap milestone must carry aria-current='step'",
+            )
+            self.assertEqual(
+                5,
+                raw_html.count(status_prefix),
+                f"{side}: all 5 roadmap milestone status badges must include visually-hidden status prefix",
+            )
+
+        self.assertIn(".canon-quote-url-value:focus-visible", self.css_text)
+
+        # 2. Live Node.js regression tests for hash deep-links, open-redirect pathname guards,
+        #    null-prototype/Symbol/oversized inputs, and ARIA copy-button state reset on switch
+        script = f"""
+        const assert = require("node:assert/strict");
+        const quotes = require({self.js_src_path!r});
+
+        // A. Hash deep-link parsing (#quote-<id> and #quote=<id>) & fail-closed precedence
+        assert.deepEqual(
+          quotes.parseQuoteParamFromHash("#quote-copper-taste", "en"),
+          {{ hasParam: true, valid: true, quoteId: "copper-taste" }}
+        );
+        assert.deepEqual(
+          quotes.parseQuoteParamFromHash("#QUOTE=158TH-LEAF", "es"),
+          {{ hasParam: true, valid: true, quoteId: "158th-leaf" }}
+        );
+        // Non-quote page anchors are ignored cleanly
+        for (const anchor of ["", "#", "#canon-quotes", "#waitlist", "#sample"]) {{
+          const res = quotes.parseQuoteParamFromHash(anchor, "en");
+          assert.equal(res.hasParam, false);
+          assert.equal(res.valid, false);
+          assert.equal(res.quoteId, "grief-receipt");
+        }}
+        // Hostile hash payloads fail closed with zero reflection
+        for (const badHash of [
+          "#quote-__proto__",
+          "#quote-constructor",
+          "#quote-prototype",
+          "#quote-<script>alert(1)</script>",
+          "#quote-%E0%A4%A",
+          "#quote-" + "a".repeat(2000),
+        ]) {{
+          const res = quotes.parseQuoteParamFromHash(badHash, "en");
+          assert.equal(res.hasParam, true);
+          assert.equal(res.valid, false);
+          assert.equal(res.quoteId, "grief-receipt");
+        }}
+        // Query string takes precedence; hostile ?quote= MUST fail closed (never fall through to #quote-)
+        assert.deepEqual(
+          quotes.parseQuoteFromLocation("?quote=<script>alert(1)</script>", "#quote-copper-taste", "en"),
+          {{ hasParam: true, valid: false, quoteId: "grief-receipt" }}
+        );
+        assert.deepEqual(
+          quotes.parseQuoteFromLocation("", "#quote-emma-lockhart", "en"),
+          {{ hasParam: true, valid: true, quoteId: "emma-lockhart" }}
+        );
+        // Trailing #fragment inside searchStr is stripped cleanly
+        assert.deepEqual(
+          quotes.parseQuoteParamFromSearch("?quote=copper-taste#canon-quotes", "en"),
+          {{ hasParam: true, valid: true, quoteId: "copper-taste" }}
+        );
+
+        // B. Open-redirect / protocol-relative / traversal pathname sanitization
+        for (const badPath of [
+          "//evil.com/book.html",
+          "https://evil.com/book.html",
+          "javascript:alert(1)",
+          "/book.html/../admin",
+          "/book.html?evil=1",
+          "/book.html#evil",
+          "/book\\\\evil",
+          "",
+          "/" + "a".repeat(200),
+          null,
+        ]) {{
+          assert.equal(quotes.sanitizePathname(badPath, "en"), "/book.html", `EN failed to sanitize: ${{String(badPath)}}`);
+          assert.equal(quotes.sanitizePathname(badPath, "es"), "/es/book.html", `ES failed to sanitize: ${{String(badPath)}}`);
+        }}
+        assert.equal(quotes.sanitizePathname("/es/book/", "es"), "/es/book/");
+        assert.equal(quotes.sanitizePathname("/book.html", "en"), "/book.html");
+
+        // C. Null-prototype objects, Symbols, huge strings & untrusted Set fallback resilience
+        const nullProto = Object.create(null);
+        assert.equal(quotes.validateQuoteId(nullProto, "en"), null);
+        assert.equal(quotes.validateQuoteId(Symbol("x"), "en"), null);
+        assert.equal(quotes.validateQuoteId(" ".repeat(50000) + "grief-receipt", "en"), null);
+        assert.equal(quotes.resolveQuoteId("unknown", "en", new Set(["__proto__", "copper-taste"])), "copper-taste");
+
+        // D. Frozen null-prototype lookup invariants + ARIA label / stale copied state reset + hostile pathname/ref in replaceState
+        function makeEl(attrs, text) {{
+          const map = Object.assign({{}}, attrs || {{}});
+          const listeners = {{}};
+          const classes = new Set();
+          const children = [];
+          return {{
+            textContent: text || "",
+            focused: false,
+            style: {{}},
+            children,
+            classList: {{
+              add: (c) => classes.add(c),
+              toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+              contains: (c) => classes.has(c),
+            }},
+            getAttribute: (k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null),
+            setAttribute: (k, v) => {{ map[k] = String(v); }},
+            removeAttribute: (k) => {{ delete map[k]; }},
+            addEventListener: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+            dispatch: (ev, payload) => {{ (listeners[ev] || []).forEach((fn) => fn(payload || {{ preventDefault() {{}} }})); }},
+            focus: function () {{ this.focused = true; }},
+            querySelector: (sel) => children.find((c) => c._match === sel) || null,
+          }};
+        }}
+
+        const ids = ["grief-receipt", "copper-taste", "emma-lockhart", "158th-leaf", "neo-citania-rain"];
+        const buttons = ids.map((id, i) => makeEl({{ "data-quote-select": id, "aria-pressed": i === 0 ? "true" : "false", tabindex: i === 0 ? "0" : "-1" }}, id));
+        const textEl = makeEl({{ "data-quote-text": "" }}, "");
+        const citeEl = makeEl({{ "data-quote-cite": "" }}, "");
+        const contextEl = makeEl({{ "data-quote-context": "" }}, "");
+        const urlPreviewEl = makeEl({{ "data-quote-url-preview": "" }}, "");
+        const statusEl = makeEl({{ "data-quote-status": "" }}, "");
+        const copyLinkLbl = makeEl({{ "data-copy-link-label": "" }}, "Copy quote link");
+        copyLinkLbl._match = "[data-copy-link-label]";
+        const copyLinkBtn = makeEl({{ "data-quote-copy-link": "" }}, "");
+        copyLinkBtn.children.push(copyLinkLbl);
+        const copyTextLbl = makeEl({{ "data-copy-text-label": "" }}, "Copy quote text");
+        copyTextLbl._match = "[data-copy-text-label]";
+        const copyTextBtn = makeEl({{ "data-quote-copy-text": "" }}, "");
+        copyTextBtn.children.push(copyTextLbl);
+        const root = makeEl({{ "data-canon-quotes": "v7.1", "data-quotes-lang": "en" }}, "");
+        root.querySelectorAll = (sel) => (sel === "[data-quote-select]" ? buttons : []);
+        root.querySelector = (sel) => ({{
+          "[data-quote-text]": textEl,
+          "[data-quote-cite]": citeEl,
+          "[data-quote-context]": contextEl,
+          "[data-quote-url-preview]": urlPreviewEl,
+          "[data-quote-copy-link]": copyLinkBtn,
+          "[data-quote-copy-text]": copyTextBtn,
+          "[data-quote-status]": statusEl,
+        }})[sel] || null;
+
+        async function run() {{
+          const replacedUrls = [];
+          const ctrl = quotes.mountWidget(root, {{
+            syncAnnouncements: true,
+            location: {{ protocol: "https:", pathname: "//evil.example/hijack", search: "?ref=constructor", hash: "#quote-emma-lockhart" }},
+            history: {{ replaceState: (_s, _t, u) => replacedUrls.push(u) }},
+            clipboard: {{ writeText: () => Promise.resolve() }},
+          }});
+
+          assert.equal(ctrl.getActiveQuoteId(), "emma-lockhart");
+          assert.equal(copyLinkBtn.getAttribute("aria-label"), "Copy quote link: Emma Lockhart");
+          assert.equal(copyTextBtn.getAttribute("aria-label"), "Copy quote text: Emma Lockhart");
+
+          // Click copy link -> button enters copied state
+          copyLinkBtn.dispatch("click");
+          await new Promise((r) => setImmediate(r));
+          assert.equal(copyLinkBtn.getAttribute("data-copied"), "true");
+          assert.equal(copyLinkLbl.textContent, "Link copied");
+          assert.equal(copyLinkBtn.getAttribute("aria-label"), "Link copied: Emma Lockhart");
+
+          // Switching quote immediately clears stale copied feedback & sanitizes hostile pathname/ref in history
+          buttons[1].dispatch("click");
+          assert.equal(ctrl.getActiveQuoteId(), "copper-taste");
+          assert.equal(copyLinkBtn.getAttribute("data-copied"), null);
+          assert.equal(copyLinkLbl.textContent, "Copy quote link");
+          assert.equal(copyLinkBtn.getAttribute("aria-label"), "Copy quote link: Taste of Copper");
+          assert.equal(copyTextBtn.getAttribute("aria-label"), "Copy quote text: Taste of Copper");
+          assert.equal(replacedUrls[replacedUrls.length - 1], "/book.html?quote=copper-taste#canon-quotes");
+
+          assert.equal(Object.prototype.polluted, undefined);
+          console.log("HARDENING_REGRESSION_OK");
+        }}
+
+        run().catch((err) => {{
+          console.error(err);
+          process.exit(1);
+        }});
+        """
+        proc = subprocess.run(["node", "-e", script], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Hardening JS test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("HARDENING_REGRESSION_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

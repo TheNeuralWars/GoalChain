@@ -4035,6 +4035,13 @@ a.lang-pill:hover {
   color: #f5c768;
   overflow-wrap: anywhere;
   word-break: break-word;
+  border-radius: 4px;
+}
+
+.canon-quote-url-value:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
 }
 
 .canon-quote-actions {

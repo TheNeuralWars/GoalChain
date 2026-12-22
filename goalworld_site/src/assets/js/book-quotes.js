@@ -12,7 +12,9 @@
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
   } else {
-    root.GWBookQuotes = api;
+    if (root) {
+      root.GWBookQuotes = api;
+    }
     if (typeof document !== "undefined") {
       if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", function () {
@@ -23,7 +25,7 @@
       }
     }
   }
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : (typeof self !== "undefined" ? self : this), function () {
   "use strict";
 
   var ORIGIN = "https://goalworld.fun";
@@ -31,7 +33,10 @@
   var DEFAULT_QUOTE_ID = "grief-receipt";
   var QUOTE_ID_RE = /^[a-z0-9-]+$/;
   var SAFE_REF_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+  var SAFE_PATHNAME_RE = /^\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]*(?:\.html)?$/i;
   var MAX_ID_LENGTH = 48;
+  var MAX_RAW_ID_INPUT = 96;
+  var MAX_PATHNAME_LENGTH = 128;
   var MAX_SEARCH_LENGTH = 512;
   var MAX_QUERY_PAIRS = 16;
 
@@ -40,8 +45,16 @@
   DANGEROUS_KEYS.constructor = true;
   DANGEROUS_KEYS.prototype = true;
   DANGEROUS_KEYS.toString = true;
+  DANGEROUS_KEYS.toLocaleString = true;
   DANGEROUS_KEYS.valueOf = true;
   DANGEROUS_KEYS.hasOwnProperty = true;
+  DANGEROUS_KEYS.isPrototypeOf = true;
+  DANGEROUS_KEYS.propertyIsEnumerable = true;
+  DANGEROUS_KEYS.__defineGetter__ = true;
+  DANGEROUS_KEYS.__defineSetter__ = true;
+  DANGEROUS_KEYS.__lookupGetter__ = true;
+  DANGEROUS_KEYS.__lookupSetter__ = true;
+  Object.freeze(DANGEROUS_KEYS);
 
   var PRESET_IDS = Object.freeze([
     "grief-receipt",
@@ -52,8 +65,8 @@
   ]);
 
   /* Verified Canon v7.1 quotes sourced strictly from book.html, es-book.html, and reader.html. */
-  var RAW_PRESETS = Object.freeze({
-    en: Object.freeze([
+  var RAW_PRESETS = Object.create(null);
+  RAW_PRESETS.en = Object.freeze([
       Object.freeze({
         id: "grief-receipt",
         label: "Grief & Love",
@@ -94,8 +107,8 @@
         cite: "Neo-Citania, 2148 \u00b7 Chapter 1: Threshold",
         attribution: "Nico Pez, Fractured Code (The Neural Wars, Book 1 \u00b7 2027)"
       })
-    ]),
-    es: Object.freeze([
+    ]);
+  RAW_PRESETS.es = Object.freeze([
       Object.freeze({
         id: "grief-receipt",
         label: "Duelo y amor",
@@ -136,33 +149,33 @@
         cite: "Neo-Citania, 2148 \u00b7 C\u00f3digo Fracturado",
         attribution: "Nico Pez, C\u00f3digo Fracturado (Las Guerras Neuronales, Libro 1 \u00b7 2027)"
       })
-    ])
-  });
+    ]);
+  Object.freeze(RAW_PRESETS);
 
-  var UI_COPY = Object.freeze({
-    en: Object.freeze({
-      copyLinkIdle: "Copy quote link",
-      copyLinkDone: "Link copied",
-      copyTextIdle: "Copy quote text",
-      copyTextDone: "Quote copied",
-      selectedStatus: "Selected Canon v7.1 quote: {label}.",
-      deepLinkedStatus: "Loaded shared Canon v7.1 quote: {label}.",
-      linkCopiedStatus: "Copied canonical share link for {label}.",
-      textCopiedStatus: "Copied Canon v7.1 quote ({label}) to clipboard.",
-      copyFailedStatus: "Could not access clipboard. Copy the canonical link shown below manually."
-    }),
-    es: Object.freeze({
-      copyLinkIdle: "Copiar enlace de cita",
-      copyLinkDone: "Enlace copiado",
-      copyTextIdle: "Copiar texto de cita",
-      copyTextDone: "Cita copiada",
-      selectedStatus: "Cita del Canon v7.1 seleccionada: {label}.",
-      deepLinkedStatus: "Cita compartida del Canon v7.1 cargada: {label}.",
-      linkCopiedStatus: "Enlace can\u00f3nico de cita copiado para {label}.",
-      textCopiedStatus: "Cita del Canon v7.1 ({label}) copiada al portapapeles.",
-      copyFailedStatus: "No se pudo acceder al portapapeles. Copia manualmente el enlace can\u00f3nico mostrado abajo."
-    })
+  var UI_COPY = Object.create(null);
+  UI_COPY.en = Object.freeze({
+    copyLinkIdle: "Copy quote link",
+    copyLinkDone: "Link copied",
+    copyTextIdle: "Copy quote text",
+    copyTextDone: "Quote copied",
+    selectedStatus: "Selected Canon v7.1 quote: {label}.",
+    deepLinkedStatus: "Loaded shared Canon v7.1 quote: {label}.",
+    linkCopiedStatus: "Copied canonical share link for {label}.",
+    textCopiedStatus: "Copied Canon v7.1 quote ({label}) to clipboard.",
+    copyFailedStatus: "Could not access clipboard. Copy the canonical link shown below manually."
   });
+  UI_COPY.es = Object.freeze({
+    copyLinkIdle: "Copiar enlace de cita",
+    copyLinkDone: "Enlace copiado",
+    copyTextIdle: "Copiar texto de cita",
+    copyTextDone: "Cita copiada",
+    selectedStatus: "Cita del Canon v7.1 seleccionada: {label}.",
+    deepLinkedStatus: "Cita compartida del Canon v7.1 cargada: {label}.",
+    linkCopiedStatus: "Enlace can\u00f3nico de cita copiado para {label}.",
+    textCopiedStatus: "Cita del Canon v7.1 ({label}) copiada al portapapeles.",
+    copyFailedStatus: "No se pudo acceder al portapapeles. Copia manualmente el enlace can\u00f3nico mostrado abajo."
+  });
+  Object.freeze(UI_COPY);
 
   function buildPresetMap(list) {
     var map = new Map();
@@ -175,6 +188,11 @@
   var PRESET_MAPS = Object.create(null);
   PRESET_MAPS.en = buildPresetMap(RAW_PRESETS.en);
   PRESET_MAPS.es = buildPresetMap(RAW_PRESETS.es);
+  Object.freeze(PRESET_MAPS);
+
+  function safeString(value) {
+    return typeof value === "string" ? value : "";
+  }
 
   function normalizeLang(rawLang) {
     if (typeof rawLang !== "string") return "en";
@@ -193,7 +211,7 @@
   }
 
   function validateQuoteId(rawValue, lang, allowedSet) {
-    if (typeof rawValue !== "string") return null;
+    if (typeof rawValue !== "string" || rawValue.length === 0 || rawValue.length > MAX_RAW_ID_INPUT) return null;
     var cleaned = rawValue.trim().toLowerCase();
     if (!isSafeIdKey(cleaned)) return null;
     var safeLang = normalizeLang(lang);
@@ -209,10 +227,11 @@
     var valid = validateQuoteId(rawValue, lang, allowedSet);
     if (valid) return valid;
     if (allowedSet && typeof allowedSet.has === "function" && !allowedSet.has(DEFAULT_QUOTE_ID)) {
-      var iter = allowedSet.values();
-      var first = iter.next();
-      if (!first.done && validateQuoteId(first.value, lang)) {
-        return first.value;
+      for (var i = 0; i < PRESET_IDS.length; i++) {
+        var candidate = PRESET_IDS[i];
+        if (allowedSet.has(candidate) && validateQuoteId(candidate, lang)) {
+          return candidate;
+        }
       }
     }
     return DEFAULT_QUOTE_ID;
@@ -234,6 +253,10 @@
       return { present: false, value: "" };
     }
     var trimmed = searchStr.charAt(0) === "?" ? searchStr.slice(1) : searchStr;
+    var hashIdx = trimmed.indexOf("#");
+    if (hashIdx >= 0) {
+      trimmed = trimmed.slice(0, hashIdx);
+    }
     if (!trimmed) return { present: false, value: "" };
     if (trimmed.length > MAX_SEARCH_LENGTH) {
       trimmed = trimmed.slice(0, MAX_SEARCH_LENGTH);
@@ -322,8 +345,71 @@
     return -1;
   }
 
+  function parseQuoteParamFromHash(hashStr, lang, allowedSet) {
+    var safeLang = normalizeLang(lang);
+    var fallbackId = resolveQuoteId(DEFAULT_QUOTE_ID, safeLang, allowedSet);
+    if (typeof hashStr !== "string" || !hashStr) {
+      return { hasParam: false, valid: false, quoteId: fallbackId };
+    }
+    var trimmed = hashStr.charAt(0) === "#" ? hashStr.slice(1) : hashStr;
+    if (!trimmed) {
+      return { hasParam: false, valid: false, quoteId: fallbackId };
+    }
+    if (trimmed.length > MAX_SEARCH_LENGTH) {
+      trimmed = trimmed.slice(0, MAX_SEARCH_LENGTH);
+    }
+    var lower = trimmed.toLowerCase();
+    var rawCandidate = null;
+    if (lower.indexOf("quote-") === 0) {
+      rawCandidate = trimmed.slice(6);
+    } else if (lower.indexOf("quote=") === 0) {
+      rawCandidate = trimmed.slice(6);
+    } else {
+      return { hasParam: false, valid: false, quoteId: fallbackId };
+    }
+    var decoded = "";
+    try {
+      decoded = decodeURIComponent(rawCandidate.replace(/\+/g, " "));
+    } catch (_) {
+      return { hasParam: true, valid: false, quoteId: fallbackId };
+    }
+    var validated = validateQuoteId(decoded, safeLang, allowedSet);
+    if (validated) {
+      return { hasParam: true, valid: true, quoteId: validated };
+    }
+    return { hasParam: true, valid: false, quoteId: fallbackId };
+  }
+
+  function parseQuoteFromLocation(searchStr, hashStr, lang, allowedSet) {
+    var searchParsed = parseQuoteParamFromSearch(searchStr, lang, allowedSet);
+    if (searchParsed.hasParam) {
+      return searchParsed;
+    }
+    return parseQuoteParamFromHash(hashStr, lang, allowedSet);
+  }
+
+  function sanitizePathname(rawPathname, lang) {
+    var safeLang = normalizeLang(lang);
+    var fallback = safeLang === "es" ? "/es/book.html" : "/book.html";
+    if (typeof rawPathname !== "string" || !rawPathname || rawPathname.length > MAX_PATHNAME_LENGTH) {
+      return fallback;
+    }
+    if (
+      rawPathname.indexOf("..") >= 0 ||
+      rawPathname.indexOf("//") >= 0 ||
+      rawPathname.indexOf("\\") >= 0 ||
+      !SAFE_PATHNAME_RE.test(rawPathname)
+    ) {
+      return fallback;
+    }
+    return rawPathname;
+  }
+
   function formatStatusMessage(template, label) {
-    return String(template || "").replace(/\{label\}/g, String(label || ""));
+    var safeLabel = safeString(label);
+    return safeString(template).replace(/\{label\}/g, function () {
+      return safeLabel;
+    });
   }
 
   function focusSafely(el) {
@@ -347,7 +433,7 @@
       }
       var prevFocus = document.activeElement;
       var ta = document.createElement("textarea");
-      ta.value = String(text);
+      ta.value = safeString(text);
       ta.setAttribute("readonly", "");
       ta.setAttribute("aria-hidden", "true");
       ta.tabIndex = -1;
@@ -359,25 +445,26 @@
       ta.style.padding = "0";
       ta.style.border = "0";
       ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      focusSafely(ta);
-      if (typeof ta.select === "function") ta.select();
-      if (typeof ta.setSelectionRange === "function") {
-        try {
-          ta.setSelectionRange(0, ta.value.length);
-        } catch (_) {
-          // ignore if unsupported
-        }
-      }
       var ok = false;
       var err = null;
+      document.body.appendChild(ta);
       try {
+        focusSafely(ta);
+        if (typeof ta.select === "function") ta.select();
+        if (typeof ta.setSelectionRange === "function") {
+          try {
+            ta.setSelectionRange(0, ta.value.length);
+          } catch (_) {
+            // ignore if unsupported
+          }
+        }
         ok = typeof document.execCommand === "function" && document.execCommand("copy");
       } catch (e) {
         err = e;
+      } finally {
+        if (ta.parentNode) ta.parentNode.removeChild(ta);
+        focusSafely(prevFocus);
       }
-      document.body.removeChild(ta);
-      focusSafely(prevFocus);
       if (err) reject(err);
       else if (ok) resolve();
       else reject(new Error("copy failed"));
@@ -385,7 +472,7 @@
   }
 
   function copyTextToClipboard(text, customClipboard) {
-    var payload = String(text || "");
+    var payload = safeString(text);
     var clip = customClipboard || (typeof navigator !== "undefined" ? navigator.clipboard : null);
     if (clip && typeof clip.writeText === "function") {
       try {
@@ -399,16 +486,20 @@
     return fallbackCopyText(payload);
   }
 
-  function syncBrowserHistory(quoteId, locationObj, historyObj) {
+  function syncBrowserHistory(quoteId, locationObj, historyObj, lang) {
     if (!locationObj || !historyObj || typeof historyObj.replaceState !== "function") return;
     var proto = typeof locationObj.protocol === "string" ? locationObj.protocol : "";
     if (proto !== "http:" && proto !== "https:") return;
-    var pathname = typeof locationObj.pathname === "string" && locationObj.pathname ? locationObj.pathname : "/book.html";
+    var safeLang = normalizeLang(lang);
+    var validQuoteId = validateQuoteId(quoteId, safeLang);
+    if (!validQuoteId) return;
+    var pathname = sanitizePathname(locationObj.pathname, safeLang);
     var refParam = extractRawQueryParam(typeof locationObj.search === "string" ? locationObj.search : "", "ref");
     var cleanRef = refParam.present ? refParam.value.trim().toLowerCase() : "";
-    var query = SAFE_REF_RE.test(cleanRef)
-      ? "?ref=" + cleanRef + "&quote=" + quoteId
-      : "?quote=" + quoteId;
+    var isSafeRef = cleanRef.length > 0 && !DANGEROUS_KEYS[cleanRef] && SAFE_REF_RE.test(cleanRef);
+    var query = isSafeRef
+      ? "?ref=" + cleanRef + "&quote=" + validQuoteId
+      : "?quote=" + validQuoteId;
     try {
       historyObj.replaceState(null, "", pathname + query + CANON_ANCHOR);
     } catch (_) {
@@ -454,7 +545,7 @@
 
     function announceStatus(message) {
       if (!statusEl) return;
-      var msg = String(message || "");
+      var msg = safeString(message);
       if (opts.syncAnnouncements || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
         statusEl.textContent = msg;
         return;
@@ -467,6 +558,29 @@
         statusRaf = 0;
         statusEl.textContent = msg;
       });
+    }
+
+    function resetCopyButtonVisual(btn, labelSelector, idleText, presetLabel) {
+      if (!btn) return;
+      btn.removeAttribute("data-copied");
+      var lbl = typeof btn.querySelector === "function" ? btn.querySelector(labelSelector) : null;
+      if (lbl) lbl.textContent = idleText;
+      else btn.textContent = idleText;
+      btn.setAttribute("aria-label", idleText + ": " + presetLabel);
+    }
+
+    function clearPendingCopyFeedback(presetLabel) {
+      var clearFn = typeof clearTimeout === "function" ? clearTimeout : null;
+      if (linkResetTimer && clearFn) {
+        clearFn(linkResetTimer);
+        linkResetTimer = 0;
+      }
+      if (textResetTimer && clearFn) {
+        clearFn(textResetTimer);
+        textResetTimer = 0;
+      }
+      resetCopyButtonVisual(copyLinkBtn, "[data-copy-link-label]", copy.copyLinkIdle, presetLabel);
+      resetCopyButtonVisual(copyTextBtn, "[data-copy-text-label]", copy.copyTextIdle, presetLabel);
     }
 
     function setGroupRovingTabindex(focusIdx) {
@@ -489,6 +603,7 @@
       if (citeEl) citeEl.textContent = preset.cite;
       if (contextEl) contextEl.textContent = preset.context;
       if (urlPreviewEl) urlPreviewEl.textContent = shareUrl;
+      clearPendingCopyFeedback(preset.label);
 
       var activeIdx = 0;
       for (var k = 0; k < selectButtons.length; k++) {
@@ -506,7 +621,7 @@
       if (rOpts.updateHistory) {
         var loc = opts.location || (typeof window !== "undefined" ? window.location : null);
         var hist = opts.history || (typeof window !== "undefined" ? window.history : null);
-        syncBrowserHistory(activeId, loc, hist);
+        syncBrowserHistory(activeId, loc, hist, lang);
       }
 
       if (rOpts.announce === "deep-link") {
@@ -518,12 +633,13 @@
       return preset;
     }
 
-    function flashButtonState(btn, labelSelector, doneText, idleText, kind) {
+    function flashButtonState(btn, labelSelector, doneText, idleText, kind, presetLabel) {
       if (!btn) return;
       btn.setAttribute("data-copied", "true");
       var lbl = typeof btn.querySelector === "function" ? btn.querySelector(labelSelector) : null;
       if (lbl) lbl.textContent = doneText;
       else btn.textContent = doneText;
+      btn.setAttribute("aria-label", doneText + ": " + presetLabel);
 
       var clearFn = typeof clearTimeout === "function" ? clearTimeout : null;
       var setFn = typeof setTimeout === "function" ? setTimeout : null;
@@ -532,9 +648,10 @@
 
       if (setFn) {
         var timerId = setFn(function () {
-          btn.removeAttribute("data-copied");
-          if (lbl) lbl.textContent = idleText;
-          else btn.textContent = idleText;
+          if (kind === "link") linkResetTimer = 0;
+          else textResetTimer = 0;
+          var currentPreset = getPreset(activeId, lang, allowedSet);
+          resetCopyButtonVisual(btn, labelSelector, idleText, currentPreset.label);
         }, 2000);
         if (kind === "link") linkResetTimer = timerId;
         else textResetTimer = timerId;
@@ -572,7 +689,7 @@
         var shareUrl = buildCanonicalShareUrl(preset.id, lang);
         copyTextToClipboard(shareUrl, opts.clipboard)
           .then(function () {
-            flashButtonState(copyLinkBtn, "[data-copy-link-label]", copy.copyLinkDone, copy.copyLinkIdle, "link");
+            flashButtonState(copyLinkBtn, "[data-copy-link-label]", copy.copyLinkDone, copy.copyLinkIdle, "link", preset.label);
             announceStatus(formatStatusMessage(copy.linkCopiedStatus, preset.label));
           })
           .catch(function () {
@@ -587,7 +704,7 @@
         var payload = buildCopyableQuoteText(preset.id, lang);
         copyTextToClipboard(payload, opts.clipboard)
           .then(function () {
-            flashButtonState(copyTextBtn, "[data-copy-text-label]", copy.copyTextDone, copy.copyTextIdle, "text");
+            flashButtonState(copyTextBtn, "[data-copy-text-label]", copy.copyTextDone, copy.copyTextIdle, "text", preset.label);
             announceStatus(formatStatusMessage(copy.textCopiedStatus, preset.label));
           })
           .catch(function () {
@@ -598,7 +715,8 @@
 
     var locInit = opts.location || (typeof window !== "undefined" ? window.location : null);
     var initialSearch = locInit && typeof locInit.search === "string" ? locInit.search : "";
-    var parsed = parseQuoteParamFromSearch(initialSearch, lang, allowedSet);
+    var initialHash = locInit && typeof locInit.hash === "string" ? locInit.hash : "";
+    var parsed = parseQuoteFromLocation(initialSearch, initialHash, lang, allowedSet);
 
     if (sectionEl.classList) {
       sectionEl.classList.add("is-enhanced");
@@ -612,10 +730,21 @@
     if (typeof window !== "undefined" && typeof window.addEventListener === "function" && !opts.location) {
       window.addEventListener("popstate", function () {
         var currentSearch = window.location && typeof window.location.search === "string" ? window.location.search : "";
-        var updated = parseQuoteParamFromSearch(currentSearch, lang, allowedSet);
+        var currentHash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
+        var updated = parseQuoteFromLocation(currentSearch, currentHash, lang, allowedSet);
         renderActiveQuote(updated.quoteId, {
           updateHistory: false,
           announce: updated.hasParam && updated.valid ? "deep-link" : null
+        });
+      });
+
+      window.addEventListener("hashchange", function () {
+        var currentHash = window.location && typeof window.location.hash === "string" ? window.location.hash : "";
+        var hashParsed = parseQuoteParamFromHash(currentHash, lang, allowedSet);
+        if (!hashParsed.hasParam) return;
+        renderActiveQuote(hashParsed.quoteId, {
+          updateHistory: false,
+          announce: hashParsed.valid ? "deep-link" : null
         });
       });
     }
@@ -636,8 +765,8 @@
       selectQuote: function (nextId, selectOpts) {
         return renderActiveQuote(nextId, selectOpts || { updateHistory: false, announce: "select" });
       },
-      applySearch: function (searchStr) {
-        var reparsed = parseQuoteParamFromSearch(searchStr, lang, allowedSet);
+      applySearch: function (searchStr, hashStr) {
+        var reparsed = parseQuoteFromLocation(searchStr, hashStr || "", lang, allowedSet);
         return renderActiveQuote(reparsed.quoteId, {
           updateHistory: false,
           announce: reparsed.hasParam && reparsed.valid ? "deep-link" : null
@@ -670,6 +799,9 @@
     getPresets: getPresets,
     getPreset: getPreset,
     parseQuoteParamFromSearch: parseQuoteParamFromSearch,
+    parseQuoteParamFromHash: parseQuoteParamFromHash,
+    parseQuoteFromLocation: parseQuoteFromLocation,
+    sanitizePathname: sanitizePathname,
     buildCanonicalShareUrl: buildCanonicalShareUrl,
     buildCopyableQuoteText: buildCopyableQuoteText,
     computeNextIndex: computeNextIndex,
