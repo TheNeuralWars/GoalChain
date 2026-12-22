@@ -333,8 +333,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalworld-site-20261222",
         "merge_order": 1,
         "domain": "literary",
-        "verified_head_sha": "2f1071fa",
-        "label": "GoalWorld Site, Living Canon v7.1, Interactive EN/ES Canon Explorer, Hardened Bilingual SEO & Press-Kit/Kit 10366763 Parity",
+        "verified_head_sha": "a20181fc",
+        "label": "GoalWorld Site, Living Canon v7.1, Hardened Interactive EN/ES Canon Explorer, Bilingual SEO & Press-Kit/Kit 10366763 Parity",
         "checks": (
             _check_spec(
                 "site-build",
@@ -374,7 +374,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-site-unit",
-                "Run GoalWorld Site, Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (225 tests)",
+                "Run GoalWorld Site, Hardened Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (228 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -411,12 +411,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "a63e5eac",
-        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack & Festival-Bundle Dossier Pack (8 Fail-Closed Gates)",
+        "verified_head_sha": "d2b5d0f4",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack & Hardened Festival-Bundle Dossier Pack (8 Fail-Closed Gates)",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline & Festival-Bundle unit tests (139 tests)",
+                "Run Neural Wars Film Pipeline & Hardened Festival-Bundle unit tests (143 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -460,8 +460,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalchain-devnet-20261222",
         "merge_order": 3,
         "domain": "goalchain",
-        "verified_head_sha": "97386f6e",
-        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys & Deterministic Leaderboard Replay Verifier",
+        "verified_head_sha": "745ae459",
+        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys & Hardened Deterministic Leaderboard Replay Verifier",
         "checks": (
             _check_spec(
                 "tests-goalchain-core",
@@ -478,7 +478,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-goalchain-extended",
-                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene & Leaderboard Replay Verifier Node tests (43 tests)",
+                "Run GoalChain Webapp a11y/i18n, Chaos, Devnet Hygiene & Hardened Leaderboard Replay Verifier Node tests (47 tests)",
                 "unit_tests",
                 (
                     "node",

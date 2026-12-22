@@ -46,16 +46,16 @@ class TestVerifyAllBundles(unittest.TestCase):
         self.assertEqual(result["summary"]["selected_bundles"], 4)
         self.assertEqual(result["summary"]["checks_failed"], 0)
         self.assertEqual(result["summary"]["warnings_count"], 0)
-        self.assertGreater(result["summary"]["checks_dry_run"], 0)
+        self.assertEqual(result["summary"]["checks_dry_run"], 19)
 
         bundles = result["bundles"]
         self.assertEqual([b["branch"] for b in bundles], EXPECTED_FOUR_BRANCHES)
         self.assertEqual([b["merge_order"] for b in bundles], [1, 2, 3, 4])
 
         by_branch = {b["branch"]: b for b in bundles}
-        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "2f1071fa")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "a63e5eac")
-        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "97386f6e")
+        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "a20181fc")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "d2b5d0f4")
+        self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "745ae459")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
         gc_extended = next(
             c for c in by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["checks"]
