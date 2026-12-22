@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { validateDevnetRpcUrl, validatePublicKey } from "@goalchain/sdk";
 export const contributorEpochCommand = new Command("contributor-epoch")
     .description("Run contributor epoch transition")
     .requiredOption("--treasury-ata <address>", "Treasury token account address")
@@ -14,7 +15,10 @@ export const contributorEpochCommand = new Command("contributor-epoch")
     .option("--dry-run", "Print what would be done without executing", false)
     .action(async (opts) => {
     try {
-        process.env.RPC_URL = opts.rpcUrl;
+        const safeRpcUrl = validateDevnetRpcUrl(opts.rpcUrl);
+        const safeProgramId = validatePublicKey(opts.programId, "programId").toBase58();
+        process.env.RPC_URL = safeRpcUrl;
+        process.env.PROGRAM_ID = safeProgramId;
         process.env.ORACLE_KEYPAIR_PATH = opts.keypair;
         process.env.TREASURY_ATA = opts.treasuryAta;
         process.env.TOKEN_MINT = opts.tokenMint;
@@ -33,7 +37,8 @@ export const contributorEpochCommand = new Command("contributor-epoch")
         console.log(`  Window Commits: ${opts.windowCommits}`);
         console.log(`  Map Path: ${opts.mapPath || "(default)"}`);
         console.log(`  Epoch ID: ${opts.epochId || "(auto)"}`);
-        console.log(`  RPC URL: ${opts.rpcUrl}`);
+        console.log(`  RPC URL: ${safeRpcUrl}`);
+        console.log(`  Program ID: ${safeProgramId}`);
         console.log(`  Keypair: ${opts.keypair}`);
         if (opts.dryRun) {
             console.log(`[DRY RUN] Would run contributor_epoch_hook with above env vars`);

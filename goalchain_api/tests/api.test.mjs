@@ -233,6 +233,34 @@ test('Express HTTP integration: health, traversal block, Zealy fail-closed, inpu
     process.env.GOALCHAIN_OPS_API_KEY = 'ops-guard-token';
     const crankDenied = await fetch(`${baseUrl}/api/ops/crank`, { method: 'POST' });
     assert.equal(crankDenied.status, 401);
+
+    // 10. Disallowed CORS origin returns clean 403 JSON (no HTML stack trace leak)
+    const corsDenied = await fetch(`${baseUrl}/health`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(corsDenied.status, 403);
+    const corsBody = await corsDenied.json();
+    assert.match(corsBody.error, /CORS/i);
+
+    // 11. Malformed JSON payload returns clean 400 JSON
+    const malformedJson = await fetch(`${baseUrl}/api/whitelist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"broken":',
+    });
+    assert.equal(malformedJson.status, 400);
+    const malformedBody = await malformedJson.json();
+    assert.match(malformedBody.error, /Malformed JSON/i);
+
+    // 12. Proxied loopback ops request (with X-Forwarded-For) denied when ops key unset
+    delete process.env.GOALCHAIN_OPS_API_KEY;
+    const proxiedCrankDenied = await fetch(`${baseUrl}/api/ops/crank`, {
+      method: 'POST',
+      headers: { 'X-Forwarded-For': '203.0.113.55' },
+    });
+    assert.equal(proxiedCrankDenied.status, 401);
+    const proxiedBody = await proxiedCrankDenied.json();
+    assert.equal(proxiedBody.reason, 'proxied_request_requires_ops_key');
   } finally {
     if (prevOpsKey === undefined) delete process.env.GOALCHAIN_OPS_API_KEY;
     else process.env.GOALCHAIN_OPS_API_KEY = prevOpsKey;
@@ -240,4 +268,195 @@ test('Express HTTP integration: health, traversal block, Zealy fail-closed, inpu
     else process.env.ZEALY_WEBHOOK_SECRET = prevZealySecret;
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('Adversarial API security: header spoofing, SSRF IPv4/IPv6 bypasses, prototype pollution, canonicalJson cycles', () => {
+  // 1. Mixed-case, duplicate, conflicting auth headers & reverse-proxy loopback spoofing
+  const envWithKey = { GOALCHAIN_OPS_API_KEY: 'super-secret-ops-key', NODE_ENV: 'production' };
+  assert.equal(
+    security.isAuthorizedOpsRequest({ 'X-API-Key': 'super-secret-ops-key' }, '10.0.0.1', envWithKey).authorized,
+    true,
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest({ 'x-api-key': ['super-secret-ops-key', 'other'] }, '127.0.0.1', envWithKey).reason,
+    'ambiguous_auth_headers',
+  );
+  assert.equal(
+    security.isAuthorizedOpsRequest(
+      { 'x-api-key': 'super-secret-ops-key', authorization: 'Bearer wrong-key' },
+      '127.0.0.1',
+      envWithKey,
+    ).reason,
+    'conflicting_auth_headers',
+  );
+  // Reverse proxy forwarding headers MUST block dev loopback fallback
+  for (const proxyHeader of [
+    { 'x-forwarded-for': '203.0.113.5' },
+    { 'X-Real-IP': '203.0.113.5' },
+    { Forwarded: 'for=203.0.113.5' },
+    { 'cf-connecting-ip': '203.0.113.5' },
+  ]) {
+    const res = security.isAuthorizedOpsRequest(proxyHeader, '127.0.0.1', { NODE_ENV: 'development' });
+    assert.equal(res.authorized, false);
+    assert.equal(res.reason, 'proxied_request_requires_ops_key');
+  }
+  // Spoofed X-Forwarded-For: 127.0.0.1 from remote IP must fail
+  assert.equal(
+    security.isAuthorizedOpsRequest({ 'x-forwarded-for': '127.0.0.1' }, '203.0.113.10', { NODE_ENV: 'development' }).authorized,
+    false,
+  );
+  // "localhost" string as socket remoteAddress must not be accepted
+  assert.equal(
+    security.isAuthorizedOpsRequest({}, 'localhost', { NODE_ENV: 'development' }).authorized,
+    false,
+  );
+  // Constant-time length-mismatch safety
+  assert.equal(security.safeEqualStrings('short', 'much-longer-secret'), false);
+  assert.equal(security.safeEqualStrings('same-secret', 'same-secret'), true);
+
+  // 2. SSRF hardening: trailing dots, RFC1918, link-local, IPv4-mapped IPv6, AWS IMDSv2 IPv6
+  const blockedHooks = [
+    'https://169.254.169.254./latest/meta-data/',
+    'https://metadata.google.internal./computeMetadata/v1',
+    'https://[::ffff:169.254.169.254]/latest/meta-data/',
+    'https://[fd00:ec2::254]/latest/meta-data/',
+    'https://10.0.0.1/hook',
+    'https://172.16.5.10/hook',
+    'https://192.168.1.1/hook',
+    'https://100.64.0.1/hook',
+    'https://0.0.0.0/hook',
+    'https://[fe80::1]/hook',
+    'https://[fc00::1]/hook',
+    'https://@hooks.example.com/hook',
+    'https://hooks.example.com\\@169.254.169.254/hook',
+    'https://hooks.example.com/\r\nhook',
+  ];
+  for (const url of blockedHooks) {
+    assert.equal(
+      security.validateAlertWebhookUrl(url).ok,
+      false,
+      `expected SSRF webhook URL "${JSON.stringify(url)}" to be rejected`,
+    );
+  }
+
+  // 3. Prototype pollution defense & strict validator types
+  const pollutedInput = JSON.parse(
+    '{"userText":"check stamina","context":{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"pwned":true}},"pName":"Messi","nested":{"__proto__":{"x":1},"ok":1}}}',
+  );
+  const coachChecked = security.validateCoachChatPayload(pollutedInput);
+  assert.equal(coachChecked.ok, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(coachChecked.value.context, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(coachChecked.value.context, 'constructor'), false);
+  assert.equal(({}).isAdmin, undefined);
+  assert.equal(({}).pwned, undefined);
+  assert.equal(coachChecked.value.context.pName, 'Messi');
+
+  // Arrays and non-decimal numeric strings rejected
+  assert.equal(security.validateWhitelistPayload([]).ok, false);
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_B,
+      outputMint: VALID_PUBKEY_A,
+      amount: '0x10',
+    }).ok,
+    false,
+  );
+  assert.equal(
+    security.validateJupiterQuotePayload({
+      inputMint: VALID_PUBKEY_B,
+      outputMint: VALID_PUBKEY_A,
+      amount: '1e3',
+    }).ok,
+    false,
+  );
+
+  // canonicalJson rejects circular structures cleanly & omits function/symbol values
+  const cyclic = { a: 1 };
+  cyclic.self = cyclic;
+  assert.throws(() => security.canonicalJson(cyclic), TypeError);
+  assert.equal(security.canonicalJson({ b: 2, fn: () => {}, a: 1 }), '{"a":1,"b":2}');
+
+  // resolveSafeChildPath blocks backslashes & non-strings
+  assert.equal(security.resolveSafeChildPath('/tmp/logs', '..\\..\\etc\\passwd'), null);
+  assert.equal(security.resolveSafeChildPath('/tmp/logs', null), null);
+
+  // getAllowedCorsOrigins ignores wildcard * and null
+  const origins = security.getAllowedCorsOrigins({
+    CORS_ALLOWED_ORIGINS: '*, null, https://preview.goalworld.fun/, javascript:alert(1)',
+  });
+  assert.equal(origins.has('*'), false);
+  assert.equal(origins.has('null'), false);
+  assert.equal(origins.has('https://preview.goalworld.fun'), true);
+});
+
+test('Bounded rate limiter enforces quotas, prevents unbounded map memory growth, and ignores spoofed X-Forwarded-For', () => {
+  let fakeNow = 1_000_000;
+  const limiter = security.createBoundedRateLimiter({
+    windowMs: 10_000,
+    maxRequests: 3,
+    maxEntries: 5,
+    trustProxy: false,
+    now: () => fakeNow,
+  });
+
+  // 3 allowed, 4th blocked
+  assert.equal(limiter.check('198.51.100.1').allowed, true);
+  assert.equal(limiter.check('198.51.100.1').allowed, true);
+  assert.equal(limiter.check('198.51.100.1').allowed, true);
+  const blocked = limiter.check('198.51.100.1');
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSec >= 1);
+
+  // Advances past window -> allowed again
+  fakeNow += 10_001;
+  assert.equal(limiter.check('198.51.100.1').allowed, true);
+
+  // Flood with 100 unique IPs -> map size MUST NEVER exceed maxEntries (5)
+  for (let i = 0; i < 100; i++) {
+    limiter.check(`198.51.100.${i}`);
+    assert.ok(limiter.size() <= 5, `rate limiter map grew beyond maxEntries: ${limiter.size()}`);
+  }
+
+  // Invalid/NaN/negative options safely fall back to finite defaults
+  const sanitized = security.createBoundedRateLimiter({
+    windowMs: Number.NaN,
+    maxRequests: -5,
+    maxEntries: Number.POSITIVE_INFINITY,
+  });
+  assert.equal(sanitized.windowMs, 60_000);
+  assert.equal(sanitized.maxRequests, 60);
+  assert.equal(sanitized.maxEntries, 2048);
+
+  // Middleware ignores spoofed X-Forwarded-For when trustProxy=false
+  const mwLimiter = security.createBoundedRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 2,
+    maxEntries: 10,
+    trustProxy: false,
+  });
+  const invoke = (xff) => {
+    let statusCode = 200;
+    let nextCalled = false;
+    const req = {
+      headers: { 'x-forwarded-for': xff },
+      socket: { remoteAddress: '203.0.113.99' },
+    };
+    const res = {
+      setHeader() {},
+      status(code) {
+        statusCode = code;
+        return { json() {} };
+      },
+    };
+    mwLimiter.middleware(req, res, () => {
+      nextCalled = true;
+    });
+    return { statusCode, nextCalled };
+  };
+  assert.equal(invoke('1.1.1.1').nextCalled, true);
+  assert.equal(invoke('2.2.2.2').nextCalled, true);
+  // 3rd call with yet another spoofed X-Forwarded-For is STILL blocked on real socket IP
+  const third = invoke('3.3.3.3');
+  assert.equal(third.nextCalled, false);
+  assert.equal(third.statusCode, 429);
 });

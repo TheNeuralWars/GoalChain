@@ -16,8 +16,11 @@ import {
   calculateJitoTip,
   fetchTipAccounts,
   submitBundle,
+  buildVaultCrankBundle,
+  executeVaultCrankBundle,
+  waitForBundleConfirmation,
 } from '../dist/jitoBundle.js';
-import { computeVaultCrankSplit, clampShare } from '../dist/vault_crank.js';
+import { computeVaultCrankSplit, clampShare, runVaultCrank } from '../dist/vault_crank.js';
 import { ChainlinkProvider } from '../dist/scraper/providers/chainlink.js';
 import { DriftProvider } from '../dist/scraper/providers/drift.js';
 import {
@@ -230,4 +233,71 @@ test('Regression: contributor_epoch_hook uses IDL account builderContributorEpoc
   const hookSrc = fs.readFileSync(path.resolve(testDir, '../src/contributor_epoch_hook.ts'), 'utf8');
   assert.ok(hookSrc.includes('builderContributorEpoch.fetchNullable'));
   assert.ok(!hookSrc.includes('.builderEpoch.fetch'));
+});
+
+test('Adversarial oracle guardrails: jitoBundle, priorityFees, and vault_crank reject mainnet Connections and spoofed hosts', async () => {
+  const mainnetConn = { rpcEndpoint: 'https://api.mainnet-beta.solana.com' };
+  const heliusMainnetConn = { rpcEndpoint: 'https://rpc.helius.xyz/?api-key=demo' };
+  const payer = Keypair.generate();
+
+  // priorityFees blocks mainnet connections (including Helius mainnet without "mainnet" substring)
+  clearPriorityFeeCache();
+  await assert.rejects(
+    () => getPriorityFeeEstimate(mainnetConn, [payer.publicKey.toBase58()]),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => getPriorityFeeEstimate(heliusMainnetConn, [payer.publicKey.toBase58()]),
+    DevnetGuardrailError,
+  );
+
+  // jitoBundle blocks mainnet Connection before building/signing/polling any transaction
+  await assert.rejects(
+    () =>
+      buildVaultCrankBundle({
+        connection: mainnetConn,
+        payer,
+        stakingIx: null,
+        buybackTx: null,
+        burnTx: null,
+        basePriorityFeeMicroLamports: 10000,
+        priorityTier: PriorityTier.STANDARD,
+        tipAccounts: [],
+      }),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => executeVaultCrankBundle(heliusMainnetConn, payer, null, null, null),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => waitForBundleConfirmation(mainnetConn, 'bundle-1', BLOCK_ENGINE_URLS.devnet),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => fetchTipAccounts('https://ny.block-engine.jito.wtf.'),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => submitBundle('https://eviltestnet.com', []),
+    DevnetGuardrailError,
+  );
+
+  // calculateJitoTip handles NaN/negative inputs safely
+  assert.equal(calculateJitoTip(Number.NaN, PriorityTier.PRIORITY), 0);
+  assert.equal(calculateJitoTip(-500, PriorityTier.URGENT), 1000);
+
+  // vault_crank rejects mainnet RPC_URL upfront even in dry-run mode
+  const prevRpc = process.env.RPC_URL;
+  const prevExec = process.env.VAULT_CRANK_EXECUTE;
+  try {
+    process.env.VAULT_CRANK_EXECUTE = '0';
+    process.env.RPC_URL = 'https://rpc.helius.xyz/?api-key=demo';
+    await assert.rejects(() => runVaultCrank(), DevnetGuardrailError);
+  } finally {
+    if (prevRpc === undefined) delete process.env.RPC_URL;
+    else process.env.RPC_URL = prevRpc;
+    if (prevExec === undefined) delete process.env.VAULT_CRANK_EXECUTE;
+    else process.env.VAULT_CRANK_EXECUTE = prevExec;
+  }
 });

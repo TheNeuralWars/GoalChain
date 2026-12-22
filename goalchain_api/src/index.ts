@@ -28,6 +28,7 @@ import {
   validateAlertWebhookUrl,
   isAuthorizedOpsRequest,
   getAllowedCorsOrigins,
+  createBoundedRateLimiter,
 } from "./security";
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
@@ -36,6 +37,13 @@ export const app = express();
 const port = process.env.PORT || 3001;
 
 const allowedOrigins = getAllowedCorsOrigins();
+const publicWriteLimiter = createBoundedRateLimiter({
+  windowMs: 60_000,
+  maxRequests: Number(process.env.API_PUBLIC_RATE_LIMIT_PER_MIN || "60"),
+  maxEntries: 2048,
+  trustProxy: false,
+});
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -44,7 +52,10 @@ app.use(
       if (allowedOrigins.has(normalized)) {
         return callback(null, true);
       }
-      return callback(new Error(`Origin not allowed by CORS policy: ${origin}`));
+      const err: any = new Error(`Origin not allowed by CORS policy: ${origin}`);
+      err.status = 403;
+      err.code = "CORS_ORIGIN_DENIED";
+      return callback(err);
     },
   }),
 );
@@ -53,7 +64,7 @@ app.use(express.json({ limit: "64kb" }));
 function requireOpsAuth(req: Request, res: Response, next: NextFunction) {
   const auth = isAuthorizedOpsRequest(
     req.headers as Record<string, string | string[] | undefined>,
-    req.socket?.remoteAddress || req.ip,
+    req.socket?.remoteAddress,
   );
   if (!auth.authorized) {
     return res.status(401).json({
@@ -110,8 +121,11 @@ function parseCsv(content: string): EconomySnapshotRow[] {
   const headers = parseLine(lines[0]).map((h) => h.trim());
   return lines.slice(1).map((line) => {
     const values = parseLine(line);
-    const row: EconomySnapshotRow = {};
+    const row: EconomySnapshotRow = Object.create(null);
     headers.forEach((header, idx) => {
+      if (header === "__proto__" || header === "constructor" || header === "prototype") {
+        return;
+      }
       row[header] = (values[idx] ?? "").trim();
     });
     return row;
@@ -972,7 +986,7 @@ app.post("/api/economy/health/alert", requireOpsAuth, async (req, res) => {
 });
 
 // Whitelist: Save validated Solana wallet and optional email
-app.post("/api/whitelist", (req, res) => {
+app.post("/api/whitelist", publicWriteLimiter.middleware, (req, res) => {
   const checked = validateWhitelistPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.statusCode ?? 400).json({ error: checked.error });
@@ -1015,7 +1029,7 @@ app.post("/api/whitelist", (req, res) => {
 });
 
 // Chat Proxy Route for Eliza AI Coach & Advisor (securely hides developer's GEMINI_API_KEY with strict guardrails)
-app.post("/api/coach/chat", async (req, res) => {
+app.post("/api/coach/chat", publicWriteLimiter.middleware, async (req, res) => {
   const checked = validateCoachChatPayload(req.body);
   if (!checked.ok) {
     return res.status(checked.statusCode ?? 400).json({ error: checked.error });
@@ -1200,7 +1214,7 @@ Pregunta del manager: "${userText}"`;
 // Jupiter Quote Endpoint (Devnet Simulation / Reference Pricing Only)
 // ============================================
 
-app.post("/api/solana/jupiter/quote", async (req, res) => {
+app.post("/api/solana/jupiter/quote", publicWriteLimiter.middleware, async (req, res) => {
   try {
     const checked = validateJupiterQuotePayload(req.body);
     if (!checked.ok) {
@@ -1428,10 +1442,10 @@ app.put("/api/marketing/runs/:id", requireOpsAuth, (req, res) => {
       return res.status(404).json({ error: "Run not found" });
     }
 
-    if (topic !== undefined) run.topic = topic;
-    if (post_text !== undefined) run.post_text = post_text;
-    if (image_prompt !== undefined) run.image_prompt = image_prompt;
-    if (video_prompt !== undefined) run.video_prompt = video_prompt;
+    if (topic !== undefined && (typeof topic === "string" || topic === null)) run.topic = topic;
+    if (post_text !== undefined && (typeof post_text === "string" || post_text === null)) run.post_text = post_text;
+    if (image_prompt !== undefined && (typeof image_prompt === "string" || image_prompt === null)) run.image_prompt = image_prompt;
+    if (video_prompt !== undefined && (typeof video_prompt === "string" || video_prompt === null)) run.video_prompt = video_prompt;
 
     safeWriteRuns(runs);
     return res.json({ success: true, run });
@@ -1585,7 +1599,7 @@ app.get("/api/marketing/pipeline/health", (_req, res) => {
 });
 
 // 8. NoahAI Commentary Endpoint (Sprint 1)
-app.post("/api/noahai/commentary", (req, res) => {
+app.post("/api/noahai/commentary", publicWriteLimiter.middleware, (req, res) => {
   try {
     const { player_id } = req.body ?? {};
     const safePlayer = typeof player_id === "string" && player_id.trim().length > 0
@@ -1636,95 +1650,117 @@ async function assignDiscordRole(userId: string, roleId: string): Promise<void> 
   }
 }
 
-app.post("/api/zealy/webhook", async (req, res) => {
-  const signature = req.headers["x-zealy-signature"] as string | undefined;
-  const verification = verifyHmacSha256Signature(
-    canonicalJson(req.body),
-    signature,
-    process.env.ZEALY_WEBHOOK_SECRET,
-    {
-      allowUnsignedDev:
-        process.env.NODE_ENV !== "production" &&
-        process.env.ALLOW_UNSIGNED_DEV_WEBHOOKS === "1",
-    },
-  );
-
-  if (!verification.valid) {
-    return res.status(401).json({ error: "Invalid signature", reason: verification.reason });
-  }
-
-  const { wallet, user_id, quest_id } = (req.body ?? {}) as {
-    wallet?: unknown;
-    user_id?: unknown;
-    quest_id?: unknown;
-  };
-
-  if (
-    typeof wallet !== "string" ||
-    typeof user_id !== "string" ||
-    typeof quest_id !== "string" ||
-    !wallet.trim() ||
-    !user_id.trim() ||
-    !quest_id.trim()
-  ) {
-    return res.status(400).json({ error: "wallet, user_id, and quest_id must be non-empty strings" });
-  }
-
-  let normalizedWallet: string;
+app.post("/api/zealy/webhook", publicWriteLimiter.middleware, async (req, res) => {
   try {
-    normalizedWallet = validatePublicKey(wallet, "wallet").toBase58();
-  } catch (err: any) {
-    return res.status(400).json({ error: err?.message || "Invalid wallet public key" });
-  }
+    const rawSig = req.headers["x-zealy-signature"];
+    const signature = typeof rawSig === "string" ? rawSig : undefined;
+    const verification = verifyHmacSha256Signature(
+      canonicalJson(req.body),
+      signature,
+      process.env.ZEALY_WEBHOOK_SECRET,
+      {
+        allowUnsignedDev:
+          process.env.NODE_ENV !== "production" &&
+          process.env.ALLOW_UNSIGNED_DEV_WEBHOOKS === "1",
+      },
+    );
 
-  // Allowlist check — wallet must be in whitelist.json (fail-closed)
-  const whitelistPath = path.join(__dirname, "../data/whitelist.json");
-  let whitelisted = false;
-  try {
-    if (fs.existsSync(whitelistPath)) {
-      const whitelist = JSON.parse(fs.readFileSync(whitelistPath, "utf-8")) as Array<{ wallet: string }>;
-      whitelisted = whitelist.some((entry) => entry.wallet === normalizedWallet);
+    if (!verification.valid) {
+      return res.status(401).json({ error: "Invalid signature", reason: verification.reason });
     }
-  } catch (err) {
-    console.error("[Zealy] Failed to read whitelist.json:", err);
-    return res.status(503).json({ error: "Allowlist store unavailable" });
+
+    const { wallet, user_id, quest_id } = (req.body ?? {}) as {
+      wallet?: unknown;
+      user_id?: unknown;
+      quest_id?: unknown;
+    };
+
+    if (
+      typeof wallet !== "string" ||
+      typeof user_id !== "string" ||
+      typeof quest_id !== "string" ||
+      !wallet.trim() ||
+      !user_id.trim() ||
+      !quest_id.trim()
+    ) {
+      return res.status(400).json({ error: "wallet, user_id, and quest_id must be non-empty strings" });
+    }
+
+    let normalizedWallet: string;
+    try {
+      normalizedWallet = validatePublicKey(wallet, "wallet").toBase58();
+    } catch (err: any) {
+      return res.status(400).json({ error: err?.message || "Invalid wallet public key" });
+    }
+
+    // Allowlist check — wallet must be in whitelist.json (fail-closed)
+    const whitelistPath = path.join(__dirname, "../data/whitelist.json");
+    let whitelisted = false;
+    try {
+      if (fs.existsSync(whitelistPath)) {
+        const whitelist = JSON.parse(fs.readFileSync(whitelistPath, "utf-8")) as Array<{ wallet: string }>;
+        whitelisted = whitelist.some((entry) => entry.wallet === normalizedWallet);
+      }
+    } catch (err) {
+      console.error("[Zealy] Failed to read whitelist.json:", err);
+      return res.status(503).json({ error: "Allowlist store unavailable" });
+    }
+
+    if (!whitelisted) {
+      console.warn(`[Zealy] Wallet ${normalizedWallet} not in allowlist — ignoring quest completion`);
+      return res.status(403).json({ error: "Wallet not in allowlist" });
+    }
+
+    // Log completion (bounded rotation at 1000 entries)
+    const completionsPath = path.join(__dirname, "../data/zealy_completions.json");
+    const dataDir = path.dirname(completionsPath);
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+
+    let completions: Array<Record<string, unknown>> = [];
+    if (fs.existsSync(completionsPath)) {
+      try { completions = JSON.parse(fs.readFileSync(completionsPath, "utf-8")); } catch { /* corrupt file */ }
+    }
+
+    const roleId = process.env.DISCORD_ZEALY_ROLE_ID || process.env.DISCORD_DEGEN_ROLE_ID;
+    completions.push({
+      wallet: normalizedWallet,
+      user_id: user_id.trim(),
+      quest_id: quest_id.trim(),
+      timestamp: new Date().toISOString(),
+      role_assigned: Boolean(roleId),
+    });
+    if (completions.length > 1000) {
+      completions = completions.slice(-1000);
+    }
+    fs.writeFileSync(completionsPath, JSON.stringify(completions, null, 2));
+
+    // Assign Discord role asynchronously (don't block response)
+    if (roleId) {
+      assignDiscordRole(user_id.trim(), roleId).catch(console.error);
+    }
+
+    console.log(`[Zealy] Quest completed: ${quest_id} by wallet ${normalizedWallet} (user ${user_id})`);
+    return res.json({ ok: true, success: true, message: "Quest completion recorded" });
+  } catch (err: any) {
+    console.error("[Zealy] Unexpected webhook handler error:", err);
+    return res.status(500).json({ error: "Failed to process Zealy webhook" });
   }
+});
 
-  if (!whitelisted) {
-    console.warn(`[Zealy] Wallet ${normalizedWallet} not in allowlist — ignoring quest completion`);
-    return res.status(403).json({ error: "Wallet not in allowlist" });
+// Structured error handler (prevents HTML stack-trace leakage on CORS / malformed JSON / oversize body)
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(err);
+  if (err?.code === "CORS_ORIGIN_DENIED") {
+    return res.status(403).json({ error: "Origin not allowed by CORS policy" });
   }
-
-  // Log completion (bounded rotation at 1000 entries)
-  const completionsPath = path.join(__dirname, "../data/zealy_completions.json");
-  const dataDir = path.dirname(completionsPath);
-  if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-
-  let completions: Array<Record<string, unknown>> = [];
-  if (fs.existsSync(completionsPath)) {
-    try { completions = JSON.parse(fs.readFileSync(completionsPath, "utf-8")); } catch { /* corrupt file */ }
+  if (err?.type === "entity.too.large" || err?.status === 413) {
+    return res.status(413).json({ error: "Request body too large" });
   }
-
-  const roleId = process.env.DISCORD_ZEALY_ROLE_ID || process.env.DISCORD_DEGEN_ROLE_ID;
-  completions.push({
-    wallet: normalizedWallet,
-    user_id: user_id.trim(),
-    quest_id: quest_id.trim(),
-    timestamp: new Date().toISOString(),
-    role_assigned: Boolean(roleId),
-  });
-  if (completions.length > 1000) {
-    completions = completions.slice(-1000);
+  if (err instanceof SyntaxError && (err as { status?: number }).status === 400) {
+    return res.status(400).json({ error: "Malformed JSON payload" });
   }
-  fs.writeFileSync(completionsPath, JSON.stringify(completions, null, 2));
-
-  // Assign Discord role asynchronously (don't block response)
-  if (roleId) {
-    assignDiscordRole(user_id.trim(), roleId).catch(console.error);
-  }
-
-  console.log(`[Zealy] Quest completed: ${quest_id} by wallet ${normalizedWallet} (user ${user_id})`);
-  return res.json({ ok: true, success: true, message: "Quest completion recorded" });
+  console.error("[API] Unhandled middleware error:", err);
+  return res.status(500).json({ error: "Internal server error" });
 });
 
 if (require.main === module) {

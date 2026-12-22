@@ -8,6 +8,7 @@ export interface RetryOptions {
     retryableStatusCodes?: number[];
     shouldRetry?: (error: unknown) => boolean;
     onRetry?: (attempt: number, error: Error) => void;
+    signal?: AbortSignal | null;
 }
 export interface FetchTimeoutOptions {
     timeoutMs?: number;
@@ -33,11 +34,17 @@ export declare class RetryableHttpError extends Error {
 }
 /**
  * Determines if an error is retryable.
- * Respects custom `retryableStatusCodes` when provided.
+ * Respects custom `retryableStatusCodes` when provided and guards against circular `.cause` graphs.
  */
 export declare function isRetryableError(error: unknown, retryableStatusCodes?: readonly number[]): boolean;
 /**
- * Generic retry wrapper with exponential backoff and proportional jitter.
+ * Computes a guaranteed finite, non-negative backoff delay in `[0, maxDelayMs]`
+ * safely handling `NaN`, negative, zero, and exponential-overflow inputs.
+ */
+export declare function computeBackoffDelay(attempt: number, baseDelayMs: number, maxDelayMs: number, randomFn?: () => number): number;
+/**
+ * Generic retry wrapper with exponential backoff, proportional jitter,
+ * NaN/negative/overflow sanitization, and optional AbortSignal cancellation.
  */
 export declare function retryWithBackoff<T>(fn: () => Promise<T>, options?: Partial<RetryOptions>): Promise<T>;
 /**

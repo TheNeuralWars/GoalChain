@@ -20,8 +20,14 @@ async function main() {
     const oraclePubkeyStr = process.env.ORACLE_AUTHORITY_PUBKEY;
     const treasuryTokenAccountStr = process.env.TREASURY_TOKEN_ACCOUNT;
     const jackpotTokenAccountStr = process.env.JACKPOT_TOKEN_ACCOUNT;
-    const feeBps = parseInt(process.env.FEE_BPS || "100"); // default 1%
-    const cutoffSeconds = parseInt(process.env.CUTOFF_BUFFER_SECONDS || "900"); // default 15 mins
+    const feeBps = Number.parseInt(process.env.FEE_BPS || "100", 10); // default 1%
+    const cutoffSeconds = Number.parseInt(process.env.CUTOFF_BUFFER_SECONDS || "900", 10); // default 15 mins
+    if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 10000) {
+        throw new RangeError(`Invalid FEE_BPS "${process.env.FEE_BPS}": must be an integer in [0, 10000].`);
+    }
+    if (!Number.isInteger(cutoffSeconds) || cutoffSeconds < 0) {
+        throw new RangeError(`Invalid CUTOFF_BUFFER_SECONDS "${process.env.CUTOFF_BUFFER_SECONDS}": must be >= 0.`);
+    }
     if (!oraclePubkeyStr || !treasuryTokenAccountStr) {
         console.error("❌ Error: ORACLE_AUTHORITY_PUBKEY and TREASURY_TOKEN_ACCOUNT must be defined in env.");
         process.exit(1);
@@ -55,10 +61,11 @@ async function main() {
     anchor.setProvider(provider);
     // Load program IDL (local build when present, otherwise bundled @goalchain/sdk IDL)
     const localIdlPath = path.join(__dirname, "../../goalchain_program/target/idl/goalchain_program.json");
-    const idl = fs.existsSync(localIdlPath)
+    const loadedIdl = fs.existsSync(localIdlPath)
         ? JSON.parse(fs.readFileSync(localIdlPath, "utf8"))
         : sdkIdl;
-    const program = new anchor.Program(idl, provider);
+    const effectiveIdl = { ...loadedIdl, address: programId.toBase58() };
+    const program = new anchor.Program(effectiveIdl, provider);
     const [configPda] = PublicKey.findProgramAddressSync([Buffer.from("config")], programId);
     console.log(`Config PDA derived:       ${configPda.toBase58()}`);
     const configInfo = await connection.getAccountInfo(configPda);

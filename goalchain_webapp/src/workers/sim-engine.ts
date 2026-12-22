@@ -238,6 +238,10 @@ export class SimEngine {
     const awayPower = awaySpeedAvg;
     const total = homePower + awayPower;
 
+    if (!Number.isFinite(total) || total <= 0) {
+      return this.seededRandom() < 0.5;
+    }
+
     return this.seededRandom() < (homePower / total);
   }
 
@@ -466,7 +470,11 @@ export class SimEngine {
     }
 
     // Time progression
-    const ticksPerMinute = 60000 / this.config.tickRate;
+    const safeTickRate =
+      Number.isFinite(this.config.tickRate) && this.config.tickRate > 0
+        ? this.config.tickRate
+        : 1000;
+    const ticksPerMinute = 60000 / safeTickRate;
     if (this.eventId % Math.max(1, Math.floor(ticksPerMinute / 10)) === 0) {
       this.state.second += 10;
       this.decayStamina();

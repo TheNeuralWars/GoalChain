@@ -1,5 +1,9 @@
 import { PublicKey, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { fetchWithTimeout, validateDevnetBlockEngineUrl } from "@goalchain/sdk";
+import { fetchWithTimeout, validateDevnetBlockEngineUrl, validateDevnetRpcUrl } from "@goalchain/sdk";
+function normalizeBlockEngineBase(rawUrl) {
+    const safeEngineUrl = validateDevnetBlockEngineUrl(rawUrl);
+    return safeEngineUrl.replace(/\/+$/, "").replace(/\/api\/v1$/i, "");
+}
 /**
  * Priority fee tiers matching the strategic decision (2026-06-07).
  * Economy = 50th percentile, Standard = 75th, Priority = 90th, Urgent = 99th + Jito tip
@@ -33,8 +37,8 @@ export const BLOCK_ENGINE_URLS = {
  * Tip accounts are rotated periodically; always fetch dynamically.
  */
 export async function fetchTipAccounts(blockEngineUrl) {
-    const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
-    const tipAccountsUrl = `${safeEngineUrl.replace("/api/v1", "")}/api/v1/tip_accounts`;
+    const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    const tipAccountsUrl = `${baseUrl}/api/v1/tip_accounts`;
     try {
         const response = await fetchWithTimeout(tipAccountsUrl, { timeoutMs: 5000 });
         if (!response.ok) {
@@ -78,8 +82,11 @@ export function calculateJitoTip(basePriorityFeeMicroLamports, tier) {
     const multiplier = TIP_MULTIPLIERS[tier] ?? 0;
     if (multiplier === 0)
         return 0;
+    const safeBaseMicro = Number.isFinite(basePriorityFeeMicroLamports) && basePriorityFeeMicroLamports > 0
+        ? basePriorityFeeMicroLamports
+        : 0;
     // Convert micro-lamports to lamports, apply multiplier
-    const baseFeeLamports = Math.ceil(basePriorityFeeMicroLamports / 1_000_000);
+    const baseFeeLamports = Math.ceil(safeBaseMicro / 1_000_000);
     const tipLamports = Math.ceil(baseFeeLamports * multiplier);
     // Ensure minimum tip of 1000 lamports (0.000001 SOL) for Urgent tier
     return Math.max(tipLamports, tier === PriorityTier.URGENT ? 1000 : 0);
@@ -103,8 +110,8 @@ export function createTipInstruction(payer, tipAccount, tipLamports) {
  * @returns Bundle ID if accepted
  */
 export async function submitBundle(blockEngineUrl, transactions) {
-    const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
-    const rpcUrl = `${safeEngineUrl}/api/v1/bundles`;
+    const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    const rpcUrl = `${baseUrl}/api/v1/bundles`;
     // Serialize transactions to base64
     const encodedTransactions = transactions.map((tx) => Buffer.from(tx.serialize()).toString("base64"));
     const payload = {
@@ -154,8 +161,9 @@ export async function submitBundle(blockEngineUrl, transactions) {
  */
 export async function waitForBundleConfirmation(connection, bundleId, blockEngineUrl, options = {}) {
     const { maxAttempts = 30, pollIntervalMs = 1000, commitment = "confirmed", } = options;
-    const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
-    const statusUrl = `${safeEngineUrl.replace("/api/v1", "")}/api/v1/bundles/${bundleId}`;
+    validateDevnetRpcUrl(connection.rpcEndpoint);
+    const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    const statusUrl = `${baseUrl}/api/v1/bundles/${encodeURIComponent(bundleId)}`;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
             const response = await fetchWithTimeout(statusUrl, { timeoutMs: 5000 });
@@ -208,8 +216,8 @@ export async function waitForBundleConfirmation(connection, bundleId, blockEngin
  * Uses the Block Engine's simulateBundle endpoint if available.
  */
 export async function simulateBundle(blockEngineUrl, transactions) {
-    const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
-    const simulateUrl = `${safeEngineUrl}/api/v1/bundles/simulate`;
+    const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    const simulateUrl = `${baseUrl}/api/v1/bundles/simulate`;
     const encodedTransactions = transactions.map((tx) => Buffer.from(tx.serialize()).toString("base64"));
     const payload = {
         jsonrpc: "2.0",
@@ -239,6 +247,7 @@ export async function simulateBundle(blockEngineUrl, transactions) {
 }
 export async function buildVaultCrankBundle(params) {
     const { connection, payer, stakingIx, buybackTx, burnTx, basePriorityFeeMicroLamports, priorityTier, tipAccounts } = params;
+    validateDevnetRpcUrl(connection.rpcEndpoint);
     // Get priority fee instructions (compute budget + priority fee)
     const { getPriorityFeeInstructions } = await import("./priorityFees.js");
     const priorityFeeIxs = await getPriorityFeeInstructions(connection, [payer.publicKey.toBase58()], 500_000);
@@ -286,6 +295,7 @@ export async function buildVaultCrankBundle(params) {
  */
 export async function executeVaultCrankBundle(connection, payer, stakingIx, buybackTx, burnTx, options = {}) {
     const { blockEngineUrl = BLOCK_ENGINE_URLS.devnet, priorityTier = PriorityTier.STANDARD, maxPollAttempts = 30, } = options;
+    validateDevnetRpcUrl(connection.rpcEndpoint);
     const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
     console.log(`[Jito Bundle] Starting vault crank bundle execution (tier: ${priorityTier})`);
     // 1. Fetch tip accounts
@@ -309,19 +319,19 @@ export async function executeVaultCrankBundle(connection, payer, stakingIx, buyb
         tipAccounts,
     });
     // 4. Simulate bundle (optional but recommended)
-    const simulation = await simulateBundle(blockEngineUrl, bundle);
+    const simulation = await simulateBundle(safeEngineUrl, bundle);
     if (!simulation.success) {
         return { success: false, error: `Bundle simulation failed: ${simulation.error}` };
     }
     console.log(`[Jito Bundle] Simulation successful`);
     // 5. Submit bundle
-    const submission = await submitBundle(blockEngineUrl, bundle);
+    const submission = await submitBundle(safeEngineUrl, bundle);
     if (!submission.success) {
         return { success: false, error: `Bundle submission failed: ${submission.error}` };
     }
     console.log(`[Jito Bundle] Submitted bundle: ${submission.bundleId}`);
     // 6. Wait for confirmation
-    const status = await waitForBundleConfirmation(connection, submission.bundleId, blockEngineUrl, {
+    const status = await waitForBundleConfirmation(connection, submission.bundleId, safeEngineUrl, {
         maxAttempts: maxPollAttempts,
     });
     if (status.status === "Landed") {

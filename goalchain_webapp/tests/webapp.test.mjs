@@ -123,3 +123,40 @@ test('Regression: YieldCalculator cleans up requestAnimationFrame without displa
     'displayValues must NOT be in useEffect dependency array (causes infinite rAF loop)',
   );
 });
+
+test('Regression: goalchainClient enforces devnet guardrail before Anchor calls or wallet signing', () => {
+  const src = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/lib/goalchainClient.ts'), 'utf8');
+  assert.ok(
+    src.includes('validateDevnetRpcUrl(connection.rpcEndpoint)'),
+    'createProgram must validate connection.rpcEndpoint via validateDevnetRpcUrl',
+  );
+  assert.ok(
+    src.includes('address: PROGRAM_ID.toBase58()'),
+    'createProgram must bind effective IDL address to PROGRAM_ID',
+  );
+});
+
+test('SimEngine handles zero/NaN tickRate and zero-speed rosters safely without NaN state', () => {
+  const zeroTeamA = makeTeam('home', 'Zero A', 20);
+  zeroTeamA.players.forEach((p) => { p.speed = 0; });
+  const zeroTeamB = makeTeam('away', 'Zero B', 20);
+  zeroTeamB.players.forEach((p) => { p.speed = 0; });
+
+  const engine = new SimEngine(
+    {
+      matchDuration: 45,
+      tickRate: 0,
+      eventProbability: 50,
+      commentaryInterval: 0,
+      seed: 42,
+    },
+    zeroTeamA,
+    zeroTeamB,
+  );
+  for (let i = 0; i < 50; i++) {
+    const out = engine.step();
+    assert.ok(Number.isFinite(out.state.ballPosition.x));
+    assert.ok(Number.isFinite(out.state.ballPosition.y));
+    assert.ok(Number.isFinite(out.state.minute));
+  }
+});

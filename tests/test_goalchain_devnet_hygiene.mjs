@@ -71,6 +71,43 @@ test('checkDevnetNetworkHygiene catches mainnet RPC/Jito/Explorer leaks and igno
   });
 });
 
+test('checkDevnetNetworkHygiene catches wss://, custom mainnet providers, Jito regions, and WalletAdapterNetwork.Mainnet while allowing devnet providers', () => {
+  withTempWorkspace((tmp) => {
+    writeFixture(
+      tmp,
+      'goalchain_oracle/src/badProviders.ts',
+      [
+        'const ws = "wss://api.mainnet-beta.solana.com";',
+        'const helius = "https://rpc.helius.xyz/?api-key=demo";',
+        'const qn = "https://foo.solana-mainnet.quiknode.pro/abc/";',
+        'const alchemy = "https://solana-mainnet.g.alchemy.com/v2/demo";',
+        'const ankr = "https://rpc.ankr.com/solana";',
+        'const jitoSlc = "https://slc.block-engine.jito.wtf";',
+        'const cluster = clusterApiUrl(`mainnet-beta`);',
+      ].join('\n'),
+    );
+    writeFixture(
+      tmp,
+      'goalchain_webapp/src/wallet/badWallet.tsx',
+      'const net = WalletAdapterNetwork.Mainnet;\n',
+    );
+    writeFixture(
+      tmp,
+      'goalchain_oracle/src/goodDevnet.ts',
+      [
+        'const ok1 = "https://devnet.helius-rpc.com/?api-key=demo";',
+        'const ok2 = "https://rpc.ankr.com/solana_devnet";',
+        'const ok3 = "https://testnet.block-engine.jito.wtf";',
+        'const ok4 = "https://api.devnet.solana.com";',
+      ].join('\n'),
+    );
+
+    const findings = checkDevnetNetworkHygiene(tmp);
+    assert.equal(findings.length, 8);
+    assert.ok(!findings.some((f) => f.file.endsWith('goodDevnet.ts')));
+  });
+});
+
 test('checkCanonicalConfigConsistency detects program ID and Rust constant drift', () => {
   withTempWorkspace((tmp) => {
     writeFixture(

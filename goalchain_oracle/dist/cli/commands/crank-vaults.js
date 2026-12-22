@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { validateDevnetRpcUrl, validatePublicKey } from "@goalchain/sdk";
 export const crankVaultsCommand = new Command("crank-vaults")
     .description("Run vault crank to harvest yield and execute buyback/burn")
     .option("--execute", "Execute on-chain transactions (default: dry-run)", false)
@@ -8,13 +9,17 @@ export const crankVaultsCommand = new Command("crank-vaults")
     .option("--dry-run", "Print what would be done without executing (default: true)", true)
     .action(async (opts) => {
     try {
+        const safeRpcUrl = validateDevnetRpcUrl(opts.rpcUrl);
+        const safeProgramId = validatePublicKey(opts.programId, "programId").toBase58();
         // Use the existing vault_crank.ts logic via dynamic import
         process.env.VAULT_CRANK_EXECUTE = opts.execute ? "1" : "0";
-        process.env.RPC_URL = opts.rpcUrl;
+        process.env.RPC_URL = safeRpcUrl;
+        process.env.PROGRAM_ID = safeProgramId;
         process.env.ORACLE_KEYPAIR_PATH = opts.keypair;
         console.log(`[CLI] Running vault crank...`);
         console.log(`  Mode: ${opts.execute ? "EXECUTE" : "DRY RUN"}`);
-        console.log(`  RPC URL: ${opts.rpcUrl}`);
+        console.log(`  RPC URL: ${safeRpcUrl}`);
+        console.log(`  Program ID: ${safeProgramId}`);
         console.log(`  Keypair: ${opts.keypair}`);
         // Import and run the vault crank explicitly
         const { runVaultCrank } = await import("../../vault_crank.js");

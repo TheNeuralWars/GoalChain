@@ -136,7 +136,7 @@ export function getConnection(
     commitment: 'processed' | 'confirmed' | 'finalized' = 'confirmed',
     rpcUrlOverride?: string,
 ): Connection {
-    const targetRpc = rpcUrlOverride
+    const targetRpc = rpcUrlOverride !== undefined
         ? validateDevnetRpcUrl(rpcUrlOverride)
         : getRpcUrl();
 

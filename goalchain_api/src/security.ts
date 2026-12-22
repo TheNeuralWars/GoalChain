@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import path from "path";
+import type { Request, Response, NextFunction } from "express";
 import { validatePublicKey } from "@goalchain/sdk";
 
 export interface ValidationResult<T> {
@@ -16,45 +17,157 @@ export interface ValidationFailure {
 export type Checked<T> = ValidationResult<T> | ValidationFailure;
 
 const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"]);
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+\.[^\s@]{2,}$/;
+const DECIMAL_INT_PATTERN = /^\d+$/;
+const CONTROL_OR_BACKSLASH_RE = /[\u0000-\u001F\u007F\\]/;
+
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const LOOPBACK_URL_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "[::ffff:7f00:1]", "localhost"]);
+const LOOPBACK_SOCKET_IPS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1"]);
+const PROXY_FORWARDING_HEADERS = [
+  "x-forwarded-for",
+  "x-real-ip",
+  "forwarded",
+  "cf-connecting-ip",
+  "true-client-ip",
+] as const;
+
 const BLOCKED_METADATA_HOSTS = new Set([
   "169.254.169.254",
   "169.254.170.2",
   "metadata.google.internal",
   "metadata.goog",
+  "metadata.azure.com",
+  "instance-data",
   "100.100.100.200",
+  "fd00:ec2::254",
 ]);
 
-/**
- * Deterministic canonical JSON serialization with lexicographically sorted object keys.
- */
-export function canonicalJson(obj: unknown): string {
-  if (obj === null || obj === undefined) return "null";
-  if (typeof obj !== "object") return JSON.stringify(obj);
-  if (Array.isArray(obj)) {
-    return "[" + obj.map(canonicalJson).join(",") + "]";
-  }
-  const record = obj as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return (
-    "{" +
-    keys
-      .filter((k) => record[k] !== undefined)
-      .map((k) => JSON.stringify(k) + ":" + canonicalJson(record[k]))
-      .join(",") +
-    "}"
-  );
+function getOwnProp(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 /**
- * Constant-time string comparison that never throws on length mismatch.
+ * Recursively strips prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+ * and enforces depth, key-count, and string-length bounds on untrusted JSON objects.
+ */
+export function sanitizePlainObject(
+  input: unknown,
+  options: { maxDepth?: number; maxKeys?: number; maxStringLength?: number } = {},
+  depth: number = 0,
+): Record<string, unknown> {
+  const maxDepth = options.maxDepth ?? 4;
+  const maxKeys = options.maxKeys ?? 32;
+  const maxStringLength = options.maxStringLength ?? 256;
+
+  if (!isPlainRecord(input) || depth >= maxDepth) {
+    return {};
+  }
+
+  const out: Record<string, unknown> = {};
+  let added = 0;
+  for (const key of Object.keys(input)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+    if (added >= maxKeys) break;
+    const val = getOwnProp(input, key);
+    if (val === null || typeof val === "boolean") {
+      out[key] = val;
+      added++;
+    } else if (typeof val === "number") {
+      if (Number.isFinite(val)) {
+        out[key] = val;
+        added++;
+      }
+    } else if (typeof val === "string") {
+      out[key] = val.slice(0, maxStringLength);
+      added++;
+    } else if (Array.isArray(val)) {
+      if (depth + 1 < maxDepth) {
+        out[key] = val
+          .slice(0, maxKeys)
+          .filter(
+            (item) =>
+              item === null ||
+              typeof item === "boolean" ||
+              (typeof item === "number" && Number.isFinite(item)) ||
+              typeof item === "string",
+          )
+          .map((item) => (typeof item === "string" ? item.slice(0, maxStringLength) : item));
+        added++;
+      }
+    } else if (isPlainRecord(val)) {
+      if (depth + 1 < maxDepth) {
+        out[key] = sanitizePlainObject(val, options, depth + 1);
+        added++;
+      }
+    }
+  }
+  return out;
+}
+
+function canonicalJsonInternal(obj: unknown, ancestors: Set<object>): string {
+  if (obj === null || obj === undefined) return "null";
+  const t = typeof obj;
+  if (t === "function" || t === "symbol") return "null";
+  if (t !== "object") {
+    const serialized = JSON.stringify(obj);
+    return serialized === undefined ? "null" : serialized;
+  }
+
+  const objectRef = obj as object;
+  if (ancestors.has(objectRef)) {
+    throw new TypeError("Circular reference detected in canonicalJson");
+  }
+  ancestors.add(objectRef);
+
+  try {
+    if (Array.isArray(obj)) {
+      return "[" + obj.map((item) => canonicalJsonInternal(item, ancestors)).join(",") + "]";
+    }
+    const record = obj as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return (
+      "{" +
+      keys
+        .filter((k) => {
+          const v = getOwnProp(record, k);
+          return v !== undefined && typeof v !== "function" && typeof v !== "symbol";
+        })
+        .map(
+          (k) =>
+            JSON.stringify(k) + ":" + canonicalJsonInternal(getOwnProp(record, k), ancestors),
+        )
+        .join(",") +
+      "}"
+    );
+  } finally {
+    ancestors.delete(objectRef);
+  }
+}
+
+/**
+ * Deterministic canonical JSON serialization with lexicographically sorted object keys
+ * and cycle detection.
+ */
+export function canonicalJson(obj: unknown): string {
+  return canonicalJsonInternal(obj, new Set<object>());
+}
+
+/**
+ * Constant-time string comparison that never throws on length mismatch
+ * and avoids leaking secret byte length via early-return timing.
  */
 export function safeEqualStrings(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const hashA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(b, "utf8").digest();
+  const digestsMatch = crypto.timingSafeEqual(hashA, hashB);
+  return digestsMatch && Buffer.byteLength(a, "utf8") === Buffer.byteLength(b, "utf8");
 }
 
 /**
@@ -113,7 +226,11 @@ export function sanitizeRunId(rawId: unknown): string | null {
  * or escape outside `baseDir` is attempted.
  */
 export function resolveSafeChildPath(baseDir: string, childFilename: string): string | null {
-  if (!childFilename || childFilename.includes("\0")) return null;
+  if (typeof baseDir !== "string" || typeof childFilename !== "string") return null;
+  if (!baseDir || !childFilename || baseDir.includes("\0") || childFilename.includes("\0")) {
+    return null;
+  }
+  if (childFilename.includes("\\")) return null;
   if (path.isAbsolute(childFilename)) return null;
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, childFilename);
@@ -130,10 +247,11 @@ export function resolveSafeChildPath(baseDir: string, childFilename: string): st
 export function validateWhitelistPayload(
   body: unknown,
 ): Checked<{ wallet: string; email: string }> {
-  if (!body || typeof body !== "object") {
+  if (!isPlainRecord(body)) {
     return { ok: false, error: "Request body must be a JSON object", statusCode: 400 };
   }
-  const { wallet, email } = body as Record<string, unknown>;
+  const wallet = getOwnProp(body, "wallet");
+  const email = getOwnProp(body, "email");
   let pubkeyStr: string;
   try {
     pubkeyStr = validatePublicKey(wallet, "wallet").toBase58();
@@ -157,24 +275,37 @@ export function validateWhitelistPayload(
 }
 
 /**
- * Validates `POST /api/coach/chat` payloads.
+ * Validates `POST /api/coach/chat` payloads and strips prototype-pollution keys from `context`.
  */
 export function validateCoachChatPayload(
   body: unknown,
 ): Checked<{ userText: string; context: Record<string, unknown> }> {
-  if (!body || typeof body !== "object") {
+  if (!isPlainRecord(body)) {
     return { ok: false, error: "Request body must be a JSON object", statusCode: 400 };
   }
-  const { userText, context } = body as Record<string, unknown>;
+  const userText = getOwnProp(body, "userText");
+  const context = getOwnProp(body, "context");
   if (typeof userText !== "string" || userText.trim().length === 0) {
     return { ok: false, error: "userText must be a non-empty string", statusCode: 400 };
   }
-  const safeContext =
-    context && typeof context === "object" && !Array.isArray(context)
-      ? (context as Record<string, unknown>)
-      : {};
+  const safeContext = isPlainRecord(context)
+    ? sanitizePlainObject(context, { maxDepth: 2, maxKeys: 16, maxStringLength: 128 })
+    : {};
 
   return { ok: true, value: { userText: userText.trim(), context: safeContext } };
+}
+
+function parseStrictPositiveInt(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!DECIMAL_INT_PATTERN.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
 }
 
 /**
@@ -188,10 +319,14 @@ export function validateJupiterQuotePayload(
   amount: number;
   slippageBps: number;
 }> {
-  if (!body || typeof body !== "object") {
+  if (!isPlainRecord(body)) {
     return { ok: false, error: "Request body must be a JSON object", statusCode: 400 };
   }
-  const { inputMint, outputMint, amount, slippageBps = 50 } = body as Record<string, unknown>;
+  const inputMint = getOwnProp(body, "inputMint");
+  const outputMint = getOwnProp(body, "outputMint");
+  const amount = getOwnProp(body, "amount");
+  const rawSlippage = getOwnProp(body, "slippageBps");
+  const slippageBps = rawSlippage === undefined ? 50 : rawSlippage;
 
   let validInputMint: string;
   let validOutputMint: string;
@@ -206,14 +341,8 @@ export function validateJupiterQuotePayload(
     return { ok: false, error: "inputMint and outputMint must differ", statusCode: 400 };
   }
 
-  const parsedAmount = typeof amount === "string" ? Number(amount) : amount;
-  if (
-    typeof parsedAmount !== "number" ||
-    !Number.isFinite(parsedAmount) ||
-    !Number.isInteger(parsedAmount) ||
-    parsedAmount <= 0 ||
-    parsedAmount > Number.MAX_SAFE_INTEGER
-  ) {
+  const parsedAmount = parseStrictPositiveInt(amount);
+  if (parsedAmount === null || parsedAmount <= 0 || parsedAmount > Number.MAX_SAFE_INTEGER) {
     return {
       ok: false,
       error: "amount must be a positive integer in base units",
@@ -221,14 +350,8 @@ export function validateJupiterQuotePayload(
     };
   }
 
-  const parsedSlippage = typeof slippageBps === "string" ? Number(slippageBps) : slippageBps;
-  if (
-    typeof parsedSlippage !== "number" ||
-    !Number.isFinite(parsedSlippage) ||
-    !Number.isInteger(parsedSlippage) ||
-    parsedSlippage < 1 ||
-    parsedSlippage > 5000
-  ) {
+  const parsedSlippage = parseStrictPositiveInt(slippageBps);
+  if (parsedSlippage === null || parsedSlippage < 1 || parsedSlippage > 5000) {
     return {
       ok: false,
       error: "slippageBps must be an integer between 1 and 5000",
@@ -247,14 +370,92 @@ export function validateJupiterQuotePayload(
   };
 }
 
+function hasAuthorityAtSign(trimmedUrl: string): boolean {
+  const schemeEnd = trimmedUrl.indexOf("://");
+  if (schemeEnd === -1) return false;
+  const rest = trimmedUrl.slice(schemeEnd + 3);
+  const authorityEnd = rest.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
+  return authority.includes("@");
+}
+
+function isBlockedPrivateIpv4(octets: [number, number, number, number]): boolean {
+  const [a, b] = octets;
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT / Alibaba IMDS
+  if (a === 127) return true; // 127.0.0.0/8 loopback (handled explicitly before this check)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud IMDS
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (nums.some((n) => n < 0 || n > 255)) return null;
+  return nums as [number, number, number, number];
+}
+
+function isBlockedPrivateOrMetadataIp(normalizedHost: string): boolean {
+  const ipv4 = parseIpv4Octets(normalizedHost);
+  if (ipv4) {
+    return isBlockedPrivateIpv4(ipv4);
+  }
+
+  const unbracketed =
+    normalizedHost.startsWith("[") && normalizedHost.endsWith("]")
+      ? normalizedHost.slice(1, -1)
+      : normalizedHost;
+
+  if (!unbracketed.includes(":")) return false;
+
+  if (BLOCKED_METADATA_HOSTS.has(unbracketed)) return true;
+  if (unbracketed === "::" || unbracketed === "0:0:0:0:0:0:0:0") return true;
+
+  // IPv4-mapped IPv6 in hex form (Node WHATWG URL normalizes ::ffff:169.254.169.254 -> ::ffff:a9fe:a9fe)
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(unbracketed);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isBlockedPrivateIpv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+  }
+  const mappedDot = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(unbracketed);
+  if (mappedDot) {
+    const octets = parseIpv4Octets(mappedDot[1]);
+    if (octets) return isBlockedPrivateIpv4(octets);
+  }
+
+  // IPv6 ULA (fc00::/7 -> fc.. or fd..), link-local (fe80::/10 -> fe8..feb), multicast (ff00::/8)
+  const firstGroup = unbracketed.split(":")[0] || "0";
+  const firstWord = parseInt(firstGroup, 16);
+  if (Number.isFinite(firstWord)) {
+    if ((firstWord & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (incl. AWS fd00:ec2::254)
+    if ((firstWord & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstWord & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  }
+
+  return false;
+}
+
 /**
- * Validates outbound alert webhook URLs to prevent SSRF to cloud metadata or non-HTTP schemes.
+ * Validates outbound alert webhook URLs to prevent SSRF to cloud metadata,
+ * RFC1918/private/link-local IPs, IPv4-mapped IPv6, or non-HTTP schemes.
  */
 export function validateAlertWebhookUrl(rawUrl: string): Checked<string> {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
     return { ok: false, error: "Webhook URL is empty" };
   }
+  if (CONTROL_OR_BACKSLASH_RE.test(rawUrl)) {
+    return { ok: false, error: "Webhook URL must not contain control characters or backslashes" };
+  }
   const trimmed = rawUrl.trim();
+  if (hasAuthorityAtSign(trimmed)) {
+    return { ok: false, error: "Webhook URL must not include embedded credentials" };
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -270,12 +471,20 @@ export function validateAlertWebhookUrl(rawUrl: string): Checked<string> {
     return { ok: false, error: "Webhook URL must not include embedded credentials" };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) {
+    return { ok: false, error: "Webhook URL has empty hostname" };
+  }
+
   if (BLOCKED_METADATA_HOSTS.has(host)) {
     return { ok: false, error: `Blocked metadata host: ${host}` };
   }
 
-  const isLoopback = LOOPBACK_IPS.has(host) || host === "[::1]";
+  const isLoopback = LOOPBACK_URL_HOSTS.has(host);
+  if (!isLoopback && isBlockedPrivateOrMetadataIp(host)) {
+    return { ok: false, error: `Blocked private or metadata IP host: ${host}` };
+  }
+
   if (!isLoopback && parsed.protocol !== "https:") {
     return { ok: false, error: "Remote webhook URLs must use https://" };
   }
@@ -283,12 +492,35 @@ export function validateAlertWebhookUrl(rawUrl: string): Checked<string> {
   return { ok: true, value: trimmed };
 }
 
+function collectHeaderValues(
+  headers: Record<string, string | string[] | undefined>,
+  lowerName: string,
+): string[] {
+  const values: string[] = [];
+  if (!headers || typeof headers !== "object") return values;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== lowerName) continue;
+    const raw = getOwnProp(headers as Record<string, unknown>, key);
+    if (typeof raw === "string") {
+      if (raw.trim().length > 0) values.push(raw.trim());
+    } else if (Array.isArray(raw)) {
+      for (const entry of raw) {
+        if (typeof entry === "string" && entry.trim().length > 0) {
+          values.push(entry.trim());
+        }
+      }
+    }
+  }
+  return values;
+}
+
 /**
  * Checks authorization for sensitive state-mutating ops/marketing endpoints.
  * - If `GOALCHAIN_OPS_API_KEY` is configured, requires a constant-time match in
- *   `x-api-key` or `Authorization: Bearer <key>`.
+ *   `x-api-key` or `Authorization: Bearer <key>`, rejecting duplicate/conflicting auth headers.
  * - If `GOALCHAIN_OPS_API_KEY` is unset, fails closed in production (`NODE_ENV=production`)
- *   and allows only loopback requests in local development unless explicitly disabled.
+ *   and allows only direct, non-proxied loopback socket requests in local development
+ *   (denying requests carrying `X-Forwarded-For` / `X-Real-IP` / `Forwarded`).
  */
 export function isAuthorizedOpsRequest(
   headers: Record<string, string | string[] | undefined>,
@@ -297,17 +529,25 @@ export function isAuthorizedOpsRequest(
 ): { authorized: boolean; reason: string } {
   const configuredKey = env.GOALCHAIN_OPS_API_KEY?.trim();
 
-  const rawApiKey = headers["x-api-key"];
-  const headerKey = Array.isArray(rawApiKey) ? rawApiKey[0] : rawApiKey;
+  const apiKeyValues = collectHeaderValues(headers, "x-api-key");
+  const authValues = collectHeaderValues(headers, "authorization");
 
-  const rawAuth = headers["authorization"];
-  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  if (apiKeyValues.length > 1 || authValues.length > 1) {
+    return { authorized: false, reason: "ambiguous_auth_headers" };
+  }
+
+  const headerKey = apiKeyValues[0];
+  const authHeader = authValues[0];
   const bearerKey =
-    authHeader && /^Bearer\s+(.+)$/i.test(authHeader.trim())
-      ? authHeader.trim().replace(/^Bearer\s+/i, "")
+    authHeader && /^Bearer\s+(\S+)$/i.test(authHeader)
+      ? authHeader.replace(/^Bearer\s+/i, "").trim()
       : undefined;
 
-  const suppliedKey = headerKey?.trim() || bearerKey?.trim();
+  if (headerKey && bearerKey && !safeEqualStrings(headerKey, bearerKey)) {
+    return { authorized: false, reason: "conflicting_auth_headers" };
+  }
+
+  const suppliedKey = headerKey || bearerKey;
 
   if (configuredKey) {
     if (!suppliedKey) {
@@ -323,8 +563,16 @@ export function isAuthorizedOpsRequest(
     return { authorized: false, reason: "ops_api_key_required_in_production" };
   }
 
+  // Never allow loopback dev bypass when forwarding headers indicate a reverse proxy
+  const hasProxyHeader = PROXY_FORWARDING_HEADERS.some(
+    (name) => collectHeaderValues(headers, name).length > 0,
+  );
+  if (hasProxyHeader) {
+    return { authorized: false, reason: "proxied_request_requires_ops_key" };
+  }
+
   const normalizedAddr = (remoteAddress || "").trim().toLowerCase();
-  if (LOOPBACK_IPS.has(normalizedAddr)) {
+  if (LOOPBACK_SOCKET_IPS.has(normalizedAddr)) {
     return { authorized: true, reason: "loopback_dev_allowed" };
   }
 
@@ -333,6 +581,7 @@ export function isAuthorizedOpsRequest(
 
 /**
  * Parses configured CORS origins with safe GoalChain Play devnet defaults.
+ * Rejects wildcard `*`, `null`, and malformed non-HTTP(S) origins.
  */
 export function getAllowedCorsOrigins(
   env: Record<string, string | undefined> = process.env,
@@ -346,7 +595,161 @@ export function getAllowedCorsOrigins(
   ];
   const extra = (env.CORS_ALLOWED_ORIGINS || "")
     .split(",")
-    .map((o) => o.trim().replace(/\/$/, ""))
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0 && o !== "*" && o.toLowerCase() !== "null")
+    .map((o) => {
+      try {
+        const parsed = new URL(o);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+        return parsed.origin;
+      } catch {
+        return "";
+      }
+    })
     .filter(Boolean);
   return new Set([...defaults, ...extra]);
+}
+
+export interface RateLimiterOptions {
+  windowMs?: number;
+  maxRequests?: number;
+  maxEntries?: number;
+  trustProxy?: boolean;
+  now?: () => number;
+}
+
+export interface RateLimitCheckResult {
+  allowed: boolean;
+  remaining: number;
+  resetAt: number;
+  retryAfterSec: number;
+}
+
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+}
+
+/**
+ * Creates a bounded-memory fixed-window rate limiter safe against map exhaustion
+ * and `X-Forwarded-For` IP spoofing (defaults strictly to TCP socket remoteAddress).
+ */
+export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
+  const rawWindow = options.windowMs ?? 60_000;
+  const windowMs =
+    Number.isFinite(rawWindow) && rawWindow > 0
+      ? Math.min(3_600_000, Math.max(100, Math.floor(rawWindow)))
+      : 60_000;
+
+  const rawMaxReq = options.maxRequests ?? 60;
+  const maxRequests =
+    Number.isFinite(rawMaxReq) && rawMaxReq >= 1
+      ? Math.min(10_000, Math.floor(rawMaxReq))
+      : 60;
+
+  const rawMaxEntries = options.maxEntries ?? 2048;
+  const maxEntries =
+    Number.isFinite(rawMaxEntries) && rawMaxEntries >= 1
+      ? Math.min(50_000, Math.floor(rawMaxEntries))
+      : 2048;
+
+  const trustProxy = Boolean(options.trustProxy);
+  const nowFn = options.now ?? (() => Date.now());
+  const buckets = new Map<string, RateLimitBucket>();
+
+  function pruneExpired(currentNow: number): void {
+    for (const [k, entry] of buckets.entries()) {
+      if (entry.resetAt <= currentNow) {
+        buckets.delete(k);
+      }
+    }
+  }
+
+  function check(rawKey: string): RateLimitCheckResult {
+    const key = (rawKey || "unknown").slice(0, 128);
+    const currentNow = nowFn();
+    const existing = buckets.get(key);
+
+    if (existing && existing.resetAt > currentNow) {
+      if (existing.count >= maxRequests) {
+        const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - currentNow) / 1000));
+        return {
+          allowed: false,
+          remaining: 0,
+          resetAt: existing.resetAt,
+          retryAfterSec,
+        };
+      }
+      existing.count += 1;
+      // Refresh LRU insertion order
+      buckets.delete(key);
+      buckets.set(key, existing);
+      return {
+        allowed: true,
+        remaining: Math.max(0, maxRequests - existing.count),
+        resetAt: existing.resetAt,
+        retryAfterSec: 0,
+      };
+    }
+
+    if (existing) {
+      buckets.delete(key);
+    }
+
+    if (buckets.size >= maxEntries) {
+      pruneExpired(currentNow);
+      while (buckets.size >= maxEntries) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        buckets.delete(oldestKey);
+      }
+    }
+
+    const resetAt = currentNow + windowMs;
+    buckets.set(key, { count: 1, resetAt });
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - 1),
+      resetAt,
+      retryAfterSec: 0,
+    };
+  }
+
+  function resolveClientKey(req: Request): string {
+    if (trustProxy) {
+      const xff = collectHeaderValues(
+        req.headers as Record<string, string | string[] | undefined>,
+        "x-forwarded-for",
+      )[0];
+      if (xff) {
+        const firstHop = xff.split(",")[0]?.trim();
+        if (firstHop) return firstHop;
+      }
+    }
+    return req.socket?.remoteAddress || "unknown";
+  }
+
+  function middleware(req: Request, res: Response, next: NextFunction) {
+    const result = check(resolveClientKey(req));
+    res.setHeader("X-RateLimit-Limit", String(maxRequests));
+    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+    if (!result.allowed) {
+      res.setHeader("Retry-After", String(result.retryAfterSec));
+      return res.status(429).json({
+        error: "Rate limit exceeded",
+        retryAfterSec: result.retryAfterSec,
+      });
+    }
+    return next();
+  }
+
+  return {
+    check,
+    middleware,
+    size: () => buckets.size,
+    clear: () => buckets.clear(),
+    maxEntries,
+    maxRequests,
+    windowMs,
+  };
 }

@@ -22,13 +22,16 @@ export declare class ValidationError extends Error {
     constructor(field: string, message: string);
 }
 /**
- * Returns true if the URL targets a loopback address (local validator / local dev).
+ * Returns true if the URL targets a loopback address (local validator / local dev)
+ * using an HTTP(S) or WS(S) protocol without embedded credentials or control chars.
  */
 export declare function isLoopbackUrl(rawUrl: string): boolean;
 /**
  * Accurately determines whether an RPC or Block Engine URL appears to target Solana Mainnet.
  * Unlike naive substring checks (e.g. `url.includes("helius")`), this recognizes devnet
- * endpoints hosted by providers such as `https://devnet.helius-rpc.com`.
+ * endpoints hosted by providers such as `https://devnet.helius-rpc.com` while catching
+ * custom mainnet provider domains (Helius, QuickNode, Alchemy, Ankr, Shyft, Jito, etc.),
+ * trailing FQDN dots, uppercase variants, WebSocket (`wss://`) URLs, and percent-encoded paths.
  */
 export declare function isMainnetEndpoint(rawUrl: string): boolean;
 /**
@@ -39,15 +42,22 @@ export declare function isMainnetEndpoint(rawUrl: string): boolean;
 export declare function assertDevnetCluster(rawCluster: string | undefined | null): SandboxCluster;
 export interface ValidateRpcUrlOptions {
     /**
-     * Allow plain HTTP only for loopback addresses (`127.0.0.1`, `localhost`, `::1`).
-     * Defaults to true (non-loopback HTTP is rejected).
+     * Allow plain HTTP (or WS when `allowWebSocket` is true) only for loopback addresses
+     * (`127.0.0.1`, `localhost`, `::1`).
+     * Defaults to true (non-loopback HTTP/WS is rejected).
      */
     requireHttpsForRemote?: boolean;
+    /**
+     * Allow `wss://` (and `ws://` for loopback) WebSocket RPC URLs.
+     * Defaults to false — standard Solana JSON-RPC endpoints must use `https://` or loopback `http://`.
+     */
+    allowWebSocket?: boolean;
 }
 /**
  * Validates that an RPC URL is syntactically valid, uses a safe protocol, contains no
- * embedded userinfo credentials, and does NOT point to Solana Mainnet.
- * Returns the trimmed, normalized URL string.
+ * embedded userinfo credentials, control characters, backslashes, or raw remote IP literals,
+ * and does NOT point to Solana Mainnet.
+ * Returns the trimmed URL string.
  */
 export declare function validateDevnetRpcUrl(rawUrl: string, options?: ValidateRpcUrlOptions): string;
 /**

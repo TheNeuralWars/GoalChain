@@ -2,7 +2,7 @@ import { AnchorProvider, BN, Idl, Program } from '@coral-xyz/anchor';
 import { getAssociatedTokenAddressSync, getMint, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import idl from '@goalchain/sdk/src/goalchain_program.json';
 import { Connection, PublicKey } from '@solana/web3.js';
-import { getProgramId } from '@goalchain/sdk';
+import { getProgramId, validateDevnetRpcUrl } from '@goalchain/sdk';
 
 const PROGRAM_ID = getProgramId();
 const SEEDS = {
@@ -146,10 +146,12 @@ function toUiFixture(pubkey: PublicKey, account: any): FixtureView {
 }
 
 function createProgram(connection: Connection, wallet?: WalletLike): Program<any> {
+  validateDevnetRpcUrl(connection.rpcEndpoint);
   const provider = new AnchorProvider(connection, wallet ?? READONLY_WALLET as any, {
     commitment: 'confirmed',
   });
-  return new Program(idl as unknown as Idl, provider);
+  const effectiveIdl = { ...(idl as unknown as Record<string, unknown>), address: PROGRAM_ID.toBase58() };
+  return new Program(effectiveIdl as unknown as Idl, provider);
 }
 
 function parseAmountToBaseUnits(amountUi: string, decimals: number): BN {

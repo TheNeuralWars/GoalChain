@@ -1,5 +1,5 @@
 import { ComputeBudgetProgram, PublicKey } from "@solana/web3.js";
-import { fetchWithTimeout } from "@goalchain/sdk";
+import { fetchWithTimeout, validateDevnetRpcUrl } from "@goalchain/sdk";
 // 10-second TTL bounded cache for priority fee estimates
 const PRIORITY_FEE_CACHE = new Map();
 const CACHE_TTL_MS = 10_000; // 10 seconds
@@ -10,8 +10,20 @@ const MAX_CACHE_ENTRIES = 256;
 function getCacheKey(accountKeys) {
     return [...accountKeys].sort().join(',');
 }
+function isHeliusHostname(rpcUrl) {
+    try {
+        const host = new URL(rpcUrl).hostname.toLowerCase().replace(/\.+$/, "");
+        return host === "helius-rpc.com" || host.endsWith(".helius-rpc.com") || host.endsWith(".helius.xyz");
+    }
+    catch {
+        return false;
+    }
+}
 function setBoundedCacheEntry(key, value) {
     const now = Date.now();
+    if (PRIORITY_FEE_CACHE.has(key)) {
+        PRIORITY_FEE_CACHE.delete(key);
+    }
     if (PRIORITY_FEE_CACHE.size >= MAX_CACHE_ENTRIES) {
         // Evict expired entries first, then oldest entry
         for (const [k, entry] of PRIORITY_FEE_CACHE.entries()) {
@@ -40,16 +52,16 @@ function isCacheValid(entry) {
  * Results are cached for 10 seconds.
  */
 export async function getPriorityFeeEstimate(connection, accountKeys) {
+    const rpcUrl = validateDevnetRpcUrl(connection.rpcEndpoint);
     const cacheKey = getCacheKey(accountKeys);
     const cached = PRIORITY_FEE_CACHE.get(cacheKey);
     if (cached && isCacheValid(cached)) {
         console.log(`[Priority Fees] Cache hit for ${accountKeys.length} accounts: ${cached.value} micro-lamports`);
         return cached.value;
     }
-    const rpcUrl = connection.rpcEndpoint;
     let estimate = null;
-    // 1. Try Helius if it is a Helius endpoint
-    if (rpcUrl.includes("helius")) {
+    // 1. Try Helius if it is a validated Helius devnet hostname
+    if (isHeliusHostname(rpcUrl)) {
         try {
             const response = await fetchWithTimeout(rpcUrl, {
                 method: "POST",
@@ -71,8 +83,9 @@ export async function getPriorityFeeEstimate(connection, accountKeys) {
             });
             if (response.ok) {
                 const data = (await response.json());
-                if (data.result && data.result.priorityFeeEstimate) {
-                    estimate = Math.ceil(data.result.priorityFeeEstimate);
+                const rawEst = data?.result?.priorityFeeEstimate;
+                if (typeof rawEst === "number" && Number.isFinite(rawEst) && rawEst >= 0) {
+                    estimate = Math.max(10000, Math.ceil(rawEst));
                     console.log(`[Priority Fees] Helius recommended estimate: ${estimate} micro-lamports`);
                 }
             }
@@ -89,10 +102,15 @@ export async function getPriorityFeeEstimate(connection, accountKeys) {
                 lockedWritableAccounts: accountKeys.map(k => new PublicKey(k))
             });
             if (recentFees && recentFees.length > 0) {
-                const sorted = recentFees.map(f => f.prioritizationFee).sort((a, b) => a - b);
-                estimate = sorted[Math.floor(sorted.length * 0.75)]; // 75th percentile
-                console.log(`[Priority Fees] Solana native 75th-percentile estimate: ${estimate} micro-lamports`);
-                estimate = Math.max(estimate, 10000); // Ensure at least 10,000 micro-lamports
+                const sorted = recentFees
+                    .map(f => f.prioritizationFee)
+                    .filter((fee) => typeof fee === "number" && Number.isFinite(fee) && fee >= 0)
+                    .sort((a, b) => a - b);
+                if (sorted.length > 0) {
+                    estimate = sorted[Math.floor(sorted.length * 0.75)]; // 75th percentile
+                    console.log(`[Priority Fees] Solana native 75th-percentile estimate: ${estimate} micro-lamports`);
+                    estimate = Math.max(estimate, 10000); // Ensure at least 10,000 micro-lamports
+                }
             }
         }
         catch (err) {

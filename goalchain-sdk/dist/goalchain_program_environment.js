@@ -98,7 +98,7 @@ let _connection = null;
 let _connectionRpcUrl = null;
 let _connectionCommitment = null;
 export function getConnection(commitment = 'confirmed', rpcUrlOverride) {
-    const targetRpc = rpcUrlOverride
+    const targetRpc = rpcUrlOverride !== undefined
         ? validateDevnetRpcUrl(rpcUrlOverride)
         : getRpcUrl();
     if (!_connection ||

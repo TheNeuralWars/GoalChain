@@ -145,6 +145,8 @@ function fakeTx(prefix: string): string {
 }
 
 export async function runVaultCrank(): Promise<VaultCrankReport> {
+  // Always enforce devnet/localnet guardrails upfront (even in dry-run mode)
+  validateDevnetRpcUrl(getRpcUrl());
   const mode = process.env.VAULT_CRANK_EXECUTE === "1" ? "execute" : "dry-run";
   const principalSol = Number(process.env.VAULT_PRINCIPAL_SOL || "5000");
   const currentSol = Number(process.env.VAULT_CURRENT_SOL || "5032.7");

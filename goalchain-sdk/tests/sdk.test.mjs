@@ -18,9 +18,11 @@ import {
   getConnection,
   resetConnectionForTesting,
   isRetryableError,
+  computeBackoffDelay,
   retryWithBackoff,
   fetchWithTimeout,
   fetchWithTimeoutAndRetry,
+  createFetchWithDefaultTimeout,
 } from '../dist/index.js';
 
 test('SDK exports valid PROGRAM_ID, SEEDS, and IDL aligned to devnet program', () => {
@@ -284,6 +286,231 @@ test('fetchWithTimeoutAndRetry actually retries HTTP 429/503 responses and succe
     );
     assert.equal(exhausted.status, 503);
     assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Adversarial guardrail bypasses: uppercase, trailing dots/slashes, custom mainnet RPCs, IPv4/IPv6, userinfo@, percent-encoding, wss://', () => {
+  // Legitimate devnet & localnet variants must remain allowed
+  const allowedUrls = [
+    'https://api.devnet.solana.com',
+    'HTTPS://API.DEVNET.SOLANA.COM/',
+    'https://devnet.helius-rpc.com/?api-key=demo',
+    'https://rpc-devnet.helius.xyz/?api-key=demo',
+    'https://my-node.solana-devnet.quiknode.pro/abc123/',
+    'https://solana-devnet.g.alchemy.com/v2/demo',
+    'https://rpc.ankr.com/solana_devnet',
+    'https://devnet-rpc.shyft.to/?api_key=demo',
+    'http://127.0.0.1:8899',
+    'http://localhost:8899/',
+    'HTTP://LOCALHOST.:8899/',
+    'http://[::1]:8899',
+    'http://[::ffff:127.0.0.1]:8899',
+  ];
+  for (const url of allowedUrls) {
+    assert.doesNotThrow(
+      () => validateDevnetRpcUrl(url),
+      `expected legitimate sandbox URL "${url}" to be allowed`,
+    );
+    assert.equal(isMainnetEndpoint(url), false, `expected isMainnetEndpoint("${url}") === false`);
+  }
+
+  // Adversarial bypass payloads must ALL be blocked
+  const blockedUrls = [
+    '',
+    '   ',
+    '\t\n',
+    'HTTPS://API.MAINNET-BETA.SOLANA.COM/',
+    'https://api.mainnet-beta.solana.com.',
+    'https://api.mainnet.solana.com',
+    'https://api.solana.com',
+    'https://api.metaplex.solana.com',
+    'https://ny.block-engine.jito.wtf.',
+    'https://slc.block-engine.jito.wtf',
+    'https://london.block-engine.jito.wtf',
+    'https://block-engine.jito.wtf',
+    'https://rpc.helius.xyz/?api-key=demo',
+    'https://helius-rpc.com/?api-key=demo',
+    'https://mainnet.helius-rpc.com/?api-key=demo',
+    'https://my-node.quiknode.pro/secret-token/',
+    'https://my-node.solana-mainnet.quiknode.pro/secret-token/',
+    'https://solana.g.alchemy.com/v2/demo',
+    'https://solana-mainnet.g.alchemy.com/v2/demo',
+    'https://rpc.ankr.com/solana',
+    'https://rpc.ankr.com/solana/my-key',
+    'https://rpc.shyft.to/?api_key=demo',
+    'https://solana-api.projectserum.com',
+    'https://solana-rpc.publicnode.com',
+    'https://solana.public-rpc.com',
+    'https://solana.llamarpc.com',
+    'https://ssc-dao.genesysgo.net',
+    'https://free.rpcpool.com',
+    'https://rpc.triton.one',
+    'https://solana.drpc.org',
+    // Percent-encoded and hash bypasses
+    'https://rpc.example.com/%6d%61%69%6e%6e%65%74',
+    'https://rpc.example.com/%256d%2561%2569%256e%256e%2565%2574',
+    'https://rpc.example.com/?cluster=%6d%61%69%6e%6e%65%74-beta',
+    'https://rpc.example.com/#mainnet-beta',
+    // Raw IPv4 / IPv6 remote addresses
+    'https://139.178.65.155/',
+    'https://2343715227/',
+    'https://0x8bb2419b/',
+    'https://[2606:4700::1]/',
+    'http://0.0.0.0:8899',
+    // Userinfo / authority @ / backslash / control-char parser differentials
+    'https://@api.devnet.solana.com',
+    'https://:@api.devnet.solana.com',
+    'https://devnet.solana.com@api.mainnet-beta.solana.com',
+    'https://api.devnet.solana.com\\@api.mainnet-beta.solana.com',
+    'https://api.dev\nnet.solana.com',
+    'https://api.dev\rnet.solana.com',
+    // WebSocket URLs blocked by default
+    'wss://api.mainnet-beta.solana.com',
+    'wss://api.devnet.solana.com',
+    'ws://127.0.0.1:8900',
+  ];
+
+  for (const url of blockedUrls) {
+    assert.throws(
+      () => validateDevnetRpcUrl(url),
+      DevnetGuardrailError,
+      `expected adversarial URL "${JSON.stringify(url)}" to be rejected`,
+    );
+  }
+
+  // WebSocket opt-in allows devnet wss:// & loopback ws:// while still blocking ALL mainnet wss://
+  assert.equal(
+    validateDevnetRpcUrl('wss://api.devnet.solana.com', { allowWebSocket: true }),
+    'wss://api.devnet.solana.com',
+  );
+  assert.equal(
+    validateDevnetRpcUrl('ws://127.0.0.1:8900', { allowWebSocket: true }),
+    'ws://127.0.0.1:8900',
+  );
+  for (const badWs of [
+    'ws://api.devnet.solana.com',
+    'wss://api.mainnet-beta.solana.com',
+    'wss://rpc.helius.xyz/?api-key=demo',
+    'wss://mainnet.helius-rpc.com/?api-key=demo',
+  ]) {
+    assert.throws(
+      () => validateDevnetRpcUrl(badWs, { allowWebSocket: true }),
+      DevnetGuardrailError,
+      `expected WS URL "${badWs}" to be rejected`,
+    );
+  }
+
+  // Block engine label spoofing & trailing dots
+  assert.equal(
+    validateDevnetBlockEngineUrl('https://ny.testnet.block-engine.jito.wtf/'),
+    'https://ny.testnet.block-engine.jito.wtf/',
+  );
+  for (const badEngine of [
+    'https://eviltestnet.com',
+    'https://not-testnet.block-engine.jito.wtf',
+    'https://ny.block-engine.jito.wtf.',
+    'https://slc.block-engine.jito.wtf',
+  ]) {
+    assert.throws(() => validateDevnetBlockEngineUrl(badEngine), DevnetGuardrailError);
+  }
+
+  // isLoopbackUrl must reject non-HTTP(S)/WS(S) protocols and credentials
+  assert.equal(isLoopbackUrl('ftp://127.0.0.1/file'), false);
+  assert.equal(isLoopbackUrl('http://user:pass@127.0.0.1:8899'), false);
+  assert.equal(isLoopbackUrl('http://[::1]:8899'), true);
+
+  // Explicit empty string override to getConnection must fail closed (never silently fallback)
+  resetConnectionForTesting();
+  assert.throws(() => getConnection('confirmed', ''), DevnetGuardrailError);
+  assert.throws(() => getConnection('confirmed', '   '), DevnetGuardrailError);
+  resetConnectionForTesting();
+});
+
+test('Retry edge cases: NaN/negative/zero/overflow delays, circular cause graph, AbortSignal during backoff', async () => {
+  // computeBackoffDelay invariants under adversarial inputs
+  assert.equal(computeBackoffDelay(0, 0, 0), 0);
+  assert.equal(computeBackoffDelay(2000, 0, 1000), 0); // avoids 0 * Infinity = NaN
+  assert.equal(computeBackoffDelay(0, -100, -50), 0);
+  assert.ok(Number.isFinite(computeBackoffDelay(0, Number.NaN, 10)));
+  assert.ok(computeBackoffDelay(0, Number.NaN, 10) <= 10);
+  assert.ok(computeBackoffDelay(500, 1000, 5000) <= 5000);
+  assert.ok(computeBackoffDelay(0, 500, 50) <= 50); // honors explicit maxDelayMs ceiling
+  assert.ok(computeBackoffDelay(0, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY) <= 2_147_483_647);
+
+  // maxRetries: NaN still runs attempt 0 and rethrows the real error (never throws undefined)
+  let nanAttempts = 0;
+  await assert.rejects(
+    () =>
+      retryWithBackoff(
+        async () => {
+          nanAttempts++;
+          const err = new Error('transient-503');
+          err.status = 503;
+          throw err;
+        },
+        { maxRetries: Number.NaN, baseDelayMs: Number.NaN, maxDelayMs: Number.NaN },
+      ),
+    /transient-503/,
+  );
+  assert.equal(nanAttempts, 1);
+
+  // Zero and negative delays retry cleanly without NaN or stall
+  let zeroDelayCalls = 0;
+  const zeroRes = await retryWithBackoff(
+    async () => {
+      zeroDelayCalls++;
+      if (zeroDelayCalls < 3) {
+        const err = new Error('retry-me');
+        err.status = 503;
+        throw err;
+      }
+      return 'recovered';
+    },
+    { maxRetries: 3, baseDelayMs: -50, maxDelayMs: 0 },
+  );
+  assert.equal(zeroRes, 'recovered');
+  assert.equal(zeroDelayCalls, 3);
+
+  // Circular error.cause graph must not overflow call stack
+  const errA = new Error('a');
+  const errB = new Error('b');
+  errA.cause = errB;
+  errB.cause = errA;
+  assert.equal(isRetryableError(errA), false);
+
+  // Timeout overflow & createFetchWithDefaultTimeout validation
+  await assert.rejects(
+    () => fetchWithTimeout('https://api.devnet.solana.com', { timeoutMs: 3_000_000_000 }),
+    RangeError,
+  );
+  assert.throws(() => createFetchWithDefaultTimeout(Number.NaN), RangeError);
+  assert.throws(() => createFetchWithDefaultTimeout(-5), RangeError);
+  assert.throws(() => createFetchWithDefaultTimeout(3_000_000_000), RangeError);
+
+  // AbortSignal cancels during backoff sleep immediately (without waiting 10s)
+  const originalFetch = globalThis.fetch;
+  try {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response('rate limited', { status: 429 });
+    };
+    const ac = new AbortController();
+    const start = Date.now();
+    setTimeout(() => ac.abort(new DOMException('caller cancelled', 'AbortError')), 25);
+    await assert.rejects(
+      () =>
+        fetchWithTimeoutAndRetry(
+          'https://api.devnet.solana.com',
+          { timeoutMs: 1000, signal: ac.signal },
+          { maxRetries: 3, baseDelayMs: 10_000, maxDelayMs: 10_000 },
+        ),
+      (err) => err.name === 'AbortError',
+    );
+    assert.ok(Date.now() - start < 1000, 'backoff sleep must abort promptly on signal');
+    assert.equal(calls, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

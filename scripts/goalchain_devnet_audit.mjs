@@ -104,23 +104,33 @@ export function checkDevnetNetworkHygiene(rootDir) {
   const forbiddenPatterns = [
     {
       id: 'mainnet-solana-rpc',
-      rx: /https?:\/\/[^'"`\s]*mainnet-beta\.solana\.com/i,
-      msg: 'Hardcoded Solana mainnet-beta RPC URL in runtime code',
+      rx: /(?:https?|wss?):\/\/[^'"`\s]*(?:mainnet(?:-beta)?\.solana\.com|api\.solana\.com|api\.metaplex\.solana\.com)/i,
+      msg: 'Hardcoded Solana mainnet RPC/WS URL in runtime code',
+    },
+    {
+      id: 'mainnet-custom-rpc-provider',
+      rx: /(?:https?|wss?):\/\/[^'"`\s]*(?:mainnet\.helius-rpc\.com|rpc\.helius\.xyz|solana-mainnet\.quiknode\.pro|solana-mainnet\.g\.alchemy\.com|solana\.g\.alchemy\.com|rpc\.ankr\.com\/solana(?![_-]?devnet)\b|rpc\.shyft\.to|solana-api\.projectserum\.com|solana-rpc\.publicnode\.com|solana\.public-rpc\.com|solana\.llamarpc\.com|ssc-dao\.genesysgo\.net|solana\.drpc\.org)/i,
+      msg: 'Hardcoded third-party Solana mainnet RPC/WS provider URL in runtime code',
     },
     {
       id: 'mainnet-jito-engine',
-      rx: /https?:\/\/[^'"`\s]*mainnet\.block-engine\.jito\.wtf/i,
+      rx: /(?:https?|wss?):\/\/(?:(?:mainnet|ny|frankfurt|amsterdam|tokyo|slc|london|dublin|singapore)(?:\.mainnet)?\.)?block-engine\.jito\.wtf/i,
       msg: 'Hardcoded Jito mainnet Block Engine URL in runtime code',
     },
     {
       id: 'mainnet-explorer-fallback',
-      rx: /\?\s*['"]devnet['"]\s*:\s*['"]mainnet(-beta)?['"]/,
+      rx: /\?\s*['"`]devnet['"`]\s*:\s*['"`]mainnet(-beta)?['"`]/i,
       msg: 'Explorer URL helper falls back to mainnet instead of devnet',
     },
     {
       id: 'cluster-allows-mainnet',
-      rx: /clusterApiUrl\(\s*['"]mainnet-beta['"]\s*\)/,
+      rx: /clusterApiUrl\(\s*['"`]mainnet-beta['"`]\s*\)/i,
       msg: 'Direct clusterApiUrl("mainnet-beta") invocation',
+    },
+    {
+      id: 'wallet-adapter-mainnet',
+      rx: /WalletAdapterNetwork\.Mainnet\b/,
+      msg: 'Direct WalletAdapterNetwork.Mainnet usage in runtime code',
     },
   ];
 
@@ -510,10 +520,7 @@ if (isDirectExecution) {
     }
   }
 
-  if (opts.strict && report.summary.block > 0) {
-    process.exit(1);
-  }
-  if (!opts.strict && report.summary.block > 0) {
+  if (report.summary.block > 0) {
     process.exit(1);
   }
 }

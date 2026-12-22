@@ -9,6 +9,7 @@ export interface RetryOptions {
   retryableStatusCodes?: number[];
   shouldRetry?: (error: unknown) => boolean;
   onRetry?: (attempt: number, error: Error) => void;
+  signal?: AbortSignal | null;
 }
 
 export interface FetchTimeoutOptions {
@@ -57,6 +58,8 @@ const DEFAULT_RETRY_OPTIONS: RetryOptions = {
 };
 
 const DEFAULT_TIMEOUT_MS = 10000;
+const MAX_SAFE_TIMEOUT_MS = 2_147_483_647; // Max 32-bit signed setTimeout delay
+const MAX_RETRIES_CAP = 50;
 
 const RETRYABLE_NETWORK_CODES = new Set([
   'ENOTFOUND',
@@ -69,14 +72,18 @@ const RETRYABLE_NETWORK_CODES = new Set([
   'UND_ERR_HEADERS_TIMEOUT',
 ]);
 
-/**
- * Determines if an error is retryable.
- * Respects custom `retryableStatusCodes` when provided.
- */
-export function isRetryableError(
+function isRetryableErrorInternal(
   error: unknown,
-  retryableStatusCodes: readonly number[] = DEFAULT_RETRY_STATUS_CODES,
+  retryableStatusCodes: readonly number[],
+  seen: Set<unknown>,
 ): boolean {
+  if (error && typeof error === 'object') {
+    if (seen.has(error)) {
+      return false;
+    }
+    seen.add(error);
+  }
+
   if (error instanceof RequestTimeoutError) {
     return true;
   }
@@ -109,17 +116,65 @@ export function isRetryableError(
   if (error && typeof error === 'object' && 'cause' in error) {
     const cause = (error as { cause: unknown }).cause;
     if (cause && cause !== error) {
-      return isRetryableError(cause, retryableStatusCodes);
+      return isRetryableErrorInternal(cause, retryableStatusCodes, seen);
     }
   }
   return false;
 }
 
 /**
- * Sleep utility for backoff delays.
+ * Determines if an error is retryable.
+ * Respects custom `retryableStatusCodes` when provided and guards against circular `.cause` graphs.
  */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function isRetryableError(
+  error: unknown,
+  retryableStatusCodes: readonly number[] = DEFAULT_RETRY_STATUS_CODES,
+): boolean {
+  return isRetryableErrorInternal(error, retryableStatusCodes, new Set());
+}
+
+function sanitizeDelayMs(value: number | undefined, fallback: number): number {
+  if (value === undefined || typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  if (value <= 0) return 0;
+  return Math.min(value, MAX_SAFE_TIMEOUT_MS);
+}
+
+function sanitizeMaxRetries(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.min(Math.floor(value), MAX_RETRIES_CAP);
+}
+
+/**
+ * Computes a guaranteed finite, non-negative backoff delay in `[0, maxDelayMs]`
+ * safely handling `NaN`, negative, zero, and exponential-overflow inputs.
+ */
+export function computeBackoffDelay(
+  attempt: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  randomFn: () => number = Math.random,
+): number {
+  const safeBase = sanitizeDelayMs(baseDelayMs, DEFAULT_RETRY_OPTIONS.baseDelayMs);
+  const safeMax = sanitizeDelayMs(
+    maxDelayMs,
+    Math.max(safeBase, DEFAULT_RETRY_OPTIONS.maxDelayMs),
+  );
+  const effectiveBase = Math.min(safeBase, safeMax);
+  if (effectiveBase === 0 || safeMax === 0) {
+    return 0;
+  }
+
+  const safeAttempt = Number.isFinite(attempt) && attempt > 0 ? Math.min(Math.floor(attempt), 53) : 0;
+  const expDelay = Math.min(safeMax, effectiveBase * Math.pow(2, safeAttempt));
+  const jitterCap = Math.min(effectiveBase, 1000);
+  const rawRand = randomFn();
+  const unitRand = Number.isFinite(rawRand) ? Math.min(1, Math.max(0, rawRand)) : 0;
+  return Math.min(expDelay + unitRand * jitterCap, safeMax);
 }
 
 function createAbortError(reason?: unknown): Error {
@@ -136,22 +191,57 @@ function createAbortError(reason?: unknown): Error {
 }
 
 /**
- * Generic retry wrapper with exponential backoff and proportional jitter.
+ * Abort-aware sleep utility for backoff delays (zero listener/timer leaks).
+ */
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal.reason));
+  }
+  const safeMs = sanitizeDelayMs(ms, 0);
+  if (safeMs <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError(signal?.reason));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, safeMs);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+/**
+ * Generic retry wrapper with exponential backoff, proportional jitter,
+ * NaN/negative/overflow sanitization, and optional AbortSignal cancellation.
  */
 export async function retryWithBackoff<T>(
   fn: () => Promise<T>,
   options: Partial<RetryOptions> = {},
 ): Promise<T> {
-  const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? DEFAULT_RETRY_OPTIONS.maxRetries));
-  const baseDelayMs = Math.max(0, options.baseDelayMs ?? DEFAULT_RETRY_OPTIONS.baseDelayMs);
-  const maxDelayMs = Math.max(baseDelayMs, options.maxDelayMs ?? DEFAULT_RETRY_OPTIONS.maxDelayMs);
+  const maxRetries = sanitizeMaxRetries(options.maxRetries, DEFAULT_RETRY_OPTIONS.maxRetries);
+  const baseDelayMs = sanitizeDelayMs(options.baseDelayMs, DEFAULT_RETRY_OPTIONS.baseDelayMs);
+  const maxDelayMs = sanitizeDelayMs(
+    options.maxDelayMs,
+    Math.max(baseDelayMs, DEFAULT_RETRY_OPTIONS.maxDelayMs),
+  );
   const retryableStatusCodes = options.retryableStatusCodes ?? DEFAULT_RETRY_STATUS_CODES;
   const shouldRetry =
     options.shouldRetry ?? ((err: unknown) => isRetryableError(err, retryableStatusCodes));
+  const signal = options.signal;
 
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason);
+    }
+
     try {
       return await fn();
     } catch (error) {
@@ -167,14 +257,11 @@ export async function retryWithBackoff<T>(
         throw error;
       }
 
-      // Exponential backoff with proportional jitter (never exceeds maxDelayMs)
-      const expDelay = baseDelayMs * Math.pow(2, attempt);
-      const jitterCap = Math.min(baseDelayMs, 1000);
-      const delay = Math.min(expDelay + Math.random() * jitterCap, maxDelayMs);
+      const delay = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
 
       options.onRetry?.(attempt + 1, error instanceof Error ? error : new Error(String(error)));
 
-      await sleep(delay);
+      await sleep(delay, signal);
     }
   }
 
@@ -192,8 +279,10 @@ export async function fetchWithTimeout(
 ): Promise<Response> {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, signal, ...fetchOptions } = options;
 
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new RangeError(`timeoutMs must be a positive finite number (got ${timeoutMs})`);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_SAFE_TIMEOUT_MS) {
+    throw new RangeError(
+      `timeoutMs must be a positive finite number <= ${MAX_SAFE_TIMEOUT_MS} (got ${timeoutMs})`,
+    );
   }
 
   if (signal?.aborted) {
@@ -248,6 +337,7 @@ export async function fetchWithTimeoutAndRetry(
   retryOptions: Partial<RetryOptions> = {},
 ): Promise<Response> {
   const retryableCodes = retryOptions.retryableStatusCodes ?? DEFAULT_RETRY_STATUS_CODES;
+  const userOnRetry = retryOptions.onRetry;
 
   try {
     return await retryWithBackoff(
@@ -258,7 +348,18 @@ export async function fetchWithTimeoutAndRetry(
         }
         return response;
       },
-      { ...retryOptions, retryableStatusCodes: [...retryableCodes] },
+      {
+        ...retryOptions,
+        retryableStatusCodes: [...retryableCodes],
+        signal: retryOptions.signal ?? fetchOptions.signal,
+        onRetry: (attempt, error) => {
+          // Drain/cancel discarded intermediate response streams to avoid socket leaks
+          if (error instanceof RetryableHttpError) {
+            error.response.body?.cancel?.().catch(() => {});
+          }
+          userOnRetry?.(attempt, error);
+        },
+      },
     );
   } catch (error) {
     // If retries exhausted on an HTTP error response, return the final Response so callers
@@ -274,6 +375,15 @@ export async function fetchWithTimeoutAndRetry(
  * Creates a fetch function with default timeout.
  */
 export function createFetchWithDefaultTimeout(defaultTimeoutMs: number = DEFAULT_TIMEOUT_MS) {
+  if (
+    !Number.isFinite(defaultTimeoutMs) ||
+    defaultTimeoutMs <= 0 ||
+    defaultTimeoutMs > MAX_SAFE_TIMEOUT_MS
+  ) {
+    throw new RangeError(
+      `defaultTimeoutMs must be a positive finite number <= ${MAX_SAFE_TIMEOUT_MS} (got ${defaultTimeoutMs})`,
+    );
+  }
   return (url: string | URL | Request, options: RequestInit & FetchTimeoutOptions = {}) =>
     fetchWithTimeout(url, { ...options, timeoutMs: options.timeoutMs ?? defaultTimeoutMs });
 }
