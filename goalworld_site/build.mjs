@@ -67,18 +67,36 @@ function loadLiveRenderer() {
   return mod.exports;
 }
 
-function prerenderLive(body, feed, R) {
+const LITERARY_PULSE_SLUGS = new Set(["book", "universe", "press", "reader", "dossier", "cinema"]);
+
+function prerenderLive(body, feed, R, slug = "") {
   let out = body.replace(/<span data-live-updated[^>]*>[^<]*<\/span>/g, `<span data-live-updated>${R.esc(feed.updated || "")}</span>`);
   let boards = 0;
+  const forceLiterary = LITERARY_PULSE_SLUGS.has(slug);
   out = out.replace(/<div class="live-board"([^>]*data-live-feed[^>]*)>([\s\S]*?)<\/div>/g, (all, attrs) => {
     boards++;
+    const attrDomains = (attrs.match(/data-domains="([^"]*)"/) || [])[1] || "";
+    const attrSurface = (attrs.match(/data-surface="([^"]*)"/) || [])[1] || "";
+    const isLiteraryBoard = forceLiterary || attrSurface === "literary" || !attrDomains;
     const opts = {
       detail: /data-detail/.test(attrs),
       max: (attrs.match(/data-max="([^"]*)"/) || [])[1] || "99",
       kind: (attrs.match(/data-kind="([^"]*)"/) || [])[1] || "",
+      domains: isLiteraryBoard ? ["literary", "cinema"] : attrDomains,
+      surface: forceLiterary ? "literary" : attrSurface,
     };
     const html = R.renderBoardHtml(opts, feed);
-    return `<div class="live-board"${attrs.replace('aria-busy="true"', 'aria-busy="false"')}>${html}</div>`;
+    if (isLiteraryBoard && /data-domain="sandbox"/i.test(html)) {
+      throw new Error(`live board brand wall breach on ${slug || "page"}: sandbox item rendered on literary surface`);
+    }
+    let cleanAttrs = attrs.replace('aria-busy="true"', 'aria-busy="false"');
+    if (forceLiterary && !/data-surface=/.test(cleanAttrs)) {
+      cleanAttrs += ' data-surface="literary"';
+    }
+    if (isLiteraryBoard && !/data-domains=/.test(cleanAttrs)) {
+      cleanAttrs += ' data-domains="literary,cinema"';
+    }
+    return `<div class="live-board"${cleanAttrs}>${html}</div>`;
   });
   const declared = (body.match(/data-live-feed/g) || []).length;
   if (boards !== declared) throw new Error(`live board prerender: matched ${boards} of ${declared} [data-live-feed] boards (placeholder markup changed?)`);
@@ -242,7 +260,7 @@ function build() {
     const canonical = isHome ? `${ORIGIN}/` : `${ORIGIN}/${slug}.html`;
     const nav = Object.fromEntries(NAV_KEYS.map((k) => [`NAV_${k}`, meta.nav === k ? ' aria-current="page"' : ""]));
     const jsonLd = buildJsonLd(slug, canonical, meta, body);
-    let bodyOut = feed ? prerenderLive(body, feed, liveR) : body;
+    let bodyOut = feed ? prerenderLive(body, feed, liveR, slug) : body;
     if (slug === "universe" && universeCanon && universeR) {
       bodyOut = prerenderUniverse(bodyOut, universeCanon, universeR);
     }

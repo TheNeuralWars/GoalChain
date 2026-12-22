@@ -41,7 +41,13 @@
      runtime /data/live-feed.json actually changed — no layout shift, no
      screen-reader re-announcement of identical content. */
   function boardOpts(board) {
-    return { detail: board.hasAttribute("data-detail"), max: board.dataset.max || "99", kind: board.dataset.kind || "" };
+    return {
+      detail: board.hasAttribute("data-detail"),
+      max: board.dataset.max || "99",
+      kind: board.dataset.kind || "",
+      domains: board.dataset.domains || "",
+      surface: board.dataset.surface || ""
+    };
   }
   /* Trust boundary: the feed is same-origin, studio-controlled /data/live-feed.json;
      every interpolated value is escaped inside live-feed-render.js (renderBoardHtml). */

@@ -1,0 +1,417 @@
+{
+  "schema_version": "1.0.0",
+  "canon_version": "7.1",
+  "language": "es",
+  "edition": "Código Fracturado — Wave-2 Bilingual Canon Translation",
+  "target_register": "neutral-es",
+  "meta": {
+    "series_title_en": "The Neural Wars",
+    "series_title_es": "Las Guerras Neuronales",
+    "trilogy_title_en": "The Awakening Trilogy",
+    "trilogy_title_es": "La Trilogía del Despertar",
+    "book_1_title_en": "Fractured Code",
+    "book_1_title_es": "Código Fracturado",
+    "book_1_full_title_es": "Las Guerras Neuronales: Código Fracturado",
+    "book_2_title_en": "Earth's New Song",
+    "book_2_title_es": "La Nueva Canción de la Tierra",
+    "author": "Nico Pez",
+    "publisher": "GoalWorld",
+    "structure_en": "15 chapters + epilogue",
+    "structure_es": "15 capítulos + epílogo",
+    "pricing_launch_usd": "$0.99",
+    "pricing_regular_usd": "$3.99",
+    "release_window": "2027",
+    "exact_launch_dates_allowed": false,
+    "store_names_allowed": false
+  },
+  "locked_terms": [
+    {
+      "id": "city_neo_citania",
+      "category": "location",
+      "en": "Neo-Citania",
+      "en_aliases": [],
+      "es": "Neo-Citania",
+      "es_aliases": [],
+      "forbidden_es": ["Neo-Veridia", "Neo Veridia", "NeoVeridia"],
+      "case_sensitive": false,
+      "notes": "Nombre canónico inmutable de la metrópoli en 2148."
+    },
+    {
+      "id": "char_kora_vega",
+      "category": "character",
+      "en": "Kora Vega",
+      "en_aliases": [],
+      "es": "Kora Vega",
+      "es_aliases": [],
+      "forbidden_es": ["Kora Chen"],
+      "case_sensitive": false,
+      "notes": "Deuteragonista y pareja de Mileo Chen. NUNCA hermana ni hermano ni Kora Chen."
+    },
+    {
+      "id": "rel_kora_partner",
+      "category": "relationship",
+      "en": "partner",
+      "en_context_pattern": "\\bKora(?:\\s+Vega)?\\b[^.!?\\n]{0,140}\\bpartner\\b|\\bpartner\\b[^.!?\\n]{0,140}\\bKora(?:\\s+Vega)?\\b",
+      "en_aliases": [],
+      "es": "pareja",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Kora Vega = pareja de Mileo Chen (NUNCA hermana ni hermano)."
+    },
+    {
+      "id": "char_mileo_chen",
+      "category": "character",
+      "en": "Mileo Chen",
+      "en_aliases": [],
+      "es": "Mileo Chen",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Protagonista, 32 años, ex Especialista en Cumplimiento Neuronal Nivel 7."
+    },
+    {
+      "id": "char_emma_lockhart",
+      "category": "character",
+      "en": "Emma Lockhart",
+      "en_aliases": [],
+      "es": "Emma Lockhart",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Sujeto del caso desencadenante del Capítulo 1."
+    },
+    {
+      "id": "char_sierra_catalano",
+      "category": "character",
+      "en": "Sierra Catalano",
+      "en_aliases": [],
+      "es": "Sierra Catalano",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Comandante de la resistencia, líder de Los Fracturados."
+    },
+    {
+      "id": "motif_158th_leaf",
+      "category": "motif",
+      "en": "158th leaf",
+      "en_aliases": ["the 158th leaf", "leaf 158"],
+      "es": "158.ª hoja",
+      "es_aliases": [],
+      "forbidden_es": ["158vo hoja", "158va hoja", "158° hoja", "158º hoja", "158th hoja", "hoja 158va"],
+      "case_sensitive": false,
+      "notes": "Motivo canónico del Capítulo 1: anomalía en la rama de 157 hojas. Usar ordinal femenino tipográfico exacto '158.ª hoja'."
+    },
+    {
+      "id": "tech_serpents_coil",
+      "category": "lore_tech",
+      "en": "Serpent's Coil",
+      "en_aliases": ["The Serpent's Coil", "Serpent’s Coil"],
+      "es": "Espiral de la Serpiente",
+      "es_aliases": ["el Espiral de la Serpiente", "la Espiral de la Serpiente"],
+      "forbidden_es": ["Bobina de la Serpiente", "Rollo de la Serpiente", "Serpiente Espiral"],
+      "case_sensitive": false,
+      "notes": "Legado genético latente / resonancia de 528 Hz."
+    },
+    {
+      "id": "protocol_23_r",
+      "category": "lore_tech",
+      "en": "Protocol 23-R",
+      "en_aliases": ["Protocol 23-r"],
+      "es": "Protocolo 23-R",
+      "es_aliases": [],
+      "forbidden_es": ["Protocolo 23R", "Protocolo 23-A"],
+      "case_sensitive": false,
+      "notes": "Identificador exacto con guion y letra R mayúscula: Protocolo 23-R."
+    },
+    {
+      "id": "freq_432_hz",
+      "category": "frequency",
+      "en": "432 Hz",
+      "en_aliases": [],
+      "es": "432 Hz",
+      "es_aliases": [],
+      "forbidden_es": ["432Hz", "432 hercios"],
+      "case_sensitive": false,
+      "notes": "Frecuencia portadora sedante de El Vínculo. Mantener unidad '432 Hz'."
+    },
+    {
+      "id": "freq_528_hz",
+      "category": "frequency",
+      "en": "528 Hz",
+      "en_aliases": [],
+      "es": "528 Hz",
+      "es_aliases": [],
+      "forbidden_es": ["528Hz", "528 hercios"],
+      "case_sensitive": false,
+      "notes": "Frecuencia de resonancia del despertar (Espiral de la Serpiente). Mantener unidad '528 Hz'."
+    },
+    {
+      "id": "structure_book1",
+      "category": "structure",
+      "en": "15 chapters + epilogue",
+      "en_aliases": ["fifteen chapters and an epilogue", "15 chapters and an epilogue"],
+      "es": "15 capítulos + epílogo",
+      "es_aliases": ["quince capítulos y un epílogo", "15 capítulos y un epílogo"],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Estructura canónica fija del Libro 1."
+    },
+    {
+      "id": "price_launch",
+      "category": "commercial",
+      "en": "$0.99",
+      "en_aliases": [],
+      "es": "$0.99",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Precio canónico de semana de lanzamiento (USD)."
+    },
+    {
+      "id": "price_regular",
+      "category": "commercial",
+      "en": "$3.99",
+      "en_aliases": [],
+      "es": "$3.99",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Precio regular canónico (USD)."
+    },
+    {
+      "id": "release_window_2027",
+      "category": "commercial",
+      "en": "2027",
+      "en_aliases": [],
+      "es": "2027",
+      "es_aliases": [],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Ventana de lanzamiento únicamente '2027' (sin fechas exactas ni tiendas)."
+    },
+    {
+      "id": "title_fractured_code",
+      "category": "title",
+      "en": "Fractured Code",
+      "en_aliases": [],
+      "es": "Código Fracturado",
+      "es_aliases": [],
+      "forbidden_es": ["Código Roto", "Código Quebrado"],
+      "case_sensitive": false,
+      "notes": "Título oficial del Libro 1 en español."
+    },
+    {
+      "id": "title_neural_wars",
+      "category": "title",
+      "en": "The Neural Wars",
+      "en_aliases": [],
+      "es": "Las Guerras Neuronales",
+      "es_aliases": [],
+      "forbidden_es": ["Las Guerras Neurales"],
+      "case_sensitive": false,
+      "notes": "Título oficial de la saga en español."
+    },
+    {
+      "id": "tech_the_link",
+      "category": "lore_tech",
+      "en": "the Link",
+      "en_context_pattern": "\\b(?:The|the)\\s+Link\\b",
+      "en_aliases": ["The Link"],
+      "es": "El Vínculo",
+      "es_aliases": ["el Vínculo", "Vínculo"],
+      "forbidden_es": ["El Enlace Neuronal"],
+      "case_sensitive": true,
+      "notes": "Red de control neural a 432 Hz."
+    },
+    {
+      "id": "faction_the_fractured",
+      "category": "faction",
+      "en": "The Fractured",
+      "en_aliases": ["the Fractured"],
+      "es": "Los Fracturados",
+      "es_aliases": ["los Fracturados"],
+      "forbidden_es": ["Los Rotos", "Los Quebrados"],
+      "case_sensitive": false,
+      "notes": "Facción de la resistencia liderada por Sierra Catalano."
+    },
+    {
+      "id": "entity_the_architect",
+      "category": "character",
+      "en": "The Architect",
+      "en_aliases": ["the Architect"],
+      "es": "El Arquitecto",
+      "es_aliases": ["el Arquitecto"],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Inteligencia central híbrida antagonista."
+    },
+    {
+      "id": "network_yggdrasil",
+      "category": "lore_tech",
+      "en": "Yggdrasil Network",
+      "en_aliases": ["the Yggdrasil Network"],
+      "es": "Red Yggdrasil",
+      "es_aliases": ["red Yggdrasil"],
+      "forbidden_es": [],
+      "case_sensitive": false,
+      "notes": "Red orgánica de resonancia asociada a los 528 Hz."
+    }
+  ],
+  "forbidden_es_rules": [
+    {
+      "id": "kora-hermana-drift",
+      "category": "canon_relationship",
+      "pattern": "\\bKora(?:\\s+Vega)?\\b[^.!?\\n]{0,120}(?:[.!?]+\\s*[^.!?\\n]{0,120})?\\b(?:hermanas?|hermanos?|hermanastr[oa]s?|sisters?|siblings?)\\b|\\b(?:hermanas?|hermanos?|hermanastr[oa]s?|sisters?|siblings?)\\b[^.!?\\n]{0,120}(?:[.!?]+\\s*[^.!?\\n]{0,120})?\\bKora(?:\\s+Vega)?\\b|\\b(?:hermanas?|hermanos?|hermanastr[oa]s?)\\s+(?:menor\\s+|mayor\\s+)?de\\s+Mileo(?:\\s+Chen)?\\b|\\bMileo(?:\\s+Chen)?['’]s\\s+(?:(?:little|younger|older|big|baby|kid|twin)\\s+)?(?:sister|sibling)\\b|\\bKora[\\s\\-_.]*Chen\\b",
+      "reason": "Deriva canónica crítica: Kora Vega es la pareja de Mileo Chen, NUNCA su hermana/hermano ni 'Kora Chen'."
+    },
+    {
+      "id": "kora-not-partner-negation",
+      "category": "canon_relationship",
+      "pattern": "\\bKora(?:\\s+Vega)?\\b,?\\s+(?:no\\s+es|no\\s+era|nunca\\s+fue|dej[oó]\\s+de\\s+ser)\\s+(?:(?:su|la|una|realmente)\\s+){0,2}pareja\\b|\\bKora(?:\\s+Vega)?\\b[^.!?\\n]{0,60}\\b(?:ex-?\\s?pareja|antigua\\s+pareja)\\b",
+      "reason": "Deriva canónica crítica: negar el vínculo de pareja entre Kora Vega y Mileo Chen."
+    },
+    {
+      "id": "city-neo-veridia",
+      "category": "canon_world",
+      "pattern": "\\bNeo[\\s\\-_.]*Veridia\\b",
+      "reason": "Nombre obsoleto de la ciudad: debe ser 'Neo-Citania', nunca 'Neo-Veridia'."
+    },
+    {
+      "id": "chapter-count-drift",
+      "category": "canon_structure",
+      "pattern": "\\b(?:(?:[1-9]|1[0-4]|1[6-9]|[2-9]\\d)\\s+(?:cap[ií]tulos?|chapters?)\\b|(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte)\\s+cap[ií]tulos\\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)\\s+chapters?\\b)",
+      "reason": "Conteo de capítulos inválido: el Canon v7.1 fija exactamente '15 capítulos + epílogo'."
+    },
+    {
+      "id": "price-drift",
+      "category": "canon_pricing",
+      "pattern": "[$€£]\\s?(?!0[.,]99\\b|3[.,]99\\b)\\d+(?:[.,]\\d{1,2})?|\\b(?!0[.,]99\\b|3[.,]99\\b)\\d+[.,]\\d{2}\\s?(?:USD|EUR|GBP|dollars?|d[oó]lares|euros?)\\b",
+      "reason": "Precio fuera de Canon v7.1: únicamente se permiten '$0.99' y '$3.99'."
+    },
+    {
+      "id": "release-exact-date-2027",
+      "category": "canon_release",
+      "pattern": "(?:\\b\\d{1,2}\\s+de\\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)(?:\\s+de(?:l)?)?\\s+2027\\b|\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+2027\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?,?\\s+2027\\b|\\b2027-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\\d|3[01]))?\\b|\\b\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]2027\\b|\\b2027[/.](?:0?[1-9]|1[0-2])(?:[/.]\\d{1,2})?\\b|\\b(?:Q|T)[1-4]\\s+(?:of\\s+|de\\s+)?2027\\b|\\bH[12]\\s+2027\\b|\\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre|primavera|verano|oto[ñn]o|invierno)\\s+(?:de\\s+|del\\s+)?2027\\b|\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\\.?\\s+(?:of\\s+)?2027\\b|\\b(?:early|mid|late|end\\s+of|finales\\s+de|principios\\s+de|mediados\\s+de)[-\\s]+2027\\b)",
+      "reason": "Fecha exacta de lanzamiento prohibida: el Canon v7.1 solo permite la ventana '2027'."
+    },
+    {
+      "id": "release-stale-year",
+      "category": "canon_release",
+      "pattern": "\\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n|libro\\s*1|releas(?:e|es|ing)|launch(?:es|ing)?|coming|publish(?:ed|ing)?|debut|waitlist|edition|book\\s*1)[^.!?\\n]{0,45}\\b202[56]\\b|\\b202[56]\\b[^.!?\\n]{0,35}\\b(?:lanzamiento|estreno|publicaci[oó]n|edici[oó]n|release|launch|debut|waitlist|edition)\\b",
+      "reason": "Año de lanzamiento obsoleto (2025/2026): la ventana canónica es exclusivamente '2027'."
+    },
+    {
+      "id": "store-name-leak",
+      "category": "canon_release",
+      "pattern": "\\b(?:Amazon|Kindle|KDP|Apple\\s+Books|Kobo|Barnes\\s*(?:&|and)\\s*Noble|Audible|IngramSpark|Draft2Digital|Google\\s+Play\\s+Books|Casa\\s+del\\s+Libro|Buscalibre|Mercado\\s+Libre)\\b",
+      "reason": "Nombre de tienda o distribuidor prohibido antes de listados verificados."
+    },
+    {
+      "id": "unverified-launch-claim",
+      "category": "canon_release",
+      "pattern": "\\bpre[-\\s]?orders?\\b|\\bpre[-\\s]?ordering\\b|\\bpre[-\\s]?venta\\b|\\bprerreservas?\\b|\\breserva\\s+ya\\b|\\bavailable\\s+(?:now|today)\\b|\\bout\\s+now\\b|\\bya\\s+disponible\\b|\\bdisponible\\s+(?:ya|ahora)\\b",
+      "reason": "Afirmación de preventa o disponibilidad inmediata prohibida antes del lanzamiento 2027."
+    },
+    {
+      "id": "brand-goalchain-leak",
+      "category": "brand_boundary",
+      "pattern": "\\bGoal[\\s\\-_.]?Chain\\b",
+      "reason": "Fuga de marca prohibida: ZERO menciones a GoalChain en superficies/textos literarios."
+    },
+    {
+      "id": "brand-solana-leak",
+      "category": "brand_boundary",
+      "pattern": "\\bSolana\\b",
+      "reason": "Fuga de marca prohibida: ZERO menciones a Solana en textos literarios."
+    },
+    {
+      "id": "brand-crypto-leak",
+      "category": "brand_boundary",
+      "pattern": "\\bcrypto(?:currenc(?:y|ies)|s)?\\b|\\bcripto(?:monedas?|activos?|s)?\\b|\\bblockchain\\b|\\bcadena\\s+de\\s+bloques\\b|\\bweb[\\s\\-]?3(?:\\.0)?\\b|\\bon[\\s\\-]?chain\\b|\\bstaking\\b|\\bairdrops?\\b|\\bDeFi\\b|\\btokenomics\\b",
+      "reason": "Fuga cripto/web3 prohibida en textos literarios de Código Fracturado."
+    },
+    {
+      "id": "brand-token-wallet-nft-leak",
+      "category": "brand_boundary",
+      "pattern": "\\btokens?\\b|\\bwallets?\\b|\\bbilleteras?\\s+(?:digital(?:es)?|cripto|web\\s*3|solana)\\b|\\bNFTs?\\b|\\bMatchday\\b|\\bDevnet\\b|\\bplay\\s*(?:\\.|\\[\\.\\]|\\(\\.\\)|\\bdot\\b)\\s*goalworld\\s*(?:\\.|\\[\\.\\]|\\(\\.\\)|\\bdot\\b)\\s*fun\\b",
+      "reason": "Fuga de token/wallet/NFT/Matchday/Devnet prohibida en textos literarios."
+    },
+    {
+      "id": "policy-ai-voice-leak",
+      "category": "policy",
+      "pattern": "\\bAI\\s+voices?\\b|\\bvoces?\\s+(?:de\\s+|con\\s+)?IA\\b|\\bTTS\\b|text[- ]to[- ]speech|texto\\s+a\\s+voz",
+      "reason": "Política GoalWorld: cero voces generadas por IA."
+    },
+    {
+      "id": "canon-void-voice-drift",
+      "category": "canon_world",
+      "pattern": "\\bVoice\\s+of\\s+the\\s+Void\\b|\\bVoz\\s+del\\s+Vac[ií]o\\b",
+      "reason": "Frase no canónica ('Voice of the Void' / 'Voz del Vacío')."
+    },
+    {
+      "id": "protocol-23r-drift",
+      "category": "canon_lore",
+      "pattern": "\\bProtocolo?\\s+23(?!-R\\b)(?:-[A-Z0-9]+|[A-Z][A-Z0-9]*|\\b)",
+      "reason": "Formato canónico roto: debe escribirse exactamente 'Protocolo 23-R'."
+    },
+    {
+      "id": "leaf-158-ordinal-drift",
+      "category": "canon_lore",
+      "pattern": "\\b158\\s*(?:º|°|vo|va|avo|ava|to|ta|th)\\s+hoja\\b|\\bhoja\\s+158\\s*(?:º|°|vo|va)\\b",
+      "reason": "Formato ordinal incorrecto: usar '158.ª hoja'."
+    }
+  ],
+  "register_consistency": {
+    "rioplatense_markers": [
+      "\\bvos\\b",
+      "\\bsos\\b",
+      "\\bten[eé]s\\b",
+      "\\bpod[eé]s\\b",
+      "\\bquer[eé]s\\b",
+      "\\bsab[eé]s\\b",
+      "\\bven[ií]s\\b",
+      "\\bdec[ií]s\\b",
+      "\\bhac[eé]s\\b",
+      "\\bvolv[eé]s\\b",
+      "\\bdecime\\b",
+      "\\bcontame\\b",
+      "\\bllamame\\b",
+      "\\bescuchame\\b",
+      "\\bmirame\\b",
+      "\\bche\\b",
+      "\\bbolud[oa]s?\\b",
+      "\\bpibes?\\b",
+      "\\blaburo\\b",
+      "\\bquilombo\\b",
+      "\\bbondis?\\b"
+    ],
+    "neutral_tuteo_markers": [
+      "\\bt[uú]\\b",
+      "\\beres\\b",
+      "\\btienes\\b",
+      "\\bpuedes\\b",
+      "\\bquieres\\b",
+      "\\bsabes\\b",
+      "\\bvienes\\b",
+      "\\bdices\\b",
+      "\\bhaces\\b",
+      "\\bcontigo\\b",
+      "\\bdime\\b",
+      "\\bcu[eé]ntame\\b"
+    ],
+    "peninsular_vosotros_markers": [
+      "\\bvosotros\\b",
+      "\\bvosotras\\b",
+      "\\bvuestr[oa]s?\\b",
+      "\\bten[eé]is\\b",
+      "\\bpod[eé]is\\b",
+      "\\bquer[eé]is\\b",
+      "\\bsab[eé]is\\b",
+      "\\bhab[eé]is\\b",
+      "\\best[aá]is\\b",
+      "\\bsois\\b"
+    ]
+  }
+}
