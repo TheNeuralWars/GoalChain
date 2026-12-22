@@ -4283,11 +4283,91 @@ a.lang-pill:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .canon-quote-pill,
-  .launch-milestone {
+  .launch-milestone,
+  .book-faq-item {
     transition: none;
   }
   .canon-quote-pill:hover,
   .launch-milestone:hover {
     transform: none;
+  }
+}
+
+/* ---------- Bilingual Canon-Safe Reader & Press FAQ (/book & /es/book) ---------- */
+#faq,
+.book-faq-item {
+  scroll-margin-top: 7.75rem;
+}
+
+.book-faq-wrap {
+  max-width: 54rem;
+}
+
+.book-faq-head {
+  margin-bottom: 1.65rem;
+}
+
+.book-faq-head h2 {
+  margin-top: 0;
+  margin-bottom: 0.65rem;
+}
+
+.book-faq-head .lead {
+  margin-bottom: 0;
+}
+
+.book-faq-list {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.book-faq-item {
+  margin-bottom: 0;
+  padding: 0.25rem 1.35rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+
+.book-faq-item:hover,
+.book-faq-item[open] {
+  border-color: rgba(229, 169, 60, 0.42);
+}
+
+.book-faq-summary {
+  min-height: 44px;
+  padding: 0.95rem 0;
+  color: var(--ink);
+  line-height: 1.38;
+}
+
+.book-faq-summary:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.book-faq-answer {
+  padding-bottom: 0.35rem;
+}
+
+.book-faq-answer p {
+  margin: 0 0 0.85rem;
+  color: var(--muted);
+  line-height: 1.68;
+}
+
+.book-faq-footer {
+  margin-top: 1.65rem;
+}
+
+@media (max-width: 620px) {
+  .book-faq-item {
+    padding: 0.2rem 1rem;
+  }
+  .book-faq-summary {
+    font-size: 1rem;
+    padding: 0.85rem 0;
   }
 }

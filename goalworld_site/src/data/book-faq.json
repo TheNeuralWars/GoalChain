@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "1.0.0",
+  "canonVersion": "7.1",
+  "section": {
+    "en": {
+      "kicker": "Reader & Press FAQ · Canon v7.1",
+      "heading": "Verified answers on edition, release, craft & waitlist.",
+      "lead": "Straight facts on The Neural Wars: Fractured Code (Official Edition v7.1) for readers, reviewers, and press."
+    },
+    "es": {
+      "kicker": "Preguntas frecuentes de lectores y prensa · Canon v7.1",
+      "heading": "Respuestas verificadas sobre edición, lanzamiento, oficio y lista.",
+      "lead": "Datos verificados sobre Las Guerras Neuronales: Código Fracturado (Edición Oficial v7.1) para lectores, reseñadores y prensa."
+    }
+  },
+  "categories": {
+    "edition": {
+      "en": "Edition & Scope",
+      "es": "Edición y estructura"
+    },
+    "release": {
+      "en": "Release Window",
+      "es": "Lanzamiento"
+    },
+    "pricing": {
+      "en": "Pricing",
+      "es": "Precios"
+    },
+    "canon": {
+      "en": "Characters & Canon",
+      "es": "Personajes y canon"
+    },
+    "craft": {
+      "en": "AI & Audio Policy",
+      "es": "IA y política de audio"
+    },
+    "waitlist": {
+      "en": "Waitlist & ARC",
+      "es": "Lista de espera y ARC"
+    },
+    "ecosystem": {
+      "en": "Publisher & Ecosystem",
+      "es": "Editorial y ecosistema"
+    },
+    "press": {
+      "en": "Press & Dossier",
+      "es": "Prensa y dossier"
+    }
+  },
+  "items": [
+    {
+      "id": "structure-scope",
+      "category": "edition",
+      "en": {
+        "question": "How long is Fractured Code, and where does it sit in The Neural Wars?",
+        "answer": "The Neural Wars: Fractured Code is Book 1 of The Awakening Trilogy inside The Neural Wars dystopian biopunk techno-thriller saga by Nico Pez. The locked Official Edition (v7.1) comprises 15 chapters + epilogue (~74,000 words) set in 2148 Neo-Citania across Days 1-20 plus a Day 23 epilogue, preparing in eBook (EPUB) and 6x9 trade paperback formats."
+      },
+      "es": {
+        "question": "¿Cuál es la extensión de Código Fracturado y qué lugar ocupa en Las Guerras Neuronales?",
+        "answer": "Las Guerras Neuronales: Código Fracturado es el Libro 1 de La Trilogía del Despertar dentro de la saga distópica y biopunk Las Guerras Neuronales de Nico Pez. La Edición Oficial (v7.1) consta de 15 capítulos + epílogo (~74.000 palabras) ambientados en Neo-Citania en 2148 entre los Días 1-20 más un epílogo en el Día 23, en preparación para eBook (EPUB) y rústica 6x9."
+      }
+    },
+    {
+      "id": "launch-window",
+      "category": "release",
+      "en": {
+        "question": "When does Fractured Code release, and why are no retail store links posted yet?",
+        "answer": "Fractured Code is planned for release in 2027. GoalWorld publishes no exact launch dates and no retail links until the official editions are verified live. Until the 2027 release, you can read Chapter 1 (1: Threshold) verbatim free in your browser at /reader.html with zero accounts or plugins required."
+      },
+      "es": {
+        "question": "¿Cuándo se lanza Código Fracturado y por qué aún no hay enlaces comerciales?",
+        "answer": "El lanzamiento de Código Fracturado está previsto para 2027. GoalWorld no publica fechas exactas de estreno ni enlaces de tiendas antes de que las ediciones oficiales estén verificadas en línea. Hasta el estreno en 2027, el Capítulo 1 en inglés (1: Threshold) puede leerse gratis en /reader.html sin cuentas ni plugins."
+      }
+    },
+    {
+      "id": "pricing",
+      "category": "pricing",
+      "en": {
+        "question": "How much will Fractured Code cost at launch and afterward?",
+        "answer": "Canonical USD pricing for the eBook edition is $0.99 during launch week and $3.99 regular price afterward. Chapter 1 (1: Threshold) remains free to read online on goalworld.fun with zero paywalls, zero accounts, and zero tracking cookies."
+      },
+      "es": {
+        "question": "¿Cuál será el precio de Código Fracturado en lanzamiento y después?",
+        "answer": "El precio canónico en USD para la edición eBook es de $0.99 durante la semana de lanzamiento y $3.99 como precio regular posterior. El Capítulo 1 (1: Threshold) permanece abierto gratis en línea en goalworld.fun sin muros de pago, sin cuentas y sin cookies de rastreo."
+      }
+    },
+    {
+      "id": "key-characters-canon",
+      "category": "canon",
+      "en": {
+        "question": "Who are the core characters in Fractured Code, and what is Kora Vega's relationship to Mileo Chen?",
+        "answer": "The story follows Level 7 Neural Compliance Specialist Mileo Chen (32), who rejects Protocol 23-R in Cubicle 74-19 and destroys his Link; Kora Vega (24), an unlinked Fractured operative from Sector 14 who is Mileo Chen's partner in the resistance and rescues him in Tunnel Six; Commander Sierra Catalano (35), leader of The Fractured; Pavilion 9 biophysicist Dr. Darius Thorne; Western Sector Council Chief Containment Engineer Owen Roth outside the perimeter fence; and the ruling hybrid AI known as the Architect."
+      },
+      "es": {
+        "question": "¿Quiénes son los personajes clave de Código Fracturado y cuál es el vínculo entre Kora Vega y Mileo Chen?",
+        "answer": "La historia sigue al Especialista en Cumplimiento Neuronal Nivel 7 Mileo Chen (32), quien rechaza el Protocolo 23-R en el Cubículo 74-19 y destruye su Vínculo; a Kora Vega (24), operativa sin vínculo de Los Fracturados del Sector 14 y pareja de Mileo Chen en la resistencia que lo rescata en el Túnel Seis; a la comandante Sierra Catalano (35), líder de Los Fracturados; al biofísico del Pabellón 9 Dr. Darius Thorne; a Owen Roth, Ingeniero Jefe de Contención del Consejo del Sector Occidental fuera del muro perimetral; y a la inteligencia híbrida gobernante conocida como El Arquitecto."
+      }
+    },
+    {
+      "id": "ai-transparency-audio",
+      "category": "craft",
+      "en": {
+        "question": "What is GoalWorld's AI transparency and audio policy for the book and companion media?",
+        "answer": "Fractured Code is written and directed by Nico Pez, who authored the original draft and directs every editorial revision using transparent AI-assisted studio workflows. All companion concept trailers, character portraits, keyframes, and working cover art carry an explicit \"Made with AI\" label. GoalWorld allows zero synthetic narration: visual previews use captions-only or instrumental audio (captions_only) until Nico Pez records his own human voice (human_nico)."
+      },
+      "es": {
+        "question": "¿Cuál es la política de transparencia sobre IA y audio de GoalWorld para el libro y el material visual?",
+        "answer": "Código Fracturado está escrito y dirigido por Nico Pez, autor del borrador original y responsable de cada revisión editorial con herramientas de estudio asistidas por IA de forma transparente. Todos los avances conceptuales, retratos de personajes, fotogramas y portadas preliminares llevan la etiqueta explícita \"Made with AI\". Las piezas visuales se publican sin narración sintética, empleando solo subtítulos o pista instrumental (captions_only) hasta que Nico Pez grabe su propia voz humana (human_nico)."
+      }
+    },
+    {
+      "id": "waitlist-double-opt-in",
+      "category": "waitlist",
+      "en": {
+        "question": "How do the official reader waitlist and first-100 ARC program work?",
+        "answer": "The official reader waitlist runs through Kit form 10366763 with mandatory double opt-in: after submitting your email in the waitlist form on this page, click the confirmation link in your inbox to activate your subscription, and unsubscribe anytime with one click. Opting into the ARC checkbox registers interest for the first 100 Advance Reader Copy slots ahead of the 2027 release in exchange for an honest review, with zero tracking cookies and zero ad brokers."
+      },
+      "es": {
+        "question": "¿Cómo funcionan la lista de espera oficial y el programa ARC de los primeros 100 lectores?",
+        "answer": "La lista de espera oficial funciona mediante el formulario de Kit 10366763 con doble opt-in obligatorio: al enviar tu correo en el formulario de esta página, haz clic en el enlace de confirmación en tu bandeja de entrada para activar la suscripción, y puedes darte de baja en cualquier momento con un clic. Marcar la casilla ARC registra tu interés para los primeros 100 cupos de Copia Anticipada de Lectura antes del lanzamiento en 2027 a cambio de una reseña honesta, sin cookies de rastreo ni intermediarios publicitarios."
+      }
+    },
+    {
+      "id": "publisher-ecosystem-clarity",
+      "category": "ecosystem",
+      "en": {
+        "question": "Who publishes Fractured Code, and how does GoalWorld separate the book studio from experimental game prototypes?",
+        "answer": "Fractured Code is published by GoalWorld, an independent story and cinema studio founded by Nico Pez. Reading Chapter 1 and joining the 2027 waitlist require zero accounts, zero plugins, and zero financial commitments. The Neural Wars books and companion visual drafts are purely creative literary and film works with zero commercial-return or financial promises; separate experimental arcade and technical-lab prototypes remain strictly decoupled from the book funnel and are documented on the site-wide /faq.html and /about.html pages."
+      },
+      "es": {
+        "question": "¿Quién publica Código Fracturado y cómo separa GoalWorld el estudio editorial de sus prototipos experimentales?",
+        "answer": "Código Fracturado es publicado por GoalWorld, un estudio independiente de narrativa y cine fundado por Nico Pez. Leer el Capítulo 1 y sumarse a la lista de espera 2027 no requieren cuentas, plugins ni compromisos financieros. Los libros de Las Guerras Neuronales y sus borradores visuales son obras estrictamente literarias y cinematográficas, sin promesas de rendimiento comercial ni financiero; los prototipos experimentales y de laboratorio técnico permanecen separados del catálogo editorial y se documentan en las páginas generales /faq.html y /about.html."
+      }
+    },
+    {
+      "id": "press-review-assets",
+      "category": "press",
+      "en": {
+        "question": "Where can journalists, reviewers, and book clubs find verified press materials and canon facts?",
+        "answer": "Journalists, reviewers, and podcasters can access verified Canon v7.1 synopses, character sheets, quotes, and approved \"Made with AI\" media assets on the Press Kit page (/press.html), the Character & World Dossier (/dossier.html), or directly via the deterministic machine-readable press packs (/press-pack-en.json and /press-pack-es.json). Press inquiries can be sent to nico@goalworld.fun."
+      },
+      "es": {
+        "question": "¿Dónde pueden periodistas, reseñadores y clubes de lectura obtener materiales de prensa y datos de canon verificados?",
+        "answer": "Periodistas, reseñadores y medios pueden consultar sinopsis verificadas del Canon v7.1, fichas de personajes, citas y material visual aprobado con etiqueta \"Made with AI\" en el Kit de prensa (/press.html), el Dossier de personajes y mundo (/dossier.html) o directamente mediante los paquetes de prensa legibles por máquina (/press-pack-es.json y /press-pack-en.json). Las consultas de prensa se reciben en nico@goalworld.fun."
+      }
+    }
+  ]
+}

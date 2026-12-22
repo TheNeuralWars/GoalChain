@@ -198,6 +198,27 @@
     opacity: 1 !important;
   }
 
+  /* Expand native <details class="faq-item"> disclosures cleanly for print dossiers */
+  details.faq-item::details-content,
+  details.book-faq-item::details-content {
+    content-visibility: visible !important;
+    display: block !important;
+  }
+
+  details.faq-item > :not(summary),
+  details.book-faq-item > :not(summary),
+  .book-faq-answer {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  .faq-item summary::after,
+  .book-faq-summary::after,
+  .book-faq-footer {
+    display: none !important;
+  }
+
   .reveal {
     opacity: 1 !important;
     transform: none !important;
