@@ -51,6 +51,14 @@ Subcommands:
                   sync parity, mandatory 'Made with AI'/'Hecho con IA' end-card
                   disclosure, Zero AI Voice metadata/cue guards, and Canon v7.1
                   homoglyph/ZWSP lint; emits deterministic JSON + normalized VTT/SRT.
+  audio-spec      Validate Audio Mix & Voice-Authenticity Metadata Packs across
+                  X, YouTube, and Festival delivery profiles, enforcing loudness
+                  (LUFS), true-peak (dBTP), sample-rate & channel bounds, strict
+                  fail-closed Zero AI Voice provenance ('human_nico' or
+                  'captions_only' ONLY, rejecting TTS/voice-clone/homoglyph/ZWSP/
+                  Mn/Me/NFKC/negation evasions), mandatory 'Made with AI'
+                  visual/metadata disclosure, Canon v7.1 lint, strict finite
+                  JSON, and O_NOFOLLOW + O_NONBLOCK filesystem hardening.
 """
 
 from __future__ import annotations
@@ -5668,6 +5676,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     else:
         from . import caption_sync as cs_mod
     cs_mod.add_caption_sync_arguments(p_cs)
+
+    # audio-spec subcommand
+    p_as = sub.add_parser(
+        "audio-spec",
+        help=(
+            "Validate Audio Mix & Voice-Authenticity Metadata Packs (X/YouTube/Festival "
+            "LUFS/dBTP/SR/channels, strict Zero AI Voice provenance, Made with AI, Canon v7.1)."
+        ),
+    )
+    if __package__ in (None, ""):
+        from tools.neural_wars_pipeline import audio_spec as as_mod
+    else:
+        from . import audio_spec as as_mod
+    as_mod.add_audio_spec_arguments(p_as)
     return parser
 
 
@@ -5988,6 +6010,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             from . import caption_sync as cs_mod
         return cs_mod.run_cli_args(args)
+
+    if args.command == "audio-spec":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import audio_spec as as_mod
+        else:
+            from . import audio_spec as as_mod
+        return as_mod.run_cli_args(args)
 
     return 2
 
