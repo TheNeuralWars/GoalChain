@@ -1221,6 +1221,7 @@ export function KindleReader({
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
                   onClick={() => handleSizeChange(-1)}
+                  aria-label="Decrease font size"
                   style={{
                     background: 'rgba(255,255,255,0.08)',
                     border: 'none',
@@ -1238,6 +1239,7 @@ export function KindleReader({
                 </span>
                 <button
                   onClick={() => handleSizeChange(1)}
+                  aria-label="Increase font size"
                   style={{
                     background: 'rgba(255,255,255,0.08)',
                     border: 'none',
@@ -1280,6 +1282,7 @@ export function KindleReader({
             </h3>
             <button
               onClick={() => setIsTocOpen(false)}
+              aria-label="Close table of contents"
               style={{ background: 'none', border: 'none', color: activeTheme.muted, cursor: 'pointer', fontSize: '1.1rem' }}
             >
               ✕

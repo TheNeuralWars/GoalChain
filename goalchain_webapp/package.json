@@ -7,11 +7,12 @@
     "dev": "vite",
     "build": "tsc && vite build && node scripts/gen-route-shells.mjs",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs && npm run check:i18n && npm run check:wallet-warmup && npm run check:route-meta",
+    "test": "node --test tests/*.test.mjs && npm run check:i18n && npm run check:wallet-warmup && npm run check:route-meta && npm run check:a11y-i18n-e2e",
     "check:i18n": "node scripts/check-i18n-keys.mjs",
     "check:wallet-warmup": "node scripts/check-wallet-warmup.mjs",
     "check:presskit": "node scripts/check-presskit-assets.mjs",
     "check:route-meta": "node scripts/check-route-meta.mjs",
+    "check:a11y-i18n-e2e": "node scripts/check_webapp_a11y_i18n_e2e.mjs --strict",
     "smoke:devnet": "bash scripts/smoke-devnet.sh"
   },
   "dependencies": {

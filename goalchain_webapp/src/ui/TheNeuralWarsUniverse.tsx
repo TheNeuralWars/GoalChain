@@ -1287,6 +1287,7 @@ export function TheNeuralWarsUniverse({ onOpenReader }: TheNeuralWarsUniversePro
           >
             <button
               onClick={() => setNotifyModalPlatform(null)}
+              aria-label="Close launch notification modal"
               style={{
                 position: 'absolute',
                 top: '16px',

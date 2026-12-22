@@ -365,7 +365,7 @@ function VideoCard({
                   color: '#fff', borderRadius: '8px', outline: 'none',
                 }}
               />
-              <button type="submit" disabled={submitting || !commentText.trim()} style={{
+              <button type="submit" disabled={submitting || !commentText.trim()} aria-label="Submit comment" style={{
                 padding: '5px 12px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 700,
                 background: `${acct.accent}22`, border: `1px solid ${acct.accent}44`,
                 color: acct.accent, cursor: 'pointer',
@@ -424,16 +424,16 @@ function PlannedCard({
           {run.topic}
         </span>
         <div style={{ display: 'flex', gap: '5px' }}>
-          <button onClick={() => onEdit(run)} style={{
+          <button onClick={() => onEdit(run)} aria-label="Edit planned run" style={{
             padding: '2px 8px', fontSize: '0.65rem', borderRadius: '5px', cursor: 'pointer',
             background: 'rgba(20,241,149,0.08)', border: '1px solid rgba(20,241,149,0.25)', color: '#14f195',
           }}>✍️</button>
-          <button onClick={() => onTrigger(run.id)} disabled={!daemonOnline} style={{
+          <button onClick={() => onTrigger(run.id)} disabled={!daemonOnline} aria-label="Trigger planned run" style={{
             padding: '2px 8px', fontSize: '0.65rem', borderRadius: '5px', cursor: 'pointer',
             background: `${acct.accent}18`, border: `1px solid ${acct.accent}44`, color: acct.accent,
             opacity: daemonOnline ? 1 : 0.4,
           }}>🚀</button>
-          <button onClick={() => onDelete(run.id)} style={{
+          <button onClick={() => onDelete(run.id)} aria-label="Delete planned run" style={{
             padding: '2px 8px', fontSize: '0.65rem', borderRadius: '5px', cursor: 'pointer',
             background: 'rgba(255,40,40,0.06)', border: '1px solid rgba(255,40,40,0.2)', color: '#f66',
           }}>✕</button>
@@ -449,7 +449,7 @@ function PlannedCard({
           value={commentText} onChange={e => setCommentText(e.target.value)}
           style={{ flex: 1, padding: '4px 8px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.06)', color: '#fff', borderRadius: '6px', fontSize: '0.68rem', outline: 'none' }}
         />
-        <button type="submit" style={{
+        <button type="submit" aria-label="Send comment on planned run" style={{
           padding: '4px 10px', fontSize: '0.65rem', borderRadius: '6px', cursor: 'pointer',
           background: `${acct.accent}12`, border: `1px solid ${acct.accent}33`, color: acct.accent,
         }}>💬</button>
@@ -716,7 +716,7 @@ export function MarketingControlCenter() {
             style={{ padding: '7px 16px', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap', background: 'rgba(20,241,149,0.12)', border: '1px solid rgba(20,241,149,0.35)', color: '#14f195', opacity: (!daemon.is_online || researching) ? 0.5 : 1 }}>
             {researching ? '...' : '🧠 Llenar Cola'}
           </button>
-          <button id="toggle-console-btn" type="button" onClick={() => setShowConsole(v => !v)}
+          <button id="toggle-console-btn" type="button" onClick={() => setShowConsole(v => !v)} aria-label={showConsole ? 'Hide VPS log console' : 'Show VPS log console'}
             style={{ padding: '7px 10px', borderRadius: '8px', fontSize: '0.72rem', background: showConsole ? 'rgba(20,241,149,0.1)' : 'rgba(255,255,255,0.04)', border: `1px solid ${showConsole ? 'rgba(20,241,149,0.3)' : 'rgba(255,255,255,0.07)'}`, color: showConsole ? '#14f195' : 'rgba(255,255,255,0.4)', cursor: 'pointer' }}>
             📟
           </button>
@@ -733,7 +733,7 @@ export function MarketingControlCenter() {
         <div style={{ background: 'rgba(4,4,9,0.95)', border: '1px solid rgba(20,241,149,0.2)', borderRadius: '12px', padding: '12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
             <span style={{ fontSize: '0.65rem', color: '#14f195', fontWeight: 800 }}>🟢 LOG VPS</span>
-            <button onClick={() => setShowConsole(false)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.3)', cursor: 'pointer', fontSize: '0.8rem' }}>✕</button>
+            <button onClick={() => setShowConsole(false)} aria-label="Close VPS log console" style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.3)', cursor: 'pointer', fontSize: '0.8rem' }}>✕</button>
           </div>
           <div style={{ height: '120px', overflowY: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.7rem', lineHeight: 1.4, color: '#14f195', fontFamily: 'monospace' }}>
             {logs || 'Iniciando...'}

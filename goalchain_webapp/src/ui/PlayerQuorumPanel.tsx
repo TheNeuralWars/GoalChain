@@ -82,7 +82,7 @@ const DEMO_OPERATIONS = [
   { labelEn: 'Stripe Pay $200 (HIGH)',       labelEs: 'Pagar Stripe $200 (ALTO)',       opEn: 'Stripe payment $200 for Render.com hosting',     opEs: 'Pago de Stripe de $200 para alojamiento Render.com',     expectedRisk: 'HIGH' },
   { labelEn: 'Deploy to Production (HIGH)',  labelEs: 'Desplegar a Prod (ALTO)',        opEn: 'npm run build && deploy to production server',    opEs: 'npm run build y desplegar al servidor de producción',    expectedRisk: 'HIGH' },
   { labelEn: 'Stripe Pay $600 (CRITICAL)',   labelEs: 'Pagar Stripe $600 (CRÍTICO)',    opEn: 'Stripe transfer payout $600 to external account', opEs: 'Transferencia de Stripe de $600 a cuenta externa', expectedRisk: 'CRITICAL' },
-  { labelEn: 'Smart Contract Deploy',        labelEs: 'Desplegar Contrato Inteligente', opEn: 'anchor deploy --provider.cluster mainnet',        opEs: 'anchor deploy --provider.cluster mainnet',        expectedRisk: 'CRITICAL' },
+  { labelEn: 'Smart Contract Deploy',        labelEs: 'Desplegar Contrato Inteligente', opEn: 'anchor deploy --provider.cluster devnet',         opEs: 'anchor deploy --provider.cluster devnet',         expectedRisk: 'CRITICAL' },
   { labelEn: 'GH Issue Create (MEDIUM)',     labelEs: 'Crear Incidencia GH (MEDIO)',    opEn: 'gh issue create --title "Bug fix" --body "..."',  opEs: 'gh issue create --title "Bug fix" --body "..."',  expectedRisk: 'MEDIUM' },
   { labelEn: 'Health Check (LOW)',           labelEs: 'Comprobar Salud (BAJO)',         opEn: 'systemctl --user is-active oa-worker.service',    opEs: 'systemctl --user is-active oa-worker.service',    expectedRisk: 'LOW' },
 ];

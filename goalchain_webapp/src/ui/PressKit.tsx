@@ -246,7 +246,7 @@ export function PressKit() {
               <a
                 href={logo.path}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 download
                 style={{
                   display: 'block',
@@ -309,7 +309,7 @@ export function PressKit() {
               <a
                 href={player.path}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 download
                 style={{
                   display: 'block',
@@ -363,7 +363,7 @@ export function PressKit() {
               <a
                 href={bg.path}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 download
                 style={{
                   display: 'block',

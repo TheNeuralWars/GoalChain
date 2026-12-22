@@ -186,6 +186,7 @@ export function PlayLayout() {
           <span style={{ fontWeight: 800, fontSize: '0.9rem', color: '#fff' }}>{t('play_coach_title' as never) || '🤖 Eliza AI Tactical Assistant'}</span>
           <button
             onClick={() => setCoachOpen(false)}
+            aria-label="Close AI Coach drawer"
             style={{
               background: 'none',
               border: 'none',

@@ -242,6 +242,7 @@ export const SquadGallery: React.FC = () => {
             {/* Close Button */}
             <button 
               onClick={closePlayerModal}
+              aria-label="Close player details modal"
               style={{
                 position: 'absolute',
                 top: '1.25rem',

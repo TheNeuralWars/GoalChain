@@ -208,6 +208,7 @@ export function AICoach() {
           <h2 style={{ margin: 0, color: '#fff', fontSize: '1.1rem', fontWeight: 800 }}>{t('ai_coach_title')}</h2>
           <button
             onClick={() => setShowSettings(!showSettings)}
+            aria-label={showSettings ? 'Close AI Coach settings' : 'Open AI Coach settings'}
             style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: '0.8rem' }}
           >
             {showSettings ? '✕' : '⚙️'}

@@ -540,9 +540,9 @@ export function CorporateAutopilot() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ item: type === 'subscription' ? 'Manager Elite Tier' : 'Dynamic Player Pack', amount: type === 'subscription' ? 1900 : 999 }),
       });
-      if (r.ok) { const d = await r.json(); if (d.url) window.open(d.url, '_blank'); }
-      else window.open('https://checkout.stripe.com/c/pay/cs_test_mock_12345', '_blank');
-    } catch { window.open('https://checkout.stripe.com/c/pay/cs_test_mock_12345', '_blank'); }
+      if (r.ok) { const d = await r.json(); if (d.url) window.open(d.url, '_blank', 'noopener,noreferrer'); }
+      else window.open('https://checkout.stripe.com/c/pay/cs_test_mock_12345', '_blank', 'noopener,noreferrer');
+    } catch { window.open('https://checkout.stripe.com/c/pay/cs_test_mock_12345', '_blank', 'noopener,noreferrer'); }
     finally { setLoadingCheckout(false); }
   };
 
