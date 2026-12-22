@@ -23,12 +23,18 @@ Subcommands:
   review-sheet  Generate a self-contained dark-theme HTML Visual-QC Review Board
                 combining Pre-QC scan badges, Chapter-to-Shot lineage, 12 verified
                 reel recipes, and WORLD_TOKENS.json palette swatches (advisory only).
-  director-pack Export a deterministic JSON + Markdown shot-card production pack
-                (with SHA-256 digest) for Director Neural & Obra combining all 12
-                verified reel recipes (FC-R01..FC-R12), Chapter->Scene->Shot->Lock
-                lineage, WORLD_TOKENS.json swatches, advisory Pre-QC scores/badges,
-                'Made with AI' & 'Zero AI Voice' craft gates, and a ready-to-paste
-                Director Neural / Obra production checklist.
+  director-pack   Export a deterministic JSON + Markdown shot-card production pack
+                  (with SHA-256 digest) for Director Neural & Obra combining all 12
+                  verified reel recipes (FC-R01..FC-R12), Chapter->Scene->Shot->Lock
+                  lineage, WORLD_TOKENS.json swatches, advisory Pre-QC scores/badges,
+                  'Made with AI' & 'Zero AI Voice' craft gates, and a ready-to-paste
+                  Director Neural / Obra production checklist.
+  festival-bundle Compile a deterministic, fail-closed Festival Dossier & Tech-Spec
+                  Pack (JSON + Markdown) enforcing Canon v7.1, explicit 'Made with AI'
+                  disclosure, Zero AI Voice, verified SHA-256 asset checksums inside
+                  allowed root, strict tech-spec schema (resolution/fps/audio_lufs),
+                  strict finite JSON, O_NOFOLLOW symlink/traversal refusal, and zero
+                  secrets or placeholder tokens.
 """
 
 from __future__ import annotations
@@ -5503,6 +5509,75 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "errors or critical visual drift (BLACK_FRAME / FROZEN_FRAME / ASPECT_DRIFT / PALETTE_DRIFT)."
         ),
     )
+
+    # festival-bundle subcommand
+    p_fb = sub.add_parser(
+        "festival-bundle",
+        help=(
+            "Compile a deterministic, fail-closed Festival Dossier & Tech-Spec Pack "
+            "(festival_dossier.json + festival_dossier.md) from verified shot/manifest inputs."
+        ),
+    )
+    p_fb.add_argument(
+        "--manifest",
+        type=Path,
+        required=True,
+        help="Path to the input festival submission / shot manifest JSON (O_NOFOLLOW enforced).",
+    )
+    p_fb.add_argument(
+        "--asset-root",
+        "--root",
+        "--film-dir",
+        dest="asset_root",
+        type=Path,
+        default=None,
+        help="Allowed root directory for referenced assets (defaults to manifest parent directory).",
+    )
+    p_fb.add_argument(
+        "--shots-manifest",
+        type=Path,
+        default=None,
+        help="Optional verified shots or director-pack JSON manifest to attach and verify.",
+    )
+    p_fb.add_argument(
+        "--out-dir",
+        "--output-dir",
+        dest="out_dir",
+        type=Path,
+        default=None,
+        help="Output directory where festival_dossier.json and festival_dossier.md are written.",
+    )
+    p_fb.add_argument(
+        "--json-out",
+        "--out-json",
+        dest="json_out",
+        type=Path,
+        default=None,
+        help="Explicit output path for festival_dossier.json (overrides <out-dir>/festival_dossier.json).",
+    )
+    p_fb.add_argument(
+        "--md-out",
+        "--out-md",
+        dest="md_out",
+        type=Path,
+        default=None,
+        help="Explicit output path for festival_dossier.md (overrides <out-dir>/festival_dossier.md).",
+    )
+    p_fb.add_argument(
+        "--output-root",
+        type=Path,
+        default=None,
+        help="Optional allowed output root directory; refuses any output path escaping this root.",
+    )
+    p_fb.add_argument(
+        "--generated-at",
+        type=str,
+        default=None,
+        help=(
+            "Optional explicit deterministic timestamp string (omitted by default for "
+            "byte-identical reproducibility with zero wall-clock drift)."
+        ),
+    )
     return parser
 
 
@@ -5761,6 +5836,53 @@ def main(argv: Sequence[str] | None = None) -> int:
                 or ls.get("warnings_count", 0) > 0
             ):
                 return 1
+        return 0
+
+    if args.command == "festival-bundle":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import festival_bundle as fb_mod
+        else:
+            from . import festival_bundle as fb_mod
+
+        try:
+            dossier = fb_mod.build_festival_bundle(
+                args.manifest,
+                asset_root=args.asset_root,
+                out_dir=args.out_dir,
+                json_out=args.json_out,
+                md_out=args.md_out,
+                output_root=args.output_root,
+                shots_manifest_path=args.shots_manifest,
+                generated_at=args.generated_at,
+            )
+        except fb_mod.FestivalBundleError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return exc.exit_code
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+        summ = dossier["summary"]
+        ts = dossier["tech_specs"]
+        res = ts["resolution"]
+        resolved_json = (
+            args.json_out
+            if args.json_out is not None
+            else (args.out_dir / fb_mod.DEFAULT_JSON_FILENAME if args.out_dir is not None else None)
+        )
+        resolved_md = (
+            args.md_out
+            if args.md_out is not None
+            else (args.out_dir / fb_mod.DEFAULT_MD_FILENAME if args.out_dir is not None else None)
+        )
+        out_j = resolved_json.as_posix() if resolved_json is not None else "(stdout-skipped)"
+        out_m = resolved_md.as_posix() if resolved_md is not None else "(stdout-skipped)"
+        print(
+            f"[preqc:festival-bundle] status=PASS assets={summ['assets_verified']} "
+            f"shots={summ['shots_verified']} bytes={summ['total_asset_bytes']} "
+            f"spec={res['label']}@{ts['fps']}fps/{ts['audio_lufs']}LUFS "
+            f"sha256={dossier['bundle_sha256']} json_out={out_j} md_out={out_m}"
+        )
         return 0
 
     return 2
