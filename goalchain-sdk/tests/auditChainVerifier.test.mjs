@@ -5,6 +5,8 @@ import {
   AUDIT_CHAIN_SCHEMA_VERSION,
   AUDIT_CHAIN_NETWORK,
   AUDIT_CHAIN_MAX_U64,
+  AUDIT_CHAIN_MAX_PAYLOAD_DEPTH,
+  AUDIT_CHAIN_MAX_PAYLOAD_NODES,
   AuditChainError,
   computeAuditGenesisHash,
   computeAuditEntryHash,
@@ -714,6 +716,645 @@ test('auditChainVerifier: fails closed on non-devnet networks and investment/ROI
   badEventType.entries[0].eventType = 'TOKEN_SALE_OPEN';
   assert.throws(
     () => buildAuditChain(badEventType),
+    (err) => err instanceof AuditChainError && err.code === 'FINANCIAL_LANGUAGE_VIOLATION',
+  );
+});
+
+test('auditChainVerifier: regression - rejects genesis/prevHash tampering, unexpected genesis keys, and malformed SHA-256 digests', () => {
+  const validChain = buildAuditChain(makeValidChainInput());
+  const sampleHash = validChain.genesisHash;
+
+  // 1. computeAuditGenesisHash rejects unexpected extra properties
+  assert.throws(
+    () => computeAuditGenesisHash({ chainId: 'goalchain-devnet-01', extraField: 'nope' }),
+    (err) => err instanceof AuditChainError && err.code === 'INVALID_INPUT',
+  );
+
+  // 2. Tampered entries[0].prevHash (re-hashed) triggers GENESIS_HASH_MISMATCH
+  const badGenesisLink = cloneMutableChain(validChain);
+  badGenesisLink.entries[0].prevHash = 'c'.repeat(64);
+  badGenesisLink.entries[0].entryHash = computeAuditEntryHash(badGenesisLink.entries[0]);
+  const rGenesisLink = verifyAuditChain(badGenesisLink);
+  assert.equal(rGenesisLink.ok, false);
+  assert.equal(rGenesisLink.verdict, 'FAIL');
+  assert.ok(hasFinding(rGenesisLink, 'GENESIS_HASH_MISMATCH'));
+
+  // 3. Tampered middle entry prevHash (re-hashed, non-fork) triggers PREV_HASH_CONTINUITY_BROKEN
+  const badPrevLink = cloneMutableChain(validChain);
+  badPrevLink.entries[2].prevHash = 'd'.repeat(64);
+  badPrevLink.entries[2].entryHash = computeAuditEntryHash(badPrevLink.entries[2]);
+  const rPrevLink = verifyAuditChain(badPrevLink);
+  assert.equal(rPrevLink.ok, false);
+  assert.ok(hasFinding(rPrevLink, 'PREV_HASH_CONTINUITY_BROKEN'));
+
+  // 4. Malformed chain.genesisHash STILL checks options.expectedGenesisHash against expectedGenesisHash
+  const malformedWithExpected = cloneMutableChain(validChain);
+  malformedWithExpected.genesisHash = sampleHash.toUpperCase();
+  const rMalformedExpected = verifyAuditChain(malformedWithExpected, {
+    expectedGenesisHash: 'e'.repeat(64),
+  });
+  assert.equal(rMalformedExpected.ok, false);
+  assert.ok(hasFinding(rMalformedExpected, 'INVALID_HASH_FORMAT'));
+  assert.ok(hasFinding(rMalformedExpected, 'GENESIS_HASH_MISMATCH'));
+
+  // 5. Tampered/invalid genesisSeed fails closed with null chainDigestSha256
+  const badSeedChain = cloneMutableChain(validChain);
+  badSeedChain.genesisSeed = 'bad\u0000seed';
+  const rBadSeed = verifyAuditChain(badSeedChain);
+  assert.equal(rBadSeed.ok, false);
+  assert.equal(rBadSeed.chainDigestSha256, null);
+  assert.ok(hasFinding(rBadSeed, 'INVALID_INPUT'));
+
+  // 6. Strict lowercase 64-char hex SHA-256 rejection across all hash fields & entryHash helper
+  const malformedHashes = [
+    sampleHash.toUpperCase(), // uppercase hex
+    'A' + sampleHash.slice(1), // mixed case
+    sampleHash.slice(0, 63), // wrong length (63)
+    sampleHash + '0', // wrong length (65)
+    '0x' + sampleHash, // 0x prefix
+    'g'.repeat(64), // non-hex
+    ' ' + sampleHash, // leading whitespace
+    sampleHash + ' ', // trailing whitespace
+    sampleHash + '\n', // trailing newline
+    sampleHash.slice(0, 32) + ' ' + sampleHash.slice(33), // internal whitespace
+    '',
+    null,
+    12345,
+  ];
+
+  const baseEntryInput = {
+    network: 'devnet',
+    chainId: validChain.chainId,
+    seq: 0,
+    timestampMs: 1_798_000_000_000,
+    prevHash: sampleHash,
+    eventType: 'CHECK',
+    actor: 'actor-01',
+    payload: {},
+  };
+
+  for (const badHash of malformedHashes) {
+    // computeAuditEntryHash rejects malformed prevHash and malformed optional entryHash
+    assert.throws(
+      () => computeAuditEntryHash({ ...baseEntryInput, prevHash: badHash }),
+      (err) => err instanceof AuditChainError && err.code === 'INVALID_HASH_FORMAT',
+      `expected computeAuditEntryHash prevHash INVALID_HASH_FORMAT for ${JSON.stringify(badHash)}`,
+    );
+    assert.throws(
+      () => computeAuditEntryHash({ ...baseEntryInput, entryHash: badHash }),
+      (err) => err instanceof AuditChainError && err.code === 'INVALID_HASH_FORMAT',
+      `expected computeAuditEntryHash entryHash INVALID_HASH_FORMAT for ${JSON.stringify(badHash)}`,
+    );
+
+    // verifyAuditChain rejects malformed hashes in genesisHash, prevHash, entryHash, headHash, chainDigestSha256, and options
+    for (const mutate of [
+      (c) => { c.genesisHash = badHash; },
+      (c) => { c.entries[0].prevHash = badHash; },
+      (c) => { c.entries[0].entryHash = badHash; },
+      (c) => { c.headHash = badHash; },
+      (c) => { c.chainDigestSha256 = badHash; },
+    ]) {
+      const broken = cloneMutableChain(validChain);
+      mutate(broken);
+      const rep = verifyAuditChain(broken);
+      assert.equal(rep.ok, false);
+      assert.ok(
+        hasFinding(rep, 'INVALID_HASH_FORMAT'),
+        `expected INVALID_HASH_FORMAT for ${JSON.stringify(badHash)}`,
+      );
+    }
+
+    const rOptHash = verifyAuditChain(validChain, { expectedGenesisHash: badHash });
+    assert.equal(rOptHash.ok, false);
+    assert.ok(
+      hasFinding(rOptHash, 'INVALID_HASH_FORMAT'),
+      `expected options.expectedGenesisHash INVALID_HASH_FORMAT for ${JSON.stringify(badHash)}`,
+    );
+  }
+});
+
+test('auditChainVerifier: regression - enforces timestamp monotonicity, referenceNowMs drift, required sealed fields, and rejects invalid timestamp/seq types', () => {
+  const validChain = buildAuditChain(makeValidChainInput());
+
+  // 1. referenceNowMs WITHOUT maxDriftMs defaults effectiveDriftMs to 0 (using safe BigInt sum)
+  const lastTs = validChain.entries[validChain.entries.length - 1].timestampMs;
+  const rRefExact = verifyAuditChain(validChain, { referenceNowMs: lastTs });
+  assert.equal(rRefExact.ok, true);
+  assert.equal(rRefExact.verdict, 'PASS');
+
+  const rRefExceeded = verifyAuditChain(validChain, { referenceNowMs: lastTs - 1 });
+  assert.equal(rRefExceeded.ok, false);
+  assert.ok(hasFinding(rRefExceeded, 'TIMESTAMP_DRIFT_EXCEEDED'));
+
+  // Near MAX_SAFE_INTEGER: BigInt sum (referenceNowMs + maxDriftMs) does not lose precision or overflow
+  const rRefBigSafe = verifyAuditChain(validChain, {
+    referenceNowMs: Number.MAX_SAFE_INTEGER - 5,
+    maxDriftMs: 100,
+  });
+  assert.equal(rRefBigSafe.ok, true);
+
+  // maxStepDeltaMs & inverted min/max timestamp window
+  const rStepDelta = verifyAuditChain(validChain, { maxStepDeltaMs: 4_000 });
+  assert.equal(rStepDelta.ok, false);
+  assert.ok(hasFinding(rStepDelta, 'TIMESTAMP_DRIFT_EXCEEDED'));
+
+  const rInvertedWindow = verifyAuditChain(validChain, {
+    minTimestampMs: 1_798_000_010_000,
+    maxTimestampMs: 1_798_000_000_000,
+  });
+  assert.equal(rInvertedWindow.ok, false);
+  assert.ok(hasFinding(rInvertedWindow, 'INVALID_TIMESTAMP'));
+
+  // 2. Reject NaN, Infinity, -Infinity, negative, -0, fractional, boolean, string, bigint, unsafe int, null, undefined timestamps & seq
+  const invalidNonNegInts = [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1,
+    -0,
+    1.5,
+    true,
+    false,
+    '0',
+    '1798000000000',
+    0n,
+    1_798_000_000_000n,
+    Number.MAX_SAFE_INTEGER + 1,
+    null,
+    undefined,
+  ];
+
+  const baseEntry = {
+    network: 'devnet',
+    chainId: validChain.chainId,
+    seq: 0,
+    timestampMs: 1_798_000_000_000,
+    prevHash: validChain.genesisHash,
+    eventType: 'CHECK',
+    actor: 'actor-01',
+    payload: {},
+  };
+
+  for (const badVal of invalidNonNegInts) {
+    // Timestamp validation in buildAuditChain, computeAuditEntryHash, and verifyAuditChain
+    const badTsBuild = makeValidChainInput();
+    badTsBuild.entries[0].timestampMs = badVal;
+    assert.throws(
+      () => buildAuditChain(badTsBuild),
+      (err) => err instanceof AuditChainError && err.code === 'INVALID_TIMESTAMP',
+      `expected buildAuditChain INVALID_TIMESTAMP for ${String(badVal)}`,
+    );
+
+    assert.throws(
+      () => computeAuditEntryHash({ ...baseEntry, timestampMs: badVal }),
+      (err) => err instanceof AuditChainError && err.code === 'INVALID_TIMESTAMP',
+      `expected computeAuditEntryHash INVALID_TIMESTAMP for ${String(badVal)}`,
+    );
+
+    const badTsChain = cloneMutableChain(validChain);
+    badTsChain.entries[1].timestampMs = badVal;
+    const rBadTs = verifyAuditChain(badTsChain);
+    assert.equal(rBadTs.ok, false);
+    assert.ok(
+      hasFinding(rBadTs, 'INVALID_TIMESTAMP'),
+      `expected verifyAuditChain INVALID_TIMESTAMP for ${String(badVal)}`,
+    );
+
+    // Sequence index validation in computeAuditEntryHash and verifyAuditChain
+    assert.throws(
+      () => computeAuditEntryHash({ ...baseEntry, seq: badVal }),
+      (err) => err instanceof AuditChainError && err.code === 'INVALID_SEQUENCE',
+      `expected computeAuditEntryHash INVALID_SEQUENCE for ${String(badVal)}`,
+    );
+
+    const badSeqChain = cloneMutableChain(validChain);
+    badSeqChain.entries[0].seq = badVal;
+    const rBadSeq = verifyAuditChain(badSeqChain);
+    assert.equal(rBadSeq.ok, false);
+    assert.ok(
+      hasFinding(rBadSeq, 'INVALID_SEQUENCE'),
+      `expected verifyAuditChain INVALID_SEQUENCE for ${String(badVal)}`,
+    );
+  }
+
+  // 3. Hardened sequence recovery: invalid seq at entries[0] still catches index mismatch at entries[1]
+  const invalidThenGap = cloneMutableChain(validChain);
+  invalidThenGap.entries[0].seq = 'bad-seq';
+  invalidThenGap.entries[1].seq = 5;
+  const rInvalidThenGap = verifyAuditChain(invalidThenGap);
+  assert.equal(rInvalidThenGap.ok, false);
+  assert.ok(hasFinding(rInvalidThenGap, 'INVALID_SEQUENCE'));
+  assert.ok(hasFinding(rInvalidThenGap, 'SEQUENCE_GAP'));
+
+  // Large safe-integer jump (prevSeq = 0 -> MAX_SAFE_INTEGER) triggers SEQUENCE_GAP without overflow
+  const hugeSeqGap = cloneMutableChain(validChain);
+  hugeSeqGap.entries[1].seq = Number.MAX_SAFE_INTEGER;
+  const rHugeSeqGap = verifyAuditChain(hugeSeqGap);
+  assert.equal(rHugeSeqGap.ok, false);
+  assert.ok(hasFinding(rHugeSeqGap, 'SEQUENCE_GAP'));
+
+  // 4. Required sealed fields: missing totalAmountLamports or missing entry.payload must fail closed
+  const missingTotal = cloneMutableChain(validChain);
+  delete missingTotal.totalAmountLamports;
+  const rMissingTotal = verifyAuditChain(missingTotal);
+  assert.equal(rMissingTotal.ok, false);
+  assert.ok(hasFinding(rMissingTotal, 'BIGINT_BOUNDS_VIOLATION'));
+
+  const missingPayload = cloneMutableChain(validChain);
+  delete missingPayload.entries[0].payload;
+  const rMissingPayload = verifyAuditChain(missingPayload);
+  assert.equal(rMissingPayload.ok, false);
+  assert.ok(hasFinding(rMissingPayload, 'INVALID_PAYLOAD'));
+});
+
+test('auditChainVerifier: regression - guarantees canonical JSON key-order stability and rejects undefined/NaN/Inf/function/Symbol/circular/depth/proto/TOCTOU traps', () => {
+  const validChain = buildAuditChain(makeValidChainInput());
+
+  // 1. Deep canonical JSON & UTF-8 codepoint key-order stability across nested objects & arrays
+  const nestedA = {
+    zKey: 1,
+    aKey: { Z: true, a: false, B: 2, b: 3 },
+    list: [
+      { k2: 'two', k1: 'one' },
+      { beta: 20n, Alpha: 10n },
+    ],
+  };
+  const nestedB = {
+    list: [
+      { k1: 'one', k2: 'two' },
+      { Alpha: 10n, beta: 20n },
+    ],
+    aKey: { b: 3, a: false, B: 2, Z: true },
+    zKey: 1,
+  };
+  const chainOrderA = buildAuditChain({
+    chainId: 'goalchain-devnet-order',
+    entries: [{ timestampMs: 1_798_000_000_000, eventType: 'ORDER', actor: 'actor-1', payload: nestedA }],
+  });
+  const chainOrderB = buildAuditChain({
+    chainId: 'goalchain-devnet-order',
+    entries: [{ timestampMs: 1_798_000_000_000, eventType: 'ORDER', actor: 'actor-1', payload: nestedB }],
+  });
+  assert.equal(chainOrderA.entries[0].entryHash, chainOrderB.entries[0].entryHash);
+  assert.equal(chainOrderA.chainDigestSha256, chainOrderB.chainDigestSha256);
+  assert.equal(exportAuditChainDigest(chainOrderA), exportAuditChainDigest(chainOrderB));
+  assert.deepEqual(Object.keys(chainOrderA.entries[0].payload.aKey), ['B', 'Z', 'a', 'b']);
+
+  // 2. Reject undefined, NaN, Infinity, -Infinity, -0, function, and Symbol values in payload objects & arrays
+  const payloadRejectCases = [
+    { label: 'object undefined', payload: { ok: 1, drop: undefined }, code: 'INVALID_PAYLOAD' },
+    { label: 'array undefined', payload: { items: [1, undefined] }, code: 'INVALID_PAYLOAD' },
+    { label: 'NaN', payload: { n: Number.NaN }, code: 'BIGINT_BOUNDS_VIOLATION' },
+    { label: '+Infinity', payload: { n: Number.POSITIVE_INFINITY }, code: 'BIGINT_BOUNDS_VIOLATION' },
+    { label: '-Infinity', payload: { n: Number.NEGATIVE_INFINITY }, code: 'BIGINT_BOUNDS_VIOLATION' },
+    { label: '-0', payload: { n: -0 }, code: 'BIGINT_BOUNDS_VIOLATION' },
+    { label: 'array Infinity', payload: { items: [1, Number.POSITIVE_INFINITY] }, code: 'BIGINT_BOUNDS_VIOLATION' },
+    { label: 'function value', payload: { fn: () => 'evil' }, code: 'INVALID_INPUT' },
+    { label: 'array function', payload: { items: [() => 1] }, code: 'INVALID_INPUT' },
+    { label: 'Symbol value', payload: { sym: Symbol('s') }, code: 'INVALID_INPUT' },
+    { label: 'array Symbol', payload: { items: [Symbol('s')] }, code: 'INVALID_INPUT' },
+  ];
+
+  for (const tc of payloadRejectCases) {
+    const badBuild = makeValidChainInput();
+    badBuild.entries[0].payload = tc.payload;
+    assert.throws(
+      () => buildAuditChain(badBuild),
+      (err) => err instanceof AuditChainError && err.code === tc.code,
+      `expected buildAuditChain ${tc.code} for ${tc.label}`,
+    );
+
+    const badVerify = cloneMutableChain(validChain);
+    badVerify.entries[0].payload = tc.payload;
+    const rep = verifyAuditChain(badVerify);
+    assert.equal(rep.ok, false, `expected verifyAuditChain FAIL for ${tc.label}`);
+    assert.ok(hasFinding(rep, tc.code), `expected verifyAuditChain ${tc.code} for ${tc.label}`);
+  }
+
+  // 3. Circular object & circular array references rejected
+  const circularObj = { name: 'loop' };
+  circularObj.self = circularObj;
+  const circObjBuild = makeValidChainInput();
+  circObjBuild.entries[0].payload = circularObj;
+  assert.throws(
+    () => buildAuditChain(circObjBuild),
+    (err) => err instanceof AuditChainError && err.code === 'INVALID_INPUT',
+  );
+  const circObjVerify = cloneMutableChain(validChain);
+  circObjVerify.entries[0].payload = circularObj;
+  assert.ok(hasFinding(verifyAuditChain(circObjVerify), 'INVALID_INPUT'));
+
+  const circularArr = [];
+  circularArr.push(circularArr);
+  const circArrBuild = makeValidChainInput();
+  circArrBuild.entries[0].payload = { loop: circularArr };
+  assert.throws(
+    () => buildAuditChain(circArrBuild),
+    (err) => err instanceof AuditChainError && err.code === 'INVALID_INPUT',
+  );
+  const circArrVerify = cloneMutableChain(validChain);
+  circArrVerify.entries[0].payload = { loop: circularArr };
+  assert.ok(hasFinding(verifyAuditChain(circArrVerify), 'INVALID_INPUT'));
+
+  // 4. Max nesting depth & per-entry payload node-budget enforcement
+  function makeNestedPayload(depth) {
+    let cur = 'leaf';
+    for (let i = 0; i < depth; i++) {
+      cur = { next: cur };
+    }
+    return cur;
+  }
+
+  // Exact max depth (AUDIT_CHAIN_MAX_PAYLOAD_DEPTH = 8) succeeds
+  const maxValidDepthInput = makeValidChainInput();
+  maxValidDepthInput.entries[0].payload = makeNestedPayload(AUDIT_CHAIN_MAX_PAYLOAD_DEPTH);
+  const maxValidDepthChain = buildAuditChain(maxValidDepthInput);
+  assert.equal(verifyAuditChain(maxValidDepthChain).ok, true);
+
+  // Depth = max + 1 fails canonical payload depth check (INVALID_PAYLOAD)
+  const overDepthInput = makeValidChainInput();
+  overDepthInput.entries[0].payload = makeNestedPayload(AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 1);
+  assert.throws(
+    () => buildAuditChain(overDepthInput),
+    (err) => err instanceof AuditChainError && err.code === 'INVALID_PAYLOAD',
+  );
+  const overDepthVerify = cloneMutableChain(validChain);
+  overDepthVerify.entries[0].payload = makeNestedPayload(AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 1);
+  assert.ok(hasFinding(verifyAuditChain(overDepthVerify), 'INVALID_PAYLOAD'));
+
+  // Excessive depth beyond snapshot budget fails closed during snapshotting (INVALID_INPUT)
+  const deepSnapVerify = cloneMutableChain(validChain);
+  deepSnapVerify.entries[0].payload = makeNestedPayload(AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 4);
+  assert.ok(hasFinding(verifyAuditChain(deepSnapVerify), 'INVALID_INPUT'));
+
+  // Single-entry payload node flood hits per-entry payload snapshot sub-budget
+  const floodPayload = {};
+  for (let i = 0; i < 10; i++) {
+    floodPayload[`b${i}`] = Array.from({ length: 60 }, (_, j) => j);
+  }
+  assert.ok(10 * 60 > AUDIT_CHAIN_MAX_PAYLOAD_NODES);
+  const floodVerify = cloneMutableChain(validChain);
+  floodVerify.entries[0].payload = floodPayload;
+  const rFlood = verifyAuditChain(floodVerify);
+  assert.equal(rFlood.ok, false);
+  assert.ok(hasFinding(rFlood, 'INVALID_INPUT') || hasFinding(rFlood, 'INVALID_PAYLOAD'));
+
+  // 5. Hardened prototype-pollution keys (punctuation/underscore obfuscated), benign "proto", exotic built-ins, sparse/mutated arrays
+  const obfuscatedProtoKeys = [
+    '__pro_to__',
+    '__pro.to__',
+    'con_structor',
+    'c.o.n.s.t.r.u.c.t.o.r',
+    'proto_type',
+    'proto-type',
+    '__define_getter__',
+  ];
+  for (const key of obfuscatedProtoKeys) {
+    const polluted = cloneMutableChain(validChain);
+    polluted.entries[0].payload[key] = 'x';
+    const rep = verifyAuditChain(polluted);
+    assert.equal(rep.ok, false, `expected FAIL for obfuscated proto key ${key}`);
+    assert.ok(hasFinding(rep, 'PROTOTYPE_POLLUTION_REJECTED'));
+  }
+
+  // Benign literal key named "proto" is permitted (no false positive)
+  const benignProtoInput = makeValidChainInput();
+  benignProtoInput.entries[0].payload = { proto: 'devnet-v1' };
+  const benignProtoChain = buildAuditChain(benignProtoInput);
+  assert.equal(verifyAuditChain(benignProtoChain).ok, true);
+
+  // Non-plain built-ins and prototype-spoofed exotic built-ins are rejected
+  for (const nonPlain of [new Map(), new Set(), new Date()]) {
+    const nonPlainChain = cloneMutableChain(validChain);
+    nonPlainChain.entries[0].payload = nonPlain;
+    const rep = verifyAuditChain(nonPlainChain);
+    assert.equal(rep.ok, false);
+    assert.ok(hasFinding(rep, 'PROTOTYPE_POLLUTION_REJECTED'));
+  }
+
+  for (const exotic of [new Date(), /abc/, new Error('exotic'), new Number(1), new String('a')]) {
+    Object.setPrototypeOf(exotic, Object.prototype);
+    const exoticChain = cloneMutableChain(validChain);
+    exoticChain.entries[0].payload = exotic;
+    const rep = verifyAuditChain(exoticChain);
+    assert.equal(rep.ok, false);
+    assert.ok(hasFinding(rep, 'PROTOTYPE_POLLUTION_REJECTED'));
+  }
+
+  // Mutated array prototype, sparse array hole, and non-index array property rejected
+  const mutatedArr = ['devnet'];
+  Object.setPrototypeOf(mutatedArr, Object.create(Array.prototype));
+  const mutatedArrChain = cloneMutableChain(validChain);
+  mutatedArrChain.entries[0].payload.flags = mutatedArr;
+  assert.ok(hasFinding(verifyAuditChain(mutatedArrChain), 'PROTOTYPE_POLLUTION_REJECTED'));
+
+  const sparseArr = [];
+  sparseArr[0] = 'devnet';
+  sparseArr[2] = 'hole';
+  const sparseChain = cloneMutableChain(validChain);
+  sparseChain.entries[0].payload.flags = sparseArr;
+  assert.ok(hasFinding(verifyAuditChain(sparseChain), 'INVALID_INPUT'));
+
+  const extraPropArr = ['devnet'];
+  extraPropArr.extraTag = 'sneaky';
+  const extraPropChain = cloneMutableChain(validChain);
+  extraPropChain.entries[0].payload.flags = extraPropArr;
+  assert.ok(hasFinding(verifyAuditChain(extraPropChain), 'INVALID_INPUT'));
+
+  // 6. TOCTOU getter/setter & hostile Proxy traps (array element getter, setter-only, disappearing prop, flipping array length)
+  const arrWithGetter = ['ok'];
+  let arrGetterCalls = 0;
+  Object.defineProperty(arrWithGetter, '0', {
+    enumerable: true,
+    get() {
+      arrGetterCalls += 1;
+      return 'mainnet';
+    },
+  });
+  const arrGetterChain = cloneMutableChain(validChain);
+  arrGetterChain.entries[0].payload.flags = arrWithGetter;
+  const rArrGetter = verifyAuditChain(arrGetterChain);
+  assert.equal(rArrGetter.ok, false);
+  assert.ok(hasFinding(rArrGetter, 'ACCESSOR_PROPERTY_REJECTED'));
+  assert.equal(arrGetterCalls, 0, 'array element TOCTOU getter must never execute');
+
+  const setterOnlyChain = cloneMutableChain(validChain);
+  Object.defineProperty(setterOnlyChain.entries[0].payload, 'note', {
+    enumerable: true,
+    set() {},
+  });
+  assert.ok(hasFinding(verifyAuditChain(setterOnlyChain), 'ACCESSOR_PROPERTY_REJECTED'));
+
+  // Proxy whose property disappears between ownKeys and getOwnPropertyDescriptor
+  const disappearingProxy = new Proxy(
+    { note: 'ok' },
+    {
+      ownKeys() {
+        return ['note', 'ghost'];
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'ghost') return undefined;
+        return Object.getOwnPropertyDescriptor(target, prop);
+      },
+    },
+  );
+  const ghostChain = cloneMutableChain(validChain);
+  ghostChain.entries[0].payload = disappearingProxy;
+  assert.ok(hasFinding(verifyAuditChain(ghostChain), 'INVALID_INPUT'));
+
+  // Proxy on array that mutates length between initial length descriptor read and ownKeys loop
+  let lengthReads = 0;
+  const flippingLengthArray = new Proxy(['devnet'], {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === 'length') {
+        lengthReads += 1;
+        return {
+          value: lengthReads === 1 ? 1 : 2,
+          writable: true,
+          enumerable: false,
+          configurable: false,
+        };
+      }
+      return Object.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  const flipLenChain = cloneMutableChain(validChain);
+  flipLenChain.entries[0].payload.flags = flippingLengthArray;
+  assert.ok(hasFinding(verifyAuditChain(flipLenChain), 'INVALID_INPUT'));
+
+  // exportAuditChainDigest fails closed on hostile TOCTOU getter chain
+  const exportGetterChain = cloneMutableChain(validChain);
+  Object.defineProperty(exportGetterChain, 'headHash', {
+    enumerable: true,
+    get() {
+      return validChain.headHash;
+    },
+  });
+  assert.throws(
+    () => exportAuditChainDigest(exportGetterChain),
+    (err) => err instanceof AuditChainError && err.code === 'ACCESSOR_PROPERTY_REJECTED',
+  );
+});
+
+test('auditChainVerifier: regression - enforces strict devnet-only rpcUrl/markers and catches homoglyph/ZWSP/NFKC/camelCase financial evasion', () => {
+  const validChain = buildAuditChain(makeValidChainInput());
+
+  // 1. Strict devnet-only rpcUrl validation (whitespace, loopback, HTTP, percent-encoded mainnet/financial payloads)
+  const blockedRpcUrls = [
+    { url: ' https://api.devnet.solana.com', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.devnet.solana.com ', code: 'NON_DEVNET_NETWORK' },
+    { url: '', code: 'NON_DEVNET_NETWORK' },
+    { url: 123, code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.devnet.solana.com/\uD800', code: 'NON_DEVNET_NETWORK' },
+    { url: 'http://api.devnet.solana.com', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://127.0.0.1:8899', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.testnet.solana.com', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.solana.com', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.devnet.solana.com/?cluster=%6d%61%69%6e%6e%65%74', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.devnet.solana.com/?cluster=%256d%2561%2569%256e%256e%2565%2574', code: 'NON_DEVNET_NETWORK' },
+    { url: 'https://api.devnet.solana.com/?promo=guaranteed%2Breturn', code: 'FINANCIAL_LANGUAGE_VIOLATION' },
+    { url: 'https://api.devnet.solana.com/?tag=%70%72%6f%66%69%74', code: 'FINANCIAL_LANGUAGE_VIOLATION' },
+  ];
+
+  for (const tc of blockedRpcUrls) {
+    const badBuild = makeValidChainInput();
+    badBuild.rpcUrl = tc.url;
+    assert.throws(
+      () => buildAuditChain(badBuild),
+      (err) => err instanceof AuditChainError && err.code === tc.code,
+      `expected buildAuditChain ${tc.code} for rpcUrl ${JSON.stringify(tc.url)}`,
+    );
+
+    const badVerify = cloneMutableChain(validChain);
+    badVerify.rpcUrl = tc.url;
+    const rep = verifyAuditChain(badVerify);
+    assert.equal(rep.ok, false);
+    assert.equal(rep.chainDigestSha256, null);
+    assert.ok(
+      hasFinding(rep, tc.code),
+      `expected verifyAuditChain ${tc.code} for rpcUrl ${JSON.stringify(tc.url)}`,
+    );
+  }
+
+  // 2. Mainnet RPC hosts, uppercase homoglyph camelCase splits, and Variation Selector Supplement (U+E0100..U+E01EF)
+  const hardenedNonDevnetMarkers = [
+    'Route via https://api.solana.com',
+    'Fallback https://rpc.helius.xyz/?api-key=demo',
+    'Mirror https://rpc.ankr.com/solana',
+    'Public https://solana-rpc.publicnode.com',
+    'sync\u041C\u0430innet', // Cyrillic uppercase M + Cyrillic a (camelCase split)
+    'push\u039C\u03B1innet', // Greek uppercase M + alpha (camelCase split)
+    'main\uDB40\uDD00net relay', // Variation Selector Supplement U+E0100
+    'test\uDB40\uDDEFnet relay', // Variation Selector Supplement U+E01EF
+  ];
+
+  for (const marker of hardenedNonDevnetMarkers) {
+    const badBuild = makeValidChainInput();
+    badBuild.entries[0].payload.note = marker;
+    assert.throws(
+      () => buildAuditChain(badBuild),
+      (err) => err instanceof AuditChainError && err.code === 'NON_DEVNET_NETWORK',
+      `expected buildAuditChain NON_DEVNET_NETWORK for ${JSON.stringify(marker)}`,
+    );
+
+    const badVerify = cloneMutableChain(validChain);
+    badVerify.entries[0].payload.note = marker;
+    const rep = verifyAuditChain(badVerify);
+    assert.equal(rep.ok, false);
+    assert.ok(hasFinding(rep, 'NON_DEVNET_NETWORK'));
+  }
+
+  // Benign devnet Ankr URL in payload note must NOT trigger mainnet_rpc_host false positive
+  const benignAnkrInput = makeValidChainInput();
+  benignAnkrInput.entries[0].payload.note = 'Devnet mirror https://rpc.ankr.com/solana_devnet';
+  assert.equal(verifyAuditChain(buildAuditChain(benignAnkrInput)).ok, true);
+
+  // 3. Hardened zero-investment language evasion: uppercase homoglyph camelCase, new homoglyphs, NFKC ligatures/math, ZWSP, VSS, new phrases
+  const hardenedFinancialEvasions = [
+    'earn\u0420rofit', // Cyrillic uppercase P camelCase split
+    'high\u0410PY', // Cyrillic uppercase A camelCase split
+    'stake\u0391pr', // Greek uppercase Alpha camelCase split
+    'pr\u0275\u0192it bonus', // barred o + florin f
+    'yie\u056Cd tier', // Armenian l
+    'p\u0580\u0585\u0192it\u03C2', // Armenian r/o + florin f + Greek final sigma
+    'in\u057Eest now', // Armenian v
+    'di\u03BDidend drop', // Greek nu -> v
+    'pro\uFB01t share', // NFKC fi ligature
+    '\uD835\uDC29\uD835\uDC2B\uD835\uDC28\uD835\uDC1F\uD835\uDC22\uD835\uDC2D', // NFKC math bold profit
+    'r\u200be\u200bi\u200bn\u200bv\u200be\u200bs\u200bt', // ZWSP-split reinvest
+    'c\uDB40\uDD00a\uDB40\uDD00p\uDB40\uDD00i\uDB40\uDD00t\uDB40\uDD00a\uDB40\uDD00l gains', // Variation Selector Supplement U+E0100
+    '10% return on leaderboard score',
+    'Earn interest every season',
+    'USDC prize payout',
+    'Ganancias garantizadas en temporada',
+    'capital.gains',
+  ];
+
+  for (const phrase of hardenedFinancialEvasions) {
+    const badBuild = makeValidChainInput();
+    badBuild.entries[0].payload.note = phrase;
+    assert.throws(
+      () => buildAuditChain(badBuild),
+      (err) => err instanceof AuditChainError && err.code === 'FINANCIAL_LANGUAGE_VIOLATION',
+      `expected buildAuditChain FINANCIAL_LANGUAGE_VIOLATION for ${JSON.stringify(phrase)}`,
+    );
+
+    const badVerify = cloneMutableChain(validChain);
+    badVerify.entries[0].payload.note = phrase;
+    const rep = verifyAuditChain(badVerify);
+    assert.equal(rep.ok, false);
+    assert.equal(rep.verdict, 'FAIL');
+    assert.ok(
+      hasFinding(rep, 'FINANCIAL_LANGUAGE_VIOLATION'),
+      `expected verifyAuditChain FINANCIAL_LANGUAGE_VIOLATION for ${JSON.stringify(phrase)}`,
+    );
+  }
+
+  // Also reject obfuscated financial language inside genesisSeed
+  const badSeedFin = makeValidChainInput();
+  badSeedFin.genesisSeed = 'season-earn\u0420rofit-2027';
+  assert.throws(
+    () => buildAuditChain(badSeedFin),
     (err) => err instanceof AuditChainError && err.code === 'FINANCIAL_LANGUAGE_VIOLATION',
   );
 });

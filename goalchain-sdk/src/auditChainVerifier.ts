@@ -277,9 +277,9 @@ const FORBIDDEN_PROTO_KEYS = new Set<string>([
 ]);
 
 const INVISIBLE_FORMAT_REPLACE_RE =
-  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]/g;
+  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/g;
 const INVISIBLE_FORMAT_TEST_RE =
-  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]/;
+  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
 const LONE_SURROGATE_RE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -292,59 +292,70 @@ const CANONICAL_UINT_RE = /^(?:0|[1-9][0-9]{0,19})$/;
 /**
  * Unified confusable homoglyph map covering Cyrillic, Greek, Armenian,
  * IPA/small-caps, stroked Latin, and Roman-numeral lookalikes.
+ * Preserves ASCII case for uppercase lookalikes so camelCase boundary splitting
+ * (`earn\u0420rofit`, `high\u0410PY`, `sync\u041C\u0430innet`) stays intact.
  */
 const HOMOGLYPH_MAP: ReadonlyMap<string, string> = new Map<string, string>([
   // Cyrillic lookalikes
-  ['\u0430', 'a'], ['\u0410', 'a'],
-  ['\u0432', 'b'], ['\u0412', 'b'],
-  ['\u0441', 'c'], ['\u0421', 'c'],
-  ['\u0501', 'd'], ['\u0500', 'd'],
-  ['\u0435', 'e'], ['\u0415', 'e'], ['\u0451', 'e'], ['\u0401', 'e'], ['\u0454', 'e'], ['\u0404', 'e'],
-  ['\u04BB', 'h'], ['\u04BA', 'h'], ['\u043D', 'h'], ['\u041D', 'h'],
-  ['\u0456', 'i'], ['\u0406', 'i'], ['\u0457', 'i'], ['\u0407', 'i'], ['\u04CF', 'i'], ['\u04C0', 'i'],
-  ['\u0458', 'j'], ['\u0408', 'j'],
-  ['\u043A', 'k'], ['\u041A', 'k'],
-  ['\u043C', 'm'], ['\u041C', 'm'],
-  ['\u043E', 'o'], ['\u041E', 'o'], ['\u04E9', 'o'], ['\u04E8', 'o'],
-  ['\u0440', 'p'], ['\u0420', 'p'],
-  ['\u051B', 'q'], ['\u051A', 'q'],
+  ['\u0430', 'a'], ['\u0410', 'A'],
+  ['\u0432', 'b'], ['\u0412', 'B'],
+  ['\u0441', 'c'], ['\u0421', 'C'],
+  ['\u0501', 'd'], ['\u0500', 'D'],
+  ['\u0435', 'e'], ['\u0415', 'E'], ['\u0451', 'e'], ['\u0401', 'E'], ['\u0454', 'e'], ['\u0404', 'E'],
+  ['\u04BB', 'h'], ['\u04BA', 'H'], ['\u043D', 'h'], ['\u041D', 'H'],
+  ['\u0456', 'i'], ['\u0406', 'I'], ['\u0457', 'i'], ['\u0407', 'I'], ['\u04CF', 'l'], ['\u04C0', 'I'],
+  ['\u0458', 'j'], ['\u0408', 'J'],
+  ['\u043A', 'k'], ['\u041A', 'K'],
+  ['\u043C', 'm'], ['\u041C', 'M'],
+  ['\u043E', 'o'], ['\u041E', 'O'], ['\u04E9', 'o'], ['\u04E8', 'O'],
+  ['\u0440', 'p'], ['\u0420', 'P'],
+  ['\u051B', 'q'], ['\u051A', 'Q'],
   ['\u0433', 'r'],
-  ['\u0455', 's'], ['\u0405', 's'],
-  ['\u0442', 't'], ['\u0422', 't'],
-  ['\u0443', 'y'], ['\u0423', 'y'], ['\u04AF', 'y'], ['\u04AE', 'y'],
-  ['\u0475', 'v'], ['\u0474', 'v'],
-  ['\u051D', 'w'], ['\u051C', 'w'],
-  ['\u0445', 'x'], ['\u0425', 'x'],
+  ['\u0455', 's'], ['\u0405', 'S'],
+  ['\u0442', 't'], ['\u0422', 'T'],
+  ['\u0443', 'y'], ['\u0423', 'Y'], ['\u04AF', 'y'], ['\u04AE', 'Y'],
+  ['\u0475', 'v'], ['\u0474', 'V'],
+  ['\u051D', 'w'], ['\u051C', 'W'],
+  ['\u0445', 'x'], ['\u0425', 'X'],
   // Greek lookalikes
-  ['\u03B1', 'a'], ['\u0391', 'a'],
-  ['\u03B2', 'b'], ['\u0392', 'b'],
-  ['\u03B5', 'e'], ['\u0395', 'e'],
-  ['\u03B6', 'z'], ['\u0396', 'z'],
-  ['\u0397', 'h'], ['\u03B7', 'n'],
-  ['\u03B9', 'i'], ['\u0399', 'i'],
-  ['\u03BA', 'k'], ['\u039A', 'k'],
-  ['\u039C', 'm'],
-  ['\u039D', 'n'], ['\u03BD', 'v'],
-  ['\u03BF', 'o'], ['\u039F', 'o'],
-  ['\u03C1', 'p'], ['\u03A1', 'p'],
-  ['\u03F2', 'c'], ['\u03F9', 'c'],
-  ['\u03C4', 't'], ['\u03A4', 't'],
-  ['\u03C5', 'y'], ['\u03A5', 'y'],
-  ['\u03C7', 'x'], ['\u03A7', 'x'],
+  ['\u03B1', 'a'], ['\u0391', 'A'],
+  ['\u03B2', 'b'], ['\u0392', 'B'],
+  ['\u03B5', 'e'], ['\u0395', 'E'],
+  ['\u03B6', 'z'], ['\u0396', 'Z'],
+  ['\u0397', 'H'], ['\u03B7', 'n'],
+  ['\u03B9', 'i'], ['\u0399', 'I'],
+  ['\u03BA', 'k'], ['\u039A', 'K'],
+  ['\u039C', 'M'], ['\u03BC', 'm'],
+  ['\u039D', 'N'], ['\u03BD', 'v'],
+  ['\u03BF', 'o'], ['\u039F', 'O'],
+  ['\u03C1', 'p'], ['\u03A1', 'P'],
+  ['\u03F2', 'c'], ['\u03F9', 'C'],
+  ['\u03C2', 's'],
+  ['\u03C4', 't'], ['\u03A4', 'T'],
+  ['\u03C5', 'u'], ['\u03A5', 'Y'],
+  ['\u03C7', 'x'], ['\u03A7', 'X'],
+  ['\u03C9', 'w'],
   // Armenian lookalikes
   ['\u0561', 'a'],
   ['\u0570', 'h'],
-  ['\u0578', 'n'],
-  ['\u057D', 'u'],
-  ['\u0585', 'o'],
+  ['\u056C', 'l'],
+  ['\u0578', 'n'], ['\u057C', 'n'],
+  ['\u0585', 'o'], ['\u0555', 'O'],
+  ['\u0580', 'r'],
+  ['\u054F', 'S'],
+  ['\u057D', 'u'], ['\u054D', 'U'],
+  ['\u057E', 'v'],
   ['\u0581', 'g'],
   ['\u0566', 'q'],
   // Latin extended / IPA / small-caps / Roman numeral lookalikes
-  ['\u0131', 'i'], ['\u0130', 'i'],
+  ['\u0131', 'i'], ['\u0130', 'I'],
   ['\u017F', 's'],
-  ['\u00D8', 'o'], ['\u00F8', 'o'],
-  ['\u0110', 'd'], ['\u0111', 'd'],
-  ['\u0141', 'l'], ['\u0142', 'l'],
+  ['\u0192', 'f'],
+  ['\u00D8', 'O'], ['\u00F8', 'o'],
+  ['\u0275', 'o'],
+  ['\u0110', 'D'], ['\u0111', 'd'],
+  ['\u0141', 'L'], ['\u0142', 'l'],
+  ['\uA781', 'l'],
   ['\u00DF', 'ss'],
   ['\u0251', 'a'],
   ['\u0261', 'g'],
@@ -401,6 +412,15 @@ function foldPolicyText(raw: string): {
   return { folded, spaced, camelSplit, collapsedSpelled, perTokenCompact };
 }
 
+const FORBIDDEN_PROTO_ALNUM = new Set<string>([
+  'constructor',
+  'prototype',
+  'definegetter',
+  'definesetter',
+  'lookupgetter',
+  'lookupsetter',
+]);
+
 function isForbiddenProtoKey(key: string): boolean {
   const rawLower = key.trim().toLowerCase();
   if (FORBIDDEN_PROTO_KEYS.has(rawLower)) {
@@ -411,9 +431,18 @@ function isForbiddenProtoKey(key: string): boolean {
   if (FORBIDDEN_PROTO_KEYS.has(foldedTrim)) {
     return true;
   }
-  // Also catch underscore-stripped or punctuation-obfuscated variants like "__pro_to__" -> check exact folded without spaces
   const noSpaces = foldedTrim.replace(/\s+/g, '');
-  return FORBIDDEN_PROTO_KEYS.has(noSpaces);
+  if (FORBIDDEN_PROTO_KEYS.has(noSpaces)) {
+    return true;
+  }
+  // Catch underscore/punctuation-obfuscated variants like "__pro_to__", "__pro.to__",
+  // "con_structor", "c.o.n.s.t.r.u.c.t.o.r", "proto_type", "proto-type" without
+  // falsely flagging a plain benign key literally named "proto".
+  const alnumOnly = foldedTrim.replace(/[^a-z0-9]+/g, '');
+  if (FORBIDDEN_PROTO_ALNUM.has(alnumOnly)) {
+    return true;
+  }
+  return alnumOnly === 'proto' && foldedTrim !== 'proto';
 }
 
 const NON_DEVNET_TEXT_RULES: ReadonlyArray<{
@@ -430,6 +459,10 @@ const NON_DEVNET_TEXT_RULES: ReadonlyArray<{
       `(?:${SOLANA_GENESIS_HASHES.mainnetBeta}|${SOLANA_GENESIS_HASHES.testnet})`,
       'i',
     ),
+  },
+  {
+    id: 'mainnet_rpc_host',
+    rx: /\b(?:api\.solana\.com|api\.metaplex\.solana\.com|solana-api\.projectserum\.com|solana\.public-rpc\.com|solana-rpc\.publicnode\.com|solana\.llamarpc\.com|ssc-dao\.genesysgo\.net|solana\.drpc\.org|rpc\.helius\.xyz|rpc\.shyft\.to|rpc\.triton\.one|free\.rpcpool\.com|rpc\.ankr\.com\/solana(?![_-]devnet)(?:\/|$|\s|\?))\b/i,
   },
   {
     id: 'compact_non_devnet',
@@ -452,12 +485,12 @@ const FINANCIAL_POLICY_RULES: ReadonlyArray<{
   },
   {
     id: 'investment',
-    rx: /\b(?:invest|invests|invested|investing|investor|investors|investment|investments|inversi[oó]n(?:es)?|invertir|inversor(?:es)?)\b/i,
+    rx: /\b(?:invest|invests|invested|investing|investor|investors|investment|investments|reinvest(?:s|ed|ing|ment|ments)?|inversi[oó]n(?:es)?|invertir|inversor(?:es)?)\b/i,
   },
   { id: 'dividend', rx: /\b(?:dividend|dividends|dividendo|dividendos)\b/i },
   {
     id: 'financial_return',
-    rx: /\b(?:guaranteed\s+(?:return|returns|profit|profits|gain|gains|income|yield|yields|payout|payouts)|risk[\s_-]*free\s+(?:return|returns|profit|profits|yield|income)|financial\s+(?:return|returns|gain|gains|yield|advice|advisor|adviser|security|securities)|(?:annual|monthly|weekly|daily|expected|projected|high)\s+returns?|\d+x\s+(?:return|returns|gain|gains|profit|profits)|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|retornos?\s+(?:garantizados?|financieros?))\b/i,
+    rx: /\b(?:guaranteed\s+(?:return|returns|profit|profits|gain|gains|income|yield|yields|payout|payouts)|risk[\s_-]*free\s+(?:return|returns|profit|profits|yield|income)|financial\s+(?:return|returns|gain|gains|yield|advice|advisor|adviser|security|securities)|(?:annual|monthly|weekly|daily|expected|projected|high)\s+returns?|\d+x\s+(?:return|returns|gain|gains|profit|profits)|\d+\s*(?:%|percent)\s+(?:return|returns|gain|gains|interest|payout|payouts)|(?:earn|compound|annual|monthly)\s+interest|interest\s+(?:rate|payout|payouts)|capital\s+(?:gain|gains|appreciation)|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|retornos?\s+(?:garantizados?|financieros?)|ganancias?\s+(?:garantizadas?|financieras?|pasivas?))\b/i,
   },
   {
     id: 'passive_income',
@@ -469,11 +502,11 @@ const FINANCIAL_POLICY_RULES: ReadonlyArray<{
   },
   {
     id: 'monetary_payout',
-    rx: /\b(?:staking\s+rewards?|liquidity\s+(?:pool|mining)|airdrop\s+(?:value|worth|valuation|payout|profit)|cash\s+out|cashout|real\s+money|earn\s+money|make\s+money|monetary\s+(?:reward|rewards|payout|payouts|prize|prizes)|buy\s+tokens?|sell\s+tokens?|trade\s+tokens?|shareholder|shareholders)\b/i,
+    rx: /\b(?:staking\s+rewards?|liquidity\s+(?:pool|mining)|airdrop\s+(?:value|worth|valuation|payout|profit)|cash\s+out|cashout|(?:cash|fiat|usd|usdc|monetary)\s+(?:reward|rewards|payout|payouts|prize|prizes|gain|gains)|real\s+money|earn\s+money|make\s+money|buy\s+tokens?|sell\s+tokens?|trade\s+tokens?|shareholder|shareholders)\b/i,
   },
   {
     id: 'compact_financial_evasion',
-    rx: /\b(?:guaranteedreturn|guaranteedprofit|financialreturn|investmentreturn|returnoninvestment|passiveincome|tokensale|tokenpresale|presale|revenueshare|profitshare|stakingyield|tokenyield|yieldfarming|yieldfarm|airdropvalue|dividend|investment|roi|apy|apr|yield|profit)\b/i,
+    rx: /\b(?:guaranteedreturn|guaranteedprofit|financialreturn|investmentreturn|returnoninvestment|passiveincome|tokensale|tokenpresale|presale|revenueshare|profitshare|stakingyield|tokenyield|yieldfarming|yieldfarm|airdropvalue|capitalgains|dividend|investment|reinvest|roi|apy|apr|yield|profit)\b/i,
     compactOnly: true,
   },
 ]);
@@ -522,6 +555,7 @@ interface SnapshotBudget {
   readonly maxNodes: number;
   readonly maxDepth: number;
   readonly topLevelArrayMaxLength?: number;
+  readonly payloadAtDepth?: number;
 }
 
 /**
@@ -531,8 +565,9 @@ interface SnapshotBudget {
  *   getter/setter accessors (defeating TOCTOU property flipping).
  * - Rejects `__proto__`, `constructor`, `prototype`, and invisible/homoglyph
  *   obfuscated variants on every object and array.
- * - Rejects non-plain prototypes, sparse arrays, non-index array properties,
- *   circular references, and excessive depth/node counts.
+ * - Rejects non-plain prototypes, built-in exotic objects with mutated prototypes,
+ *   sparse arrays, non-index array properties, circular references, and excessive
+ *   depth/node counts (with tight per-entry payload sub-budgets to prevent DoS).
  */
 function snapshotUntrustedRecord(
   value: unknown,
@@ -574,6 +609,13 @@ function snapshotUntrustedRecord(
       fieldPath,
     );
   }
+  if (Object.prototype.toString.call(value) !== '[object Object]') {
+    throw new AuditChainError(
+      'PROTOTYPE_POLLUTION_REJECTED',
+      `${fieldPath} must be a plain object (exotic built-in instances are rejected).`,
+      fieldPath,
+    );
+  }
 
   const ownKeys = Object.getOwnPropertyNames(value);
   if (ownKeys.length > maxKeysPerObject) {
@@ -591,9 +633,13 @@ function snapshotUntrustedRecord(
       const keyPath = `${fieldPath}.${key}`;
       const desc = Object.getOwnPropertyDescriptor(value, key);
       if (!desc) {
-        continue;
+        throw new AuditChainError(
+          'INVALID_INPUT',
+          `${keyPath} disappeared during single-read snapshotting (TOCTOU protection).`,
+          keyPath,
+        );
       }
-      if (typeof desc.get === 'function' || typeof desc.set === 'function') {
+      if (typeof desc.get === 'function' || typeof desc.set === 'function' || !('value' in desc)) {
         throw new AuditChainError(
           'ACCESSOR_PROPERTY_REJECTED',
           `${keyPath} uses a disallowed getter/setter accessor (TOCTOU protection).`,
@@ -632,6 +678,21 @@ function snapshotUntrustedRecord(
           ancestors,
           budget.topLevelArrayMaxLength,
         );
+      } else if (
+        budget.payloadAtDepth !== undefined &&
+        depth === budget.payloadAtDepth &&
+        key === 'payload' &&
+        nextVal !== null &&
+        typeof nextVal === 'object' &&
+        !Array.isArray(nextVal)
+      ) {
+        // Bound each entry payload snapshot tightly to prevent single-entry node-flood DoS.
+        const payloadBudget: SnapshotBudget = {
+          nodes: 0,
+          maxNodes: AUDIT_CHAIN_MAX_PAYLOAD_NODES + 8,
+          maxDepth: AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 1,
+        };
+        snap[key] = snapshotUntrustedRecord(nextVal, keyPath, payloadBudget, 0, ancestors);
       } else {
         snap[key] = snapshotUntrustedValue(nextVal, keyPath, budget, depth + 1, ancestors);
       }
@@ -678,17 +739,52 @@ function snapshotUntrustedArray(
       fieldPath,
     );
   }
-  if (arr.length > maxLength) {
+
+  // Single-read length via property descriptor to defeat Proxy length flipping.
+  const lenDesc = Object.getOwnPropertyDescriptor(arr, 'length');
+  if (
+    !lenDesc ||
+    typeof lenDesc.get === 'function' ||
+    typeof lenDesc.set === 'function' ||
+    !('value' in lenDesc)
+  ) {
+    throw new AuditChainError(
+      'ACCESSOR_PROPERTY_REJECTED',
+      `${fieldPath}.length uses a disallowed accessor (TOCTOU protection).`,
+      `${fieldPath}.length`,
+    );
+  }
+  const len = lenDesc.value;
+  if (
+    typeof len !== 'number' ||
+    !Number.isInteger(len) ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > maxLength
+  ) {
     throw new AuditChainError(
       'INVALID_INPUT',
-      `${fieldPath} array exceeds maximum length (${maxLength}).`,
+      `${fieldPath} array exceeds maximum length (${maxLength}) or has invalid length.`,
       fieldPath,
     );
   }
 
+  // Single-read pass over all own properties: validates descriptors and detaches
+  // values once so hostile Proxies cannot flip descriptors between validation and copy.
+  const rawItems: unknown[] = new Array(len);
+  const seen = new Uint8Array(len);
+  let foundCount = 0;
+
   for (const key of Object.getOwnPropertyNames(arr)) {
     const desc = Object.getOwnPropertyDescriptor(arr, key);
-    if (desc && (typeof desc.get === 'function' || typeof desc.set === 'function')) {
+    if (!desc) {
+      throw new AuditChainError(
+        'INVALID_INPUT',
+        `${fieldPath}[${key}] disappeared during single-read snapshotting (TOCTOU protection).`,
+        `${fieldPath}[${key}]`,
+      );
+    }
+    if (typeof desc.get === 'function' || typeof desc.set === 'function' || !('value' in desc)) {
       throw new AuditChainError(
         'ACCESSOR_PROPERTY_REJECTED',
         `${fieldPath}[${key}] uses a disallowed getter/setter accessor (TOCTOU protection).`,
@@ -704,38 +800,54 @@ function snapshotUntrustedArray(
         { key },
       );
     }
-    if (key !== 'length') {
-      const idx = Number(key);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= arr.length || String(idx) !== key) {
+    if (key === 'length') {
+      if (desc.value !== len) {
         throw new AuditChainError(
           'INVALID_INPUT',
-          `${fieldPath} array contains unexpected non-index property "${key}".`,
-          `${fieldPath}.${key}`,
+          `${fieldPath}.length mutated during single-read snapshotting (TOCTOU protection).`,
+          `${fieldPath}.length`,
         );
       }
+      continue;
     }
+    const idx = Number(key);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= len || String(idx) !== key) {
+      throw new AuditChainError(
+        'INVALID_INPUT',
+        `${fieldPath} array contains unexpected non-index property "${key}".`,
+        `${fieldPath}.${key}`,
+      );
+    }
+    if (seen[idx] !== 0) {
+      throw new AuditChainError(
+        'INVALID_INPUT',
+        `${fieldPath}[${idx}] appeared more than once during snapshotting.`,
+        `${fieldPath}[${idx}]`,
+      );
+    }
+    seen[idx] = 1;
+    rawItems[idx] = desc.value;
+    foundCount += 1;
   }
 
-  const out: unknown[] = new Array(arr.length);
+  if (foundCount !== len) {
+    let missingIdx = 0;
+    while (missingIdx < len && seen[missingIdx] !== 0) {
+      missingIdx += 1;
+    }
+    const itemPath = `${fieldPath}[${missingIdx}]`;
+    throw new AuditChainError(
+      'INVALID_INPUT',
+      `${itemPath} is a sparse array hole, which is not permitted.`,
+      itemPath,
+    );
+  }
+
+  const out: unknown[] = new Array(len);
   ancestors.add(arr);
   try {
-    for (let i = 0; i < arr.length; i++) {
+    for (let i = 0; i < len; i++) {
       const itemPath = `${fieldPath}[${i}]`;
-      const desc = Object.getOwnPropertyDescriptor(arr, i);
-      if (!desc) {
-        throw new AuditChainError(
-          'INVALID_INPUT',
-          `${itemPath} is a sparse array hole, which is not permitted.`,
-          itemPath,
-        );
-      }
-      if (typeof desc.get === 'function' || typeof desc.set === 'function') {
-        throw new AuditChainError(
-          'ACCESSOR_PROPERTY_REJECTED',
-          `${itemPath} uses a disallowed getter/setter accessor (TOCTOU protection).`,
-          itemPath,
-        );
-      }
       budget.nodes += 1;
       if (budget.nodes > budget.maxNodes) {
         throw new AuditChainError(
@@ -744,7 +856,7 @@ function snapshotUntrustedArray(
           fieldPath,
         );
       }
-      out[i] = snapshotUntrustedValue(desc.value, itemPath, budget, depth + 1, ancestors);
+      out[i] = snapshotUntrustedValue(rawItems[i], itemPath, budget, depth + 1, ancestors);
     }
   } finally {
     ancestors.delete(arr);
@@ -992,6 +1104,108 @@ function assertPolicyTextSafe(
   return value;
 }
 
+function decodePercentBounded(raw: string, maxPasses: number = 6): string {
+  let current = raw;
+  for (let i = 0; i < maxPasses; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(current);
+    } catch {
+      break;
+    }
+    if (next === current) {
+      break;
+    }
+    current = next;
+  }
+  return current;
+}
+
+/**
+ * Strictly validates an optional Solana Devnet RPC URL:
+ * - Enforces string type, length cap, and no leading/trailing whitespace tampering.
+ * - Scans raw and multi-pass percent-decoded URL text for non-devnet markers/genesis
+ *   hashes and zero-investment/financial-return language.
+ * - Delegates strict HTTPS devnet hostname/path/traversal validation to `assertStrictDevnetRpcUrl`
+ *   and ensures the validated URL matches verbatim (no silent normalization).
+ */
+function validateAuditDevnetRpcUrl(rawUrl: unknown, field: string): string {
+  if (typeof rawUrl !== 'string') {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} must be a strict Solana devnet HTTPS URL string (received ${typeof rawUrl}).`,
+      field,
+    );
+  }
+  if (rawUrl.length === 0 || rawUrl.length > AUDIT_CHAIN_MAX_STRING_LENGTH) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} must be between 1 and ${AUDIT_CHAIN_MAX_STRING_LENGTH} characters.`,
+      field,
+    );
+  }
+  if (LONE_SURROGATE_RE.test(rawUrl)) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} must not contain unpaired UTF-16 surrogates.`,
+      field,
+    );
+  }
+
+  const decodedUrl = decodePercentBounded(rawUrl, 6);
+  const decodedQuerySpace = decodedUrl.replace(/\+/g, ' ');
+  const rawNonDevnet = scanNonDevnetText(rawUrl);
+  const decodedNonDevnet = decodedQuerySpace !== rawUrl ? scanNonDevnetText(decodedQuerySpace) : [];
+  const allNonDevnet = rawNonDevnet.length > 0 ? rawNonDevnet : decodedNonDevnet;
+  if (allNonDevnet.length > 0) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} references disallowed non-devnet network marker (${allNonDevnet.join(', ')}).`,
+      field,
+      { matchedRules: allNonDevnet },
+    );
+  }
+
+  const rawFin = scanFinancialText(rawUrl);
+  const decodedFin = decodedQuerySpace !== rawUrl ? scanFinancialText(decodedQuerySpace) : [];
+  const allFin = rawFin.length > 0 ? rawFin : decodedFin;
+  if (allFin.length > 0) {
+    throw new AuditChainError(
+      'FINANCIAL_LANGUAGE_VIOLATION',
+      `${field} contains prohibited investment or financial-return language (${allFin.join(', ')}).`,
+      field,
+      { matchedRules: allFin },
+    );
+  }
+
+  if (rawUrl.trim() !== rawUrl) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} must not contain leading or trailing whitespace.`,
+      field,
+    );
+  }
+
+  let validated: string;
+  try {
+    validated = assertStrictDevnetRpcUrl(rawUrl);
+  } catch (err) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      err instanceof Error ? err.message : 'Invalid devnet rpcUrl.',
+      field,
+    );
+  }
+  if (validated !== rawUrl) {
+    throw new AuditChainError(
+      'NON_DEVNET_NETWORK',
+      `${field} must be in canonical form without extraneous whitespace or normalization changes.`,
+      field,
+    );
+  }
+  return validated;
+}
+
 function validateSha256Hex(value: unknown, field: string): string {
   if (typeof value !== 'string' || !SHA256_HEX_RE.test(value)) {
     throw new AuditChainError(
@@ -1091,9 +1305,18 @@ function canonicalizePayloadValue(
       assertPolicyTextSafe(key, kPath, AUDIT_CHAIN_MAX_IDENTIFIER_LENGTH, { allowEmpty: false });
       const v = rec[key];
       if (v === undefined) {
-        continue;
+        throw new AuditChainError(
+          'INVALID_PAYLOAD',
+          `${kPath} cannot be undefined inside a payload object.`,
+          kPath,
+        );
       }
-      out[key] = canonicalizePayloadValue(v, kPath, depth + 1, nodeCounter);
+      Object.defineProperty(out, key, {
+        value: canonicalizePayloadValue(v, kPath, depth + 1, nodeCounter),
+        enumerable: true,
+        writable: false,
+        configurable: false,
+      });
     }
     return Object.freeze(out);
   }
@@ -1108,8 +1331,16 @@ function canonicalizePayloadValue(
 function validateCanonicalPayload(
   rawPayload: unknown,
   fieldPath: string,
+  requirePresent: boolean = false,
 ): Readonly<Record<string, CanonicalAuditPayloadValue>> {
   if (rawPayload === undefined) {
+    if (requirePresent) {
+      throw new AuditChainError(
+        'INVALID_PAYLOAD',
+        `${fieldPath} is required and must be a plain JSON-safe object.`,
+        fieldPath,
+      );
+    }
     return Object.freeze({});
   }
   if (rawPayload === null || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
@@ -1158,24 +1389,101 @@ function encodeCanonicalHashValue(value: CanonicalAuditPayloadValue): string {
 
 /**
  * Deterministic RFC-8259 canonical JSON stringifier with UTF-8 codepoint sorted keys.
- * Serializes `bigint` values as canonical decimal strings.
+ * Serializes `bigint` values as canonical decimal strings and fails closed on
+ * `undefined`, `NaN`, `Infinity`, `-0`, functions, Symbols, circular references,
+ * excessive depth, non-plain objects, and prototype-pollution keys.
  */
-function canonicalJsonStringify(value: unknown): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+function canonicalJsonStringify(
+  value: unknown,
+  depth: number = 0,
+  ancestors: Set<object> = new Set(),
+): string {
+  if (depth > AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 4) {
+    throw new AuditChainError(
+      'INVALID_PAYLOAD',
+      `Canonical JSON exceeds maximum nesting depth (${AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 4}).`,
+    );
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new AuditChainError(
+        'BIGINT_BOUNDS_VIOLATION',
+        'Canonical JSON rejects NaN, Infinity, -Infinity, and -0.',
+      );
+    }
     return JSON.stringify(value);
   }
   if (typeof value === 'bigint') {
     return JSON.stringify(value.toString(10));
   }
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    throw new AuditChainError(
+      'INVALID_PAYLOAD',
+      `Canonical JSON rejects unsupported value type "${typeof value}".`,
+    );
+  }
+  if (typeof value !== 'object') {
+    throw new AuditChainError('INVALID_PAYLOAD', 'Canonical JSON received unsupported value.');
+  }
+  if (ancestors.has(value)) {
+    throw new AuditChainError('INVALID_PAYLOAD', 'Canonical JSON rejects circular references.');
+  }
+  if (Object.getOwnPropertySymbols(value).length > 0) {
+    throw new AuditChainError('SYMBOL_KEY_REJECTED', 'Canonical JSON rejects Symbol keys.');
+  }
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJsonStringify(item)).join(',')}]`;
+    if (Object.getPrototypeOf(value) !== Array.prototype) {
+      throw new AuditChainError(
+        'PROTOTYPE_POLLUTION_REJECTED',
+        'Canonical JSON rejects arrays with mutated prototypes.',
+      );
+    }
+    ancestors.add(value);
+    try {
+      const items: string[] = [];
+      for (let i = 0; i < value.length; i++) {
+        items.push(canonicalJsonStringify(value[i], depth + 1, ancestors));
+      }
+      return `[${items.join(',')}]`;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new AuditChainError(
+      'PROTOTYPE_POLLUTION_REJECTED',
+      'Canonical JSON rejects non-plain objects.',
+    );
   }
   const rec = value as Record<string, unknown>;
-  const keys = Object.keys(rec)
-    .filter((k) => rec[k] !== undefined)
-    .sort(compareUtf8Codepoints);
-  const pairs = keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(rec[k])}`);
-  return `{${pairs.join(',')}}`;
+  const keys = Object.getOwnPropertyNames(rec).sort(compareUtf8Codepoints);
+  ancestors.add(value);
+  try {
+    const pairs: string[] = [];
+    for (const k of keys) {
+      if (isForbiddenProtoKey(k)) {
+        throw new AuditChainError(
+          'PROTOTYPE_POLLUTION_REJECTED',
+          `Canonical JSON rejects forbidden key "${k}".`,
+        );
+      }
+      const v = rec[k];
+      if (v === undefined) {
+        throw new AuditChainError(
+          'INVALID_PAYLOAD',
+          `Canonical JSON rejects undefined property value at "${k}".`,
+        );
+      }
+      pairs.push(`${JSON.stringify(k)}:${canonicalJsonStringify(v, depth + 1, ancestors)}`);
+    }
+    return `{${pairs.join(',')}}`;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 // ─── Core Hash-Chain Primitives ──────────────────────────────────────────────
@@ -1247,6 +1555,12 @@ function computeChainDigestFromValidated(params: {
   return sha256HexUtf8(preimage);
 }
 
+const ALLOWED_GENESIS_INPUT_KEYS = new Set<string>([
+  'network',
+  'chainId',
+  'genesisSeed',
+]);
+
 /**
  * Computes the deterministic SHA-256 genesis hash for a Devnet audit chain.
  */
@@ -1258,6 +1572,15 @@ export function computeAuditGenesisHash(input: AuditGenesisInput): string {
     0,
     new Set(),
   );
+  for (const key of Object.getOwnPropertyNames(snap)) {
+    if (!ALLOWED_GENESIS_INPUT_KEYS.has(key)) {
+      throw new AuditChainError(
+        'INVALID_INPUT',
+        `genesis contains unexpected property "${key}".`,
+        `genesis.${key}`,
+      );
+    }
+  }
   const network = assertAuditDevnetNetwork(
     snap.network === undefined ? AUDIT_CHAIN_NETWORK : snap.network,
     'genesis.network',
@@ -1301,6 +1624,7 @@ export function computeAuditEntryHash(entry: AuditEntryHashInput): string {
       nodes: 0,
       maxNodes: AUDIT_CHAIN_MAX_PAYLOAD_NODES + 32,
       maxDepth: AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 2,
+      payloadAtDepth: 0,
     },
     0,
     new Set(),
@@ -1330,6 +1654,9 @@ export function computeAuditEntryHash(entry: AuditEntryHashInput): string {
     'INVALID_TIMESTAMP',
   );
   const prevHash = validateSha256Hex(snap.prevHash, 'entry.prevHash');
+  if (snap.entryHash !== undefined) {
+    validateSha256Hex(snap.entryHash, 'entry.entryHash');
+  }
   const eventType = assertPolicyTextSafe(
     snap.eventType,
     'entry.eventType',
@@ -1393,6 +1720,7 @@ export function buildAuditChain(input: BuildAuditChainInput): DevnetAuditChain {
       maxNodes,
       maxDepth: AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 4,
       topLevelArrayMaxLength: AUDIT_CHAIN_MAX_ENTRIES,
+      payloadAtDepth: 2,
     },
     0,
     new Set(),
@@ -1431,18 +1759,10 @@ export function buildAuditChain(input: BuildAuditChainInput): DevnetAuditChain {
       ? assertPolicyTextSafe(snap.genesisSeed, 'input.genesisSeed', 256, { allowEmpty: false })
       : undefined;
 
-  let rpcUrl: string | undefined;
-  if (snap.rpcUrl !== undefined) {
-    try {
-      rpcUrl = assertStrictDevnetRpcUrl(snap.rpcUrl);
-    } catch (err) {
-      throw new AuditChainError(
-        'NON_DEVNET_NETWORK',
-        err instanceof Error ? err.message : 'Invalid devnet rpcUrl.',
-        'input.rpcUrl',
-      );
-    }
-  }
+  const rpcUrl =
+    snap.rpcUrl !== undefined
+      ? validateAuditDevnetRpcUrl(snap.rpcUrl, 'input.rpcUrl')
+      : undefined;
 
   if (!Array.isArray(snap.entries)) {
     throw new AuditChainError('INVALID_INPUT', 'input.entries must be an array.', 'input.entries');
@@ -1826,6 +2146,7 @@ function verifyAuditChainInternal(
         maxNodes,
         maxDepth: AUDIT_CHAIN_MAX_PAYLOAD_DEPTH + 4,
         topLevelArrayMaxLength: AUDIT_CHAIN_MAX_ENTRIES,
+        payloadAtDepth: 2,
       },
       0,
       new Set(),
@@ -1907,12 +2228,14 @@ function verifyAuditChainInternal(
   }
 
   let validatedGenesisSeed: string | undefined;
+  let genesisSeedValid = true;
   if (snap.genesisSeed !== undefined) {
     try {
       validatedGenesisSeed = assertPolicyTextSafe(snap.genesisSeed, 'chain.genesisSeed', 256, {
         allowEmpty: false,
       });
     } catch (err) {
+      genesisSeedValid = false;
       if (err instanceof AuditChainError) {
         findings.push(makeFinding(err.code, err.field ?? 'chain.genesisSeed', err.message));
       } else {
@@ -1922,17 +2245,23 @@ function verifyAuditChainInternal(
   }
 
   let validatedRpcUrl: string | undefined;
+  let rpcUrlValid = true;
   if (snap.rpcUrl !== undefined) {
     try {
-      validatedRpcUrl = assertStrictDevnetRpcUrl(snap.rpcUrl);
+      validatedRpcUrl = validateAuditDevnetRpcUrl(snap.rpcUrl, 'chain.rpcUrl');
     } catch (err) {
-      findings.push(
-        makeFinding(
-          'NON_DEVNET_NETWORK',
-          'chain.rpcUrl',
-          err instanceof Error ? err.message : 'Invalid devnet rpcUrl.',
-        ),
-      );
+      rpcUrlValid = false;
+      if (err instanceof AuditChainError) {
+        findings.push(makeFinding(err.code, err.field ?? 'chain.rpcUrl', err.message));
+      } else {
+        findings.push(
+          makeFinding(
+            'NON_DEVNET_NETWORK',
+            'chain.rpcUrl',
+            err instanceof Error ? err.message : 'Invalid devnet rpcUrl.',
+          ),
+        );
+      }
     }
   }
 
@@ -2005,7 +2334,7 @@ function verifyAuditChainInternal(
   }
 
   const expectedGenesisHash =
-    validatedNetwork !== null && validatedChainId !== null
+    validatedNetwork !== null && validatedChainId !== null && genesisSeedValid
       ? computeGenesisHashFromValidated(validatedNetwork, validatedChainId, validatedGenesisSeed)
       : null;
 
@@ -2024,20 +2353,22 @@ function verifyAuditChainInternal(
       ),
     );
   }
-  if (
-    parsedOpts.expectedGenesisHash !== undefined &&
-    reportedGenesisHash !== null &&
-    !constantTimeHexEqual(reportedGenesisHash, parsedOpts.expectedGenesisHash)
-  ) {
-    findings.push(
-      makeFinding(
-        'GENESIS_HASH_MISMATCH',
-        'chain.genesisHash',
-        'genesisHash does not match options.expectedGenesisHash.',
-        undefined,
-        { expectedGenesisHash: parsedOpts.expectedGenesisHash, actualGenesisHash: reportedGenesisHash },
-      ),
-    );
+  if (parsedOpts.expectedGenesisHash !== undefined) {
+    const compareTarget = reportedGenesisHash ?? expectedGenesisHash;
+    if (
+      compareTarget !== null &&
+      !constantTimeHexEqual(compareTarget, parsedOpts.expectedGenesisHash)
+    ) {
+      findings.push(
+        makeFinding(
+          'GENESIS_HASH_MISMATCH',
+          'chain.genesisHash',
+          'genesisHash does not match options.expectedGenesisHash.',
+          undefined,
+          { expectedGenesisHash: parsedOpts.expectedGenesisHash, actualGenesisHash: compareTarget },
+        ),
+      );
+    }
   }
 
   // 6. Per-entry continuity, monotonic seq/timestamp, tamper, gap, duplicate & fork checks
@@ -2168,7 +2499,7 @@ function verifyAuditChainInternal(
               { prevSeq, actualSeq: entrySeq },
             ),
           );
-        } else if (entrySeq > prevSeq + 1) {
+        } else if (entrySeq - prevSeq > 1) {
           findings.push(
             makeFinding(
               'SEQUENCE_GAP',
@@ -2179,10 +2510,21 @@ function verifyAuditChainInternal(
             ),
           );
         }
+      } else if (i > 0 && entrySeq !== i) {
+        findings.push(
+          makeFinding(
+            'SEQUENCE_GAP',
+            `${eField}.seq`,
+            `Sequence index mismatch at entries[${i}]: expected seq ${i}, received ${entrySeq}.`,
+            entrySeq,
+            { expectedSeq: i, actualSeq: entrySeq },
+          ),
+        );
       }
       prevSeq = entrySeq;
     } catch (err) {
       entryValidForHashing = false;
+      prevSeq = null;
       if (err instanceof AuditChainError) {
         findings.push(makeFinding(err.code, err.field ?? `${eField}.seq`, err.message, i));
       } else {
@@ -2246,32 +2588,33 @@ function verifyAuditChainInternal(
           ),
         );
       }
-      if (parsedOpts.maxDriftMs !== undefined) {
-        if (parsedOpts.referenceNowMs !== undefined) {
-          if (entryTimestampMs > parsedOpts.referenceNowMs + parsedOpts.maxDriftMs) {
-            findings.push(
-              makeFinding(
-                'TIMESTAMP_DRIFT_EXCEEDED',
-                `${eField}.timestampMs`,
-                `Timestamp ${entryTimestampMs} exceeds referenceNowMs + maxDriftMs (${parsedOpts.referenceNowMs + parsedOpts.maxDriftMs}).`,
-                reportSeq,
-              ),
-            );
-          }
-        } else if (
-          prevTimestampMs !== null &&
-          entryTimestampMs >= prevTimestampMs &&
-          entryTimestampMs - prevTimestampMs > parsedOpts.maxDriftMs
-        ) {
+      if (parsedOpts.referenceNowMs !== undefined) {
+        const effectiveDriftMs = parsedOpts.maxDriftMs ?? 0;
+        const maxAllowedMs = BigInt(parsedOpts.referenceNowMs) + BigInt(effectiveDriftMs);
+        if (BigInt(entryTimestampMs) > maxAllowedMs) {
           findings.push(
             makeFinding(
               'TIMESTAMP_DRIFT_EXCEEDED',
               `${eField}.timestampMs`,
-              `Timestamp delta (${entryTimestampMs - prevTimestampMs}ms) exceeds maxDriftMs (${parsedOpts.maxDriftMs}ms).`,
+              `Timestamp ${entryTimestampMs} exceeds referenceNowMs + maxDriftMs (${maxAllowedMs.toString(10)}).`,
               reportSeq,
             ),
           );
         }
+      } else if (
+        parsedOpts.maxDriftMs !== undefined &&
+        prevTimestampMs !== null &&
+        entryTimestampMs >= prevTimestampMs &&
+        entryTimestampMs - prevTimestampMs > parsedOpts.maxDriftMs
+      ) {
+        findings.push(
+          makeFinding(
+            'TIMESTAMP_DRIFT_EXCEEDED',
+            `${eField}.timestampMs`,
+            `Timestamp delta (${entryTimestampMs - prevTimestampMs}ms) exceeds maxDriftMs (${parsedOpts.maxDriftMs}ms).`,
+            reportSeq,
+          ),
+        );
       }
       if (firstTimestampMs === null) {
         firstTimestampMs = entryTimestampMs;
@@ -2351,10 +2694,10 @@ function verifyAuditChainInternal(
       }
     }
 
-    // 6g. Payload validation + recursive policy scanning
+    // 6g. Payload validation + recursive policy scanning (required on sealed entries)
     let entryPayload: Readonly<Record<string, CanonicalAuditPayloadValue>> | null = null;
     try {
-      entryPayload = validateCanonicalPayload(eRec.payload, `${eField}.payload`);
+      entryPayload = validateCanonicalPayload(eRec.payload, `${eField}.payload`, true);
     } catch (err) {
       entryValidForHashing = false;
       if (err instanceof AuditChainError) {
@@ -2510,22 +2853,28 @@ function verifyAuditChainInternal(
     );
   }
 
-  if (snap.totalAmountLamports !== undefined) {
-    try {
-      const declaredTotal = parseAuditU64(snap.totalAmountLamports, 'chain.totalAmountLamports');
-      if (declaredTotal !== totalAmountLamports) {
-        findings.push(
-          makeFinding(
-            'TOTAL_AMOUNT_MISMATCH',
-            'chain.totalAmountLamports',
-            `Declared totalAmountLamports (${declaredTotal.toString(10)}) does not match computed sum (${totalAmountLamports.toString(10)}).`,
-          ),
-        );
-      }
-    } catch (err) {
-      if (err instanceof AuditChainError) {
-        findings.push(makeFinding(err.code, err.field ?? 'chain.totalAmountLamports', err.message));
-      }
+  try {
+    const declaredTotal = parseAuditU64(snap.totalAmountLamports, 'chain.totalAmountLamports');
+    if (declaredTotal !== totalAmountLamports) {
+      findings.push(
+        makeFinding(
+          'TOTAL_AMOUNT_MISMATCH',
+          'chain.totalAmountLamports',
+          `Declared totalAmountLamports (${declaredTotal.toString(10)}) does not match computed sum (${totalAmountLamports.toString(10)}).`,
+        ),
+      );
+    }
+  } catch (err) {
+    if (err instanceof AuditChainError) {
+      findings.push(makeFinding(err.code, err.field ?? 'chain.totalAmountLamports', err.message));
+    } else {
+      findings.push(
+        makeFinding(
+          'BIGINT_BOUNDS_VIOLATION',
+          'chain.totalAmountLamports',
+          'Invalid totalAmountLamports.',
+        ),
+      );
     }
   }
 
@@ -2542,6 +2891,8 @@ function verifyAuditChainInternal(
   if (
     validatedNetwork !== null &&
     validatedChainId !== null &&
+    genesisSeedValid &&
+    rpcUrlValid &&
     expectedGenesisHash !== null &&
     expectedHeadHash !== null &&
     verifiedEntryHashes.length === rawEntries.length
@@ -2638,19 +2989,18 @@ export function exportAuditChainDigest(chain: DevnetAuditChain): string {
     );
   }
 
-  const summary: Record<string, unknown> = {
-    schemaVersion: AUDIT_CHAIN_SCHEMA_VERSION,
-    network: AUDIT_CHAIN_NETWORK,
-    chainId: report.chainId,
-    entryCount: report.entryCount,
-    genesisHash: report.genesisHash,
-    headHash: report.headHash,
-    chainDigestSha256: report.chainDigestSha256,
-    totalAmountLamports: report.totalAmountLamports.toString(10),
-    firstTimestampMs: verifiedMeta.firstTimestampMs,
-    lastTimestampMs: verifiedMeta.lastTimestampMs,
-    entryHashes: verifiedMeta.entryHashes,
-  };
+  const summary = Object.create(null) as Record<string, unknown>;
+  summary.schemaVersion = AUDIT_CHAIN_SCHEMA_VERSION;
+  summary.network = AUDIT_CHAIN_NETWORK;
+  summary.chainId = report.chainId;
+  summary.entryCount = report.entryCount;
+  summary.genesisHash = report.genesisHash;
+  summary.headHash = report.headHash;
+  summary.chainDigestSha256 = report.chainDigestSha256;
+  summary.totalAmountLamports = report.totalAmountLamports.toString(10);
+  summary.firstTimestampMs = verifiedMeta.firstTimestampMs;
+  summary.lastTimestampMs = verifiedMeta.lastTimestampMs;
+  summary.entryHashes = verifiedMeta.entryHashes;
 
   if (verifiedMeta.genesisSeed !== undefined) {
     summary.genesisSeed = verifiedMeta.genesisSeed;
