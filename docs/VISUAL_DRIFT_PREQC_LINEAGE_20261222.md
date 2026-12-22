@@ -18,9 +18,9 @@
 
 | Component | Path | Responsibility |
 |---|---|---|
-| Core CLI & Library | `tools/neural_wars_pipeline/visual_drift_preqc.py` | `scan` visual-drift engine (`ffprobe` + `ffmpeg` raw RGB24 pipe + `numpy`) and `lineage` Canon v7.1 graph builder + JSON/Mermaid exporter |
-| Package Dispatch | `tools/neural_wars_pipeline/__main__.py` | Registers `python3 -m tools.neural_wars_pipeline preqc <scan\|lineage>` alongside `lint`, `continuity`, `qc`, and `shortform` |
-| Offline Unit Suite | `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | 20 deterministic offline tests covering palette buckets, luma/motion, aspect ratios, muted/audio, missing/corrupt fallback, non-destructive human verdict preservation, and lineage integrity |
+| Core CLI & Library | `tools/neural_wars_pipeline/visual_drift_preqc.py` | `scan` visual-drift engine (`ffprobe` + `ffmpeg` raw RGB24 pipe + `numpy`), `lineage` Canon v7.1 graph builder + JSON/Mermaid exporter, and `review-sheet` self-contained dark-theme HTML Visual-QC Review Board |
+| Package Dispatch | `tools/neural_wars_pipeline/__main__.py` | Registers `python3 -m tools.neural_wars_pipeline preqc <scan\|lineage\|review-sheet>` alongside `lint`, `continuity`, `qc`, and `shortform` |
+| Offline Unit Suite | `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | 28 deterministic offline tests covering palette buckets, luma/motion, aspect ratios, muted/audio, missing/corrupt fallback, non-destructive human verdict preservation, lineage integrity, and `review-sheet` HTML board escaping & `O_NOFOLLOW` safety |
 
 ```mermaid
 flowchart LR
@@ -101,10 +101,24 @@ python3 tools/neural_wars_pipeline/visual_drift_preqc.py lineage \
   --out-md /tmp/preqc_smoke_lineage.md \
   --strict
 
-# 3. Unified package CLI dispatch
+# 3. Visual-QC Review Board (self-contained dark-theme HTML, advisory only)
+python3 -m tools.neural_wars_pipeline preqc review-sheet \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --world-tokens docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json \
+  --limit 6 \
+  --out-html /tmp/preqc_review_board.html
+
+# Optional: include read-only human QC manifest + strict exit gate
+python3 -m tools.neural_wars_pipeline preqc review-sheet \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --qc-manifest /path/to/exported_qc_manifest.json \
+  --out-html /tmp/preqc_review_board.html \
+  --strict
+
+# 4. Unified package CLI dispatch
 python3 -m tools.neural_wars_pipeline preqc --version
 
-# 4. Full pipeline test suite (stdlib unittest)
+# 5. Full pipeline test suite (stdlib unittest)
 python3 -m unittest discover -s tools/neural_wars_pipeline -v
 ```
 
@@ -156,6 +170,19 @@ Command: `python3 -m unittest discover -s tools/neural_wars_pipeline -v`
 
 ## 6. Cross-Account Peer-Review Hardening (2026-12-22)
 - **Status:** `REVIEW: approved`
-- **Symlink & Subprocess Hardening:** Enforced `O_NOFOLLOW` / symlink refusal across `--film-dir`, `--world-tokens`, `--out-json`, and `--out-md` (plus atomic `dir_fd` writes) and bounded explicit `timeout=` (`DEFAULT_SUBPROCESS_TIMEOUT_S=15.0`, max `120.0`) on every `ffprobe`/`ffmpeg` `subprocess.run` call.
+- **Symlink & Subprocess Hardening:** Enforced `O_NOFOLLOW` / symlink refusal across `--film-dir`, `--world-tokens`, `--out-json`, `--out-md`, and `--out-html` (plus atomic `dir_fd` writes) and bounded explicit `timeout=` (`DEFAULT_SUBPROCESS_TIMEOUT_S=15.0`, max `120.0`) on every `ffprobe`/`ffmpeg` `subprocess.run` call.
 - **Arg Injection & Canon Unicode Hardening:** Validated/resolved canonical media paths (`..`/control-char/symlink refusal, `-protocol_whitelist`, `--` / `-i` separation) and normalized Canon v7.1 / Kora-partner lineage checks with Unicode `NFC` + zero-width stripping.
 - **Verification:** Added 3 regression tests (`test_symlink_refusal_and_path_traversal_guard`, `test_subprocess_timeout_graceful_probe_error`, `test_lineage_catches_unicode_zero_width_and_nfc_canon_drift`); `python3 -m unittest discover -s tools/neural_wars_pipeline -v` -> **101 / 101 PASS (`OK`)**.
+
+---
+
+## 7. `review-sheet` HTML Visual-QC Review Board (`feat/agy-bundle-film-pipeline-20261222`)
+
+- **Command:** `python3 -m tools.neural_wars_pipeline preqc review-sheet --film-dir docs/publishing/the_neural_wars_trilogy/FILM --limit 6 --out-html /tmp/preqc_review_board.html`
+- **Features:**
+  - Zero-dependency dark-theme HTML board with explicit **`Made with AI`** and **`Advisory Only — Human QC Verdict Preserved`** header banners.
+  - Combines `scan` advisory badges/scores/aspect/audio/palette metrics + Canon v7.1 `lineage` (`Chapter -> Scene -> Shot -> Reel recipe ID -> Character/Location locks`) + `WORLD_TOKENS.json` hex palette swatches (Neo-Citania steel `#708090`, copper-gold `#B87333`, Cascade indigo `#4B0082`).
+  - Summary KPI strip, interactive filterable badge chips (`ALL`, `PALETTE_OK`, `AUDIO_DETECTED`, `BLACK_FRAME`, `ASPECT_DRIFT`, plus dynamic badges), search box, and all 12 verified reel recipes (`FC-R01..FC-R12`) paired with shot lineage & advisory badges.
+  - Hardened escaping across HTML DOM & embedded JSON `<script>` (`<`, `>`, `&`, `"`, `'`, `\u2028`, `\u2029`) + `O_NOFOLLOW` symlink refusal on `--out-html` + strict non-mutation of human QC verdicts.
+- **Real Smoke Check (`--limit 6`):** `[preqc:review-sheet] scanned=6 ok=3 advisory_warnings=3 missing=0 errors=0 mean_score=92.5 reels=12 lineage=PASS out_html=/tmp/preqc_review_board.html` (exit `0`).
+- **Updated Test Count:** Added 5 unit tests in `tests/test_visual_drift_preqc.py` (`TestReviewSheetBoard`, bringing `test_visual_drift_preqc.py` to **28** tests) -> **`106 / 106 PASS (OK)`** across `python3 -m unittest discover -s tools/neural_wars_pipeline -v`.

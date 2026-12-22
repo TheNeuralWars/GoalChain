@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -763,6 +764,366 @@ class TestChapterToShotLineageGraph(unittest.TestCase):
     def test_unified_pipeline_entrypoint_preqc(self) -> None:
         rc = pipeline_cli.main(["preqc", "--version"])
         self.assertEqual(rc, 0)
+
+
+class TestReviewSheetBoard(unittest.TestCase):
+    """Offline tests for the `review-sheet` dark-theme HTML Visual-QC Review Board."""
+
+    def _build_review_fixture(
+        self,
+        root: Path,
+        *,
+        shot1_notes: str = "Clean establishing beat.",
+        shot1_action: str = "Mileo and his partner Kora Vega cut the Link.",
+        with_drift_video: bool = False,
+    ) -> Path:
+        film = root / "FILM"
+        (film / "plans").mkdir(parents=True)
+        (film / "scenes").mkdir(parents=True)
+        (film / "renders" / "FC-S01").mkdir(parents=True)
+        (film / "locks" / "locations").mkdir(parents=True)
+
+        tokens = {
+            "version": 1,
+            "palette": {
+                "neo_citania": ["#708090", "#C0C0C0"],
+                "copper_gold_accents": ["#B87333", "#FFD700"],
+                "cascade": ["#4B0082", "#0080FF"],
+                "atmosphere": ["#000000"],
+            },
+            "characters": {
+                "mileo_chen": {
+                    "id": "mileo_chen",
+                    "display_name": "Mileo Chen",
+                    "lock_sheet": "locks/LOCK_SHEET_MILEO_CHEN.md",
+                    "lock_sheet_id": "LOCK_SHEET_MILEO_CHEN",
+                    "reference_images": [],
+                },
+                "kora_vega": {
+                    "id": "kora_vega",
+                    "display_name": "Kora Vega",
+                    "lock_sheet": "locks/LOCK_SHEET_KORA_VEGA.md",
+                    "lock_sheet_id": "LOCK_SHEET_KORA_VEGA",
+                    "reference_images": [],
+                },
+            },
+            "locations": {
+                "underbelly_alley": {
+                    "id": "underbelly_alley",
+                    "lock": "locks/locations/UNDERBELLY_ALLEY.md",
+                    "palette_hex": ["#708090", "#B87333"],
+                    "aliases": ["Sector 17 alley"],
+                },
+            },
+        }
+        (film / "WORLD_TOKENS.json").write_text(json.dumps(tokens), encoding="utf-8")
+        (film / "locks/LOCK_SHEET_MILEO_CHEN.md").write_text("# Mileo\n", encoding="utf-8")
+        (film / "locks/LOCK_SHEET_KORA_VEGA.md").write_text("# Kora Vega (partner)\n", encoding="utf-8")
+        (film / "locks/locations/UNDERBELLY_ALLEY.md").write_text("# Alley\n", encoding="utf-8")
+
+        scene = {
+            "scene_id": "FC-S01",
+            "title": "Sector 17 Link Cut",
+            "chapter": "Cap.1",
+            "shots": [
+                {
+                    "id": "FC-S01-01",
+                    "characters": ["Mileo Chen", "Kora Vega"],
+                    "location": "Sector 17 alley",
+                    "action": shot1_action,
+                    "notes": shot1_notes,
+                },
+                {
+                    "id": "FC-S01-02",
+                    "characters": ["Mileo Chen"],
+                    "location": "Sector 17 alley",
+                    "action": "Copper-gold pulse wakes on left wrist.",
+                },
+            ],
+        }
+        (film / "scenes/FC-S01.json").write_text(json.dumps(scene), encoding="utf-8")
+
+        _write_synthetic_image(
+            film / "renders/FC-S01/FC-S01-01.png", color="0x708090", size="320x180"
+        )
+        if with_drift_video:
+            _write_synthetic_video(
+                film / "renders/FC-S01/FC-S01-02.mp4",
+                video_source="color=c=0x000000:s=320x240:r=12:d=1.2",
+                with_audio=True,
+                duration_s=1.2,
+            )
+            r2_media_type = "video"
+        else:
+            _write_synthetic_image(
+                film / "renders/FC-S01/FC-S01-02.png", color="0xB87333", size="320x180"
+            )
+            r2_media_type = "image"
+
+        recipes = {
+            "schema_version": "1.0.0",
+            "canon_version": "v7.1",
+            "book_summary": "Fractured Code — 15 chapters + epilogue; 2027.",
+            "recipes": [
+                {
+                    "reel_id": "FC-R01-sector17-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "image",
+                    "audio_mode": "muted",
+                    "beats": [{"start": 0.1, "end": 2.0, "text": "Kora Vega is Mileo's partner."}],
+                },
+                {
+                    "reel_id": "FC-R02-copper-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-02",
+                    "media_type": r2_media_type,
+                    "audio_mode": "muted",
+                    "beats": [{"start": 0.1, "end": 2.0, "text": "15 chapters + epilogue."}],
+                },
+            ],
+        }
+        (film / "plans/REEL_RECIPES_Q1_2027.json").write_text(
+            json.dumps(recipes), encoding="utf-8"
+        )
+        return film
+
+    def test_review_sheet_html_generation_and_kpi_rendering(self) -> None:
+        board_data = preqc.build_review_sheet_data(
+            REAL_FILM_DIR,
+            world_tokens_path=REAL_WORLD_TOKENS,
+            limit=6,
+        )
+        html_doc = preqc.render_review_sheet_html(board_data)
+
+        self.assertIn("<!DOCTYPE html>", html_doc)
+        self.assertIn("Made with AI", html_doc)
+        self.assertIn("Advisory Only — Human QC Verdict Preserved", html_doc)
+        # Summary KPI values
+        self.assertEqual(board_data["scan_summary"]["total_scanned"], 6)
+        self.assertIn('<div class="kpi-label">Assets Scanned</div>', html_doc)
+        self.assertIn(f'<div class="kpi-value">{board_data["scan_summary"]["mean_advisory_score"]}</div>', html_doc)
+        self.assertIn('<div class="kpi-label">Verified Reel Recipes</div>', html_doc)
+        # WORLD_TOKENS hex palette swatches (Neo-Citania steel, copper-gold, Cascade indigo)
+        for swatch in ("#708090", "#B87333", "#4B0082", "Neo-Citania Steel", "Copper-Gold Accents", "Cascade Indigo"):
+            self.assertIn(swatch, html_doc)
+        # Core filterable badge chips
+        for chip in ("ALL", "PALETTE_OK", "AUDIO_DETECTED", "BLACK_FRAME", "ASPECT_DRIFT"):
+            self.assertIn(f'data-filter-badge="{chip}"', html_doc)
+        # All 12 verified reel recipes FC-R01..FC-R12 paired with lineage & badges
+        self.assertEqual(len(board_data["reel_cards"]), 12)
+        for idx in range(1, 13):
+            self.assertIn(f"FC-R{idx:02d}-", html_doc)
+        self.assertTrue(board_data["reel_cards"][0]["scanned"])
+        self.assertIn("AUDIO_DETECTED", board_data["reel_cards"][0]["advisory_badges"])
+        self.assertIn("PALETTE_OK", board_data["reel_cards"][0]["advisory_badges"])
+
+    def test_review_sheet_xss_and_script_escaping_on_untrusted_shot_notes(self) -> None:
+        payload = '</script><script>alert(1)</script><img src=x onerror="pwn(\'x\')"> & "q"\u2028\'s\'\u2029end'
+        # Direct helper verification
+        esc_html = preqc.escape_html_text(payload)
+        self.assertNotIn("<", esc_html)
+        self.assertNotIn(">", esc_html)
+        self.assertNotIn("\u2028", esc_html)
+        self.assertNotIn("\u2029", esc_html)
+        self.assertIn("&lt;/script&gt;", esc_html)
+        self.assertIn("&amp;", esc_html)
+        self.assertIn("&quot;", esc_html)
+        self.assertIn("&#x27;", esc_html)
+        self.assertIn("&#x2028;", esc_html)
+        self.assertIn("&#x2029;", esc_html)
+
+        esc_json = preqc.escape_json_for_script({"note": payload})
+        self.assertNotIn("</script>", esc_json)
+        self.assertNotIn("<", esc_json)
+        self.assertNotIn(">", esc_json)
+        self.assertNotIn("&", esc_json)
+        self.assertNotIn("'", esc_json)
+        self.assertNotIn("\u2028", esc_json)
+        self.assertNotIn("\u2029", esc_json)
+        self.assertIn("\\u2028", esc_json)
+        self.assertIn("\\u2029", esc_json)
+        self.assertEqual(json.loads(esc_json)["note"], payload)
+
+        with tempfile.TemporaryDirectory(prefix="preqc_xss_") as tmp:
+            film = self._build_review_fixture(Path(tmp), shot1_notes=payload)
+            board_data = preqc.build_review_sheet_data(film)
+            html_doc = preqc.render_review_sheet_html(board_data)
+
+        self.assertNotIn("<script>alert(1)</script>", html_doc)
+        self.assertNotIn("<img src=x", html_doc)
+        self.assertNotIn("\u2028", html_doc)
+        self.assertNotIn("\u2029", html_doc)
+        # Only the 2 static <script> tags should close in the document
+        self.assertEqual(html_doc.count("</script>"), 2)
+        self.assertIn("&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;", html_doc)
+        self.assertIn("&#x2028;", html_doc)
+        self.assertIn("&#x2029;", html_doc)
+        m = re.search(
+            r'<script id="preqc-review-data" type="application/json">(.*?)</script>',
+            html_doc,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m)
+        self.assertIn("\\u2028", m.group(1))
+        self.assertIn("\\u2029", m.group(1))
+        parsed = json.loads(m.group(1))
+        self.assertIn(payload, parsed["reel_cards"][0]["shot_notes"])
+
+    def test_review_sheet_symlink_refusal_on_out_html(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_html_sym_") as tmp:
+            root = Path(tmp)
+            sentinel = root / "sentinel.html"
+            sentinel.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+
+            sym_out_html = root / "board_link.html"
+            sym_out_html.symlink_to(sentinel)
+
+            real_sub = root / "real_sub"
+            real_sub.mkdir()
+            sym_dir = root / "sym_dir"
+            sym_dir.symlink_to(real_sub)
+
+            rc_file_link = preqc.main([
+                "review-sheet",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "1",
+                "--out-html", str(sym_out_html),
+            ])
+            self.assertEqual(rc_file_link, 2)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE")
+
+            rc_dir_link = preqc.main([
+                "review-sheet",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "1",
+                "--out-html", str(sym_dir / "board.html"),
+            ])
+            self.assertEqual(rc_dir_link, 2)
+            self.assertFalse((real_sub / "board.html").exists())
+
+    def test_review_sheet_preserves_human_qc_verdicts(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_hq_board_") as tmp:
+            root = Path(tmp)
+            film = self._build_review_fixture(root, with_drift_video=True)
+            human_manifest: dict[str, Any] = {
+                "schema_version": "1.0.0",
+                "manifest_id": "qc_board_001",
+                "reviewer": "Director Neural",
+                "summary": {
+                    "total": 2,
+                    "pass": 1,
+                    "pass_with_notes": 0,
+                    "fail": 1,
+                    "unreviewed": 0,
+                    "keepers": 1,
+                },
+                "assets": [
+                    {
+                        "id": "FC-S01__FC-S01-01.png",
+                        "filename": "FC-S01-01.png",
+                        "rel_path": "FC-S01/FC-S01-01.png",
+                        "status": "FAIL",
+                        "verdict": "FAIL",
+                        "keeper": False,
+                        "notes": "Human reject: scar on wrong cheek.",
+                        "reviewer": "Nico",
+                        "updated_at": "2026-12-22T08:00:00Z",
+                    },
+                    {
+                        "id": "FC-S01__FC-S01-02.mp4",
+                        "filename": "FC-S01-02.mp4",
+                        "rel_path": "FC-S01/FC-S01-02.mp4",
+                        "status": "PASS",
+                        "verdict": "PASS",
+                        "keeper": True,
+                        "notes": "Human approved deliberate fade-to-black beat.",
+                        "reviewer": "Director Neural",
+                        "updated_at": "2026-12-22T08:05:00Z",
+                    },
+                ],
+            }
+            manifest_snapshot = copy.deepcopy(human_manifest)
+            manifest_path = root / "qc_manifest.json"
+            manifest_raw = json.dumps(human_manifest, indent=2)
+            manifest_path.write_text(manifest_raw, encoding="utf-8")
+
+            board_data = preqc.build_review_sheet_data(film, qc_manifest=human_manifest)
+            self.assertEqual(human_manifest, manifest_snapshot)
+            self.assertFalse(board_data["human_qc_summary"]["human_verdicts_mutated"])
+            self.assertEqual(board_data["human_qc_summary"]["preserved_verdicts_count"], 2)
+
+            out_html = root / "review_board.html"
+            rc = preqc.main([
+                "review-sheet",
+                "--film-dir", str(film),
+                "--qc-manifest", str(manifest_path),
+                "--out-html", str(out_html),
+            ])
+            self.assertEqual(rc, 0)
+            # On-disk human QC manifest was never touched
+            self.assertEqual(manifest_path.read_text(encoding="utf-8"), manifest_raw)
+
+            html_doc = out_html.read_text(encoding="utf-8")
+            # Score-0 drift video retains PASS + KEEPER; score-100 steel image retains FAIL
+            self.assertIn("Human approved deliberate fade-to-black beat.", html_doc)
+            self.assertIn("Human reject: scar on wrong cheek.", html_doc)
+            self.assertIn("BLACK_FRAME", html_doc)
+            self.assertIn("ASPECT_DRIFT", html_doc)
+            self.assertIn("AUDIO_DETECTED", html_doc)
+            self.assertIn("★ KEEPER", html_doc)
+            by_name = {a["filename"]: a for a in board_data["asset_cards"]}
+            self.assertEqual(by_name["FC-S01-02.mp4"]["advisory_score"], 0)
+            self.assertEqual(by_name["FC-S01-02.mp4"]["human_qc"]["verdict"], "PASS")
+            self.assertTrue(by_name["FC-S01-02.mp4"]["human_qc"]["keeper"])
+            self.assertEqual(by_name["FC-S01-01.png"]["advisory_score"], 100)
+            self.assertEqual(by_name["FC-S01-01.png"]["human_qc"]["verdict"], "FAIL")
+
+    def test_review_sheet_cli_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_rev_cli_") as tmp:
+            root = Path(tmp)
+            out_real = root / "real_board.html"
+            rc_real = pipeline_cli.main([
+                "preqc",
+                "review-sheet",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "4",
+                "--out-html", str(out_real),
+            ])
+            self.assertEqual(rc_real, 0)
+            self.assertTrue(out_real.is_file())
+            html_real = out_real.read_text(encoding="utf-8")
+            self.assertIn("Made with AI", html_real)
+            self.assertIn("Advisory Only — Human QC Verdict Preserved", html_real)
+            self.assertIn("FC-R01-sector17-link-cut", html_real)
+            self.assertIn("FC-R12-", html_real)
+
+            # Strict mode fails on real FILM renders (raw MP4s carry AUDIO_DETECTED)
+            rc_strict_warn = pipeline_cli.main([
+                "preqc",
+                "review-sheet",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "4",
+                "--strict",
+            ])
+            self.assertEqual(rc_strict_warn, 1)
+
+            # Strict mode passes on a clean synthetic fixture (clean 16:9 palette + PASS lineage)
+            clean_film = self._build_review_fixture(root, with_drift_video=False)
+            out_clean = root / "clean_board.html"
+            rc_strict_ok = pipeline_cli.main([
+                "preqc",
+                "review-sheet",
+                "--film-dir", str(clean_film),
+                "--out-html", str(out_clean),
+                "--strict",
+            ])
+            self.assertEqual(rc_strict_ok, 0)
+            self.assertTrue(out_clean.is_file())
 
 
 if __name__ == "__main__":

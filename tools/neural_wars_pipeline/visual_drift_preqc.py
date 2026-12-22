@@ -15,11 +15,14 @@ Subcommands:
   scan     Probe media dimensions/aspect, audio presence, luminance/motion
            (black-frame & frozen-frame detection), and WORLD_TOKENS.json RGB
            palette distance via ffprobe + ffmpeg RGB24 pipe + numpy.
-  lineage  Build and validate the Chapter-to-Shot Lineage Graph linking
-           Canon v7.1 chapters (15 chapters + epilogue), scenes (FC-S01..FC-S08),
-           rendered shots, REEL_RECIPES_Q1_2027.json, and WORLD_TOKENS.json
-           character/location locks (enforcing Kora Vega = partner, zero orphan
-           recipe shots, zero duplicate recipe shots). Exports JSON + Mermaid MD.
+  lineage       Build and validate the Chapter-to-Shot Lineage Graph linking
+                Canon v7.1 chapters (15 chapters + epilogue), scenes (FC-S01..FC-S08),
+                rendered shots, REEL_RECIPES_Q1_2027.json, and WORLD_TOKENS.json
+                character/location locks (enforcing Kora Vega = partner, zero orphan
+                recipe shots, zero duplicate recipe shots). Exports JSON + Mermaid MD.
+  review-sheet  Generate a self-contained dark-theme HTML Visual-QC Review Board
+                combining Pre-QC scan badges, Chapter-to-Shot lineage, 12 verified
+                reel recipes, and WORLD_TOKENS.json palette swatches (advisory only).
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import copy
 import dataclasses
 import datetime as dt
 import errno
+import html
 import json
 import math
 import os
@@ -1787,6 +1791,10 @@ def build_lineage_graph(
                 "character_ids": char_ids,
                 "location_id": loc_id,
                 "lock_sheet_id": sh_meta.get("lock_sheet_id"),
+                "action": str(sh_meta.get("action") or ""),
+                "notes": str(sh_meta.get("notes") or ""),
+                "camera": str(sh_meta.get("camera") or ""),
+                "location_text": str(sh_meta.get("location") or ""),
                 "recipes": [],
             }
             shot_nodes.append(shot_node)
@@ -1924,6 +1932,11 @@ def build_lineage_graph(
             "orphan": is_orphan,
             "character_ids": reel_char_ids,
             "location_id": shot_node["location_id"] if shot_node else None,
+            "hook_title": str(recipe.get("hook_title") or ""),
+            "hook_subtitle": str(recipe.get("hook_subtitle") or ""),
+            "shot_action": str(shot_node.get("action") or "") if shot_node else "",
+            "shot_notes": str(shot_node.get("notes") or "") if shot_node else "",
+            "recipe_notes": str(recipe.get("notes") or ""),
         })
 
     for shot_id, rids in sorted(seen_recipe_shots.items()):
@@ -2138,6 +2151,1217 @@ def render_lineage_markdown(graph: Mapping[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Visual-QC Review Board HTML Generator (review-sheet subcommand)
+# ---------------------------------------------------------------------------
+
+REVIEW_SHEET_CORE_FILTER_BADGES: tuple[str, ...] = (
+    "ALL",
+    "PALETTE_OK",
+    "AUDIO_DETECTED",
+    "BLACK_FRAME",
+    "ASPECT_DRIFT",
+)
+
+_PALETTE_BUCKET_LABELS: Mapping[str, str] = {
+    "neo_citania": "Neo-Citania Steel",
+    "copper_gold_accents": "Copper-Gold Accents",
+    "cascade": "Cascade Indigo",
+    "atmosphere": "Atmosphere",
+    "resistance_metal": "Resistance Metal",
+}
+
+_HEX_SWATCH_NOTES: Mapping[str, str] = {
+    "#708090": "Neo-Citania Steel",
+    "#4682B4": "Cold Steel Blue",
+    "#C0C0C0": "Sterile Chrome",
+    "#B87333": "Copper-Gold",
+    "#FFD700": "528 Hz Gold",
+    "#FFBF00": "Amber Pulse",
+    "#4B0082": "Cascade Indigo",
+    "#0080FF": "Neural Cyan",
+    "#3F00FF": "Indigo Glow",
+    "#000000": "Abyssal Black",
+    "#301934": "Deep Chiaroscuro",
+}
+
+
+def escape_html_text(value: Any) -> str:
+    """Escape untrusted text for HTML body and attribute contexts.
+
+    Escapes `<`, `>`, `&`, `"`, `'`, and Unicode line/paragraph separators
+    (`\\u2028`, `\\u2029`).
+    """
+    raw = "" if value is None else str(value)
+    escaped = html.escape(raw, quote=True)
+    return escaped.replace("\u2028", "&#x2028;").replace("\u2029", "&#x2029;")
+
+
+def escape_json_for_script(data: Any) -> str:
+    """Serialize JSON safely for embedding inside an HTML `<script>` element.
+
+    Escapes `&`, `<`, `>`, `'`, `\\u2028`, and `\\u2029` to unicode escapes so
+    untrusted strings can never break out of `<script>` (`</script>`, `<!--`)
+    or terminate JS lines.
+    """
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return (
+        raw.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("'", "\\u0027")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _normalize_safe_hex(raw_hex: Any) -> str | None:
+    """Return canonical '#RRGGBB' hex color or None if invalid (prevents CSS injection)."""
+    try:
+        r, g, b = hex_to_rgb(str(raw_hex))
+    except ValueError:
+        return None
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _format_palette_bucket_label(bucket_name: str) -> str:
+    if bucket_name in _PALETTE_BUCKET_LABELS:
+        return _PALETTE_BUCKET_LABELS[bucket_name]
+    return bucket_name.replace("_", " ").strip().title() or "Palette"
+
+
+def _badge_css_class(badge: str) -> str:
+    if badge in ("MISSING_MEDIA", "PROBE_ERROR", "BLACK_FRAME"):
+        return "badge-crit"
+    if badge in ("ASPECT_DRIFT", "PALETTE_DRIFT", "FROZEN_FRAME", "AUDIO_DETECTED"):
+        return "badge-warn"
+    if badge in ("PALETTE_OK", "MUTED_OK", "LUMA_OK", "MOTION_OK", "ASPECT_16_9", "ASPECT_9_16", "ASPECT_2_39"):
+        return "badge-ok"
+    return "badge-muted"
+
+
+def _human_verdict_css_class(status: str) -> str:
+    s = str(status or "").upper()
+    if s == "PASS":
+        return "verdict-pass"
+    if s == "PASS_WITH_NOTES":
+        return "verdict-notes"
+    if s == "FAIL":
+        return "verdict-fail"
+    return "verdict-unrev"
+
+
+def _score_css_class(score: int | None) -> str:
+    if score is None:
+        return "score-pending"
+    if score >= 90:
+        return "score-good"
+    if score >= 65:
+        return "score-warn"
+    return "score-crit"
+
+
+def _join_shot_notes(*parts: Any) -> str:
+    cleaned: list[str] = []
+    for p in parts:
+        text = str(p or "").strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return " | ".join(cleaned)
+
+
+def build_review_sheet_data(
+    film_dir: Path,
+    *,
+    world_tokens_path: Path | None = None,
+    recipes_path: Path | None = None,
+    book_dir: Path | None = None,
+    qc_manifest: Mapping[str, Any] | None = None,
+    limit: int | None = None,
+    include_backups: bool = False,
+    media_type_filter: str = "all",
+    sample_frames: int = DEFAULT_SAMPLE_FRAMES,
+    palette_drift_threshold: float = DEFAULT_PALETTE_DRIFT_THRESHOLD,
+    subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Build combined Pre-QC scan + Canon v7.1 lineage + WORLD_TOKENS review-board payload.
+
+    GUARANTEE: Strictly read-only & advisory-only. Never mutates `qc_manifest` or
+    overwrites human / Director Neural QC verdicts.
+    """
+    _validate_dir_nofollow(film_dir, "--film-dir")
+    wt_path = _resolve_world_tokens_path(film_dir, world_tokens_path)
+    world_tokens = load_world_tokens(wt_path)
+    palette_model = build_palette_model(world_tokens)
+
+    qc_snapshot_before = copy.deepcopy(dict(qc_manifest)) if isinstance(qc_manifest, Mapping) else None
+
+    scan_report = scan_film_directory(
+        film_dir,
+        wt_path,
+        recipes_path=recipes_path,
+        qc_manifest=qc_manifest,
+        limit=limit,
+        include_backups=include_backups,
+        media_type_filter=media_type_filter,
+        sample_frames=sample_frames,
+        palette_drift_threshold=palette_drift_threshold,
+        subprocess_timeout_s=subprocess_timeout_s,
+    )
+
+    merged_qc_manifest: dict[str, Any] | None = None
+    if isinstance(qc_manifest, Mapping):
+        merged_qc_manifest = attach_advisory_to_qc_manifest(qc_manifest, scan_report)
+        # Double-check input manifest was never mutated
+        if dict(qc_manifest) != qc_snapshot_before:
+            raise AssertionError("Input human QC manifest was unexpectedly mutated!")
+
+    # Load lineage graph (fail if explicit --recipes missing; graceful fallback only if default absent)
+    lineage_graph: dict[str, Any] | None = None
+    lineage_error: str | None = None
+    try:
+        lineage_graph = build_lineage_graph(
+            film_dir,
+            world_tokens_path=wt_path,
+            recipes_path=recipes_path,
+            book_dir=book_dir,
+        )
+    except FileNotFoundError as exc:
+        if recipes_path is not None:
+            raise
+        lineage_error = str(exc)
+
+    # Index scanned assets for pairing with reel recipes
+    scan_by_rel: dict[str, dict[str, Any]] = {}
+    scan_by_name: dict[str, dict[str, Any]] = {}
+    scan_by_shot_type: dict[tuple[str, str], dict[str, Any]] = {}
+    for asset in scan_report.get("assets", []) or []:
+        rel = str(asset.get("rel_path") or "")
+        if rel:
+            scan_by_rel[rel] = asset
+            if not rel.startswith("renders/"):
+                scan_by_rel[f"renders/{rel}"] = asset
+        fname = str(asset.get("filename") or "")
+        if fname:
+            scan_by_name[fname] = asset
+        shot_key = str(asset.get("shot") or "").upper()
+        mtype = str(asset.get("media_type") or "").lower()
+        if shot_key and mtype:
+            scan_by_shot_type.setdefault((shot_key, mtype), asset)
+
+    # Index lineage layers
+    scenes_by_id: dict[str, dict[str, Any]] = {}
+    shots_by_id: dict[str, dict[str, Any]] = {}
+    chars_by_id: dict[str, dict[str, Any]] = {}
+    locs_by_id: dict[str, dict[str, Any]] = {}
+    chapters_by_id: dict[str, dict[str, Any]] = {}
+    if lineage_graph is not None:
+        nodes = lineage_graph.get("nodes", {})
+        for ch in nodes.get("chapters", []) or []:
+            chapters_by_id[str(ch["id"])] = ch
+        for sc in nodes.get("scenes", []) or []:
+            scenes_by_id[str(sc["id"]).upper()] = sc
+        for sh in nodes.get("shots", []) or []:
+            shots_by_id[str(sh["id"]).upper()] = sh
+        for ch_tok in nodes.get("characters", []) or []:
+            chars_by_id[str(ch_tok["id"])] = ch_tok
+        for loc_tok in nodes.get("locations", []) or []:
+            locs_by_id[str(loc_tok["id"])] = loc_tok
+    else:
+        for cid, cmeta in (world_tokens.get("characters") or {}).items():
+            if isinstance(cmeta, Mapping):
+                chars_by_id[str(cid)] = {
+                    "id": str(cid),
+                    "display_name": str(cmeta.get("display_name") or cid),
+                    "lock_sheet_id": cmeta.get("lock_sheet_id"),
+                }
+        for lid, lmeta in (world_tokens.get("locations") or {}).items():
+            if isinstance(lmeta, Mapping):
+                locs_by_id[str(lid)] = {
+                    "id": str(lid),
+                    "lock": lmeta.get("lock"),
+                    "palette_hex": list(lmeta.get("palette_hex") or []),
+                }
+
+    # Build enriched reel cards (all verified recipes FC-R01..FC-R12)
+    reel_cards: list[dict[str, Any]] = []
+    if lineage_graph is not None:
+        for rl in lineage_graph["nodes"].get("reels", []) or []:
+            target_render = str(rl.get("target_render") or "")
+            shot_id = str(rl.get("shot_id") or "").upper()
+            scene_id = str(rl.get("scene_id") or "").upper()
+            media_type = str(rl.get("media_type") or "video").lower()
+            matched_scan = (
+                scan_by_rel.get(target_render)
+                or (scan_by_name.get(Path(target_render).name) if target_render else None)
+                or scan_by_shot_type.get((shot_id, media_type))
+            )
+            shot_node = shots_by_id.get(shot_id, {})
+            scene_node = scenes_by_id.get(scene_id, {})
+            ch_id = str(rl.get("chapter_id") or shot_node.get("chapter_id") or "UNLINKED")
+            ch_node = chapters_by_id.get(ch_id, {})
+
+            char_locks = []
+            for cid in rl.get("character_ids", []) or []:
+                cmeta = chars_by_id.get(cid, {})
+                char_locks.append({
+                    "id": cid,
+                    "display_name": str(cmeta.get("display_name") or cid),
+                    "lock_sheet_id": cmeta.get("lock_sheet_id"),
+                    "canon_relation": "partner" if cid == "kora_vega" else None,
+                })
+
+            loc_id = rl.get("location_id") or shot_node.get("location_id")
+            loc_meta = locs_by_id.get(str(loc_id), {}) if loc_id else {}
+            loc_palette = [
+                h for h in (_normalize_safe_hex(x) for x in (loc_meta.get("palette_hex") or []))
+                if h is not None
+            ]
+
+            advisory_badges = (
+                list(matched_scan["advisory_badges"])
+                if matched_scan is not None
+                else (["MISSING_MEDIA"] if not rl.get("target_render_exists") else ["UNSCANNED_LIMIT"])
+            )
+            advisory_score = (
+                matched_scan["advisory_score"]
+                if matched_scan is not None
+                else (0 if not rl.get("target_render_exists") else None)
+            )
+            advisory_status = (
+                matched_scan["advisory_status"]
+                if matched_scan is not None
+                else ("MISSING" if not rl.get("target_render_exists") else "PENDING_LIMIT")
+            )
+            metrics = matched_scan.get("metrics") if matched_scan is not None else None
+            human_qc = copy.deepcopy(matched_scan.get("human_qc")) if matched_scan and matched_scan.get("human_qc") else None
+
+            reel_cards.append({
+                "reel_id": str(rl["id"]),
+                "chapter_id": ch_id,
+                "chapter_title": str(ch_node.get("title") or ch_id),
+                "scene_id": scene_id,
+                "scene_title": str(scene_node.get("title") or scene_id),
+                "shot_id": shot_id,
+                "media_type": media_type,
+                "audio_mode": str(rl.get("audio_mode") or "muted"),
+                "target_render": target_render,
+                "target_render_exists": bool(rl.get("target_render_exists")),
+                "orphan": bool(rl.get("orphan")),
+                "character_locks": char_locks,
+                "location_id": loc_id,
+                "location_palette": loc_palette,
+                "hook_title": str(rl.get("hook_title") or ""),
+                "hook_subtitle": str(rl.get("hook_subtitle") or ""),
+                "shot_notes": _join_shot_notes(
+                    rl.get("shot_notes"),
+                    rl.get("shot_action"),
+                    rl.get("recipe_notes"),
+                ),
+                "scanned": matched_scan is not None,
+                "advisory_status": advisory_status,
+                "advisory_score": advisory_score,
+                "advisory_badges": advisory_badges,
+                "metrics": metrics,
+                "human_qc": human_qc,
+            })
+
+    # Enrich scanned assets with lineage context
+    asset_cards: list[dict[str, Any]] = []
+    human_verdicts_present = 0
+    for asset in scan_report.get("assets", []) or []:
+        shot_id = str(asset.get("shot") or "").upper()
+        shot_node = shots_by_id.get(shot_id, {})
+        scene_id = str(shot_node.get("scene_id") or asset.get("scene") or "").upper()
+        scene_node = scenes_by_id.get(scene_id, {})
+        ch_id = str(shot_node.get("chapter_id") or "UNLINKED")
+
+        char_locks = []
+        for cid in shot_node.get("character_ids", []) or []:
+            cmeta = chars_by_id.get(cid, {})
+            char_locks.append({
+                "id": cid,
+                "display_name": str(cmeta.get("display_name") or cid),
+                "lock_sheet_id": cmeta.get("lock_sheet_id"),
+                "canon_relation": "partner" if cid == "kora_vega" else None,
+            })
+
+        human_qc = copy.deepcopy(asset.get("human_qc")) if asset.get("human_qc") else None
+        if human_qc is not None:
+            human_verdicts_present += 1
+
+        asset_cards.append({
+            "filename": str(asset.get("filename") or ""),
+            "rel_path": str(asset.get("rel_path") or ""),
+            "media_type": str(asset.get("media_type") or ""),
+            "chapter_id": ch_id,
+            "scene_id": scene_id,
+            "scene_title": str(scene_node.get("title") or scene_id),
+            "shot_id": shot_id,
+            "recipe_id": asset.get("recipe_id") or (
+                shot_node["recipes"][0] if shot_node.get("recipes") else None
+            ),
+            "recipes": list(shot_node.get("recipes") or []),
+            "character_locks": char_locks,
+            "location_id": shot_node.get("location_id"),
+            "shot_notes": _join_shot_notes(shot_node.get("notes"), shot_node.get("action")),
+            "advisory_status": str(asset.get("advisory_status") or "OK"),
+            "advisory_score": asset.get("advisory_score"),
+            "advisory_badges": list(asset.get("advisory_badges") or []),
+            "warning_badges": list(asset.get("warning_badges") or []),
+            "metrics": asset.get("metrics"),
+            "error": asset.get("error"),
+            "human_qc": human_qc,
+            "advisory_only": True,
+            "human_verdict_mutated": False,
+        })
+
+    # Compile WORLD_TOKENS palette swatches
+    palette_swatches: list[dict[str, Any]] = []
+    for bname in palette_model.bucket_names:
+        swatches = []
+        for hex_val in palette_model.bucket_hexes[bname]:
+            safe_hex = _normalize_safe_hex(hex_val)
+            if safe_hex is not None:
+                swatches.append({
+                    "hex": safe_hex,
+                    "note": _HEX_SWATCH_NOTES.get(safe_hex, ""),
+                })
+        palette_swatches.append({
+            "bucket": bname,
+            "label": _format_palette_bucket_label(bname),
+            "swatches": swatches,
+        })
+
+    # Build ordered filter badge counts across scanned assets (plus core chips always present)
+    badge_counts: dict[str, int] = dict(scan_report["summary"].get("badge_counts") or {})
+    ordered_filter_badges: list[dict[str, Any]] = [
+        {"badge": "ALL", "count": len(asset_cards), "core": True}
+    ]
+    seen_filters = {"ALL"}
+    for b in REVIEW_SHEET_CORE_FILTER_BADGES[1:]:
+        ordered_filter_badges.append({
+            "badge": b,
+            "count": int(badge_counts.get(b, 0)),
+            "core": True,
+        })
+        seen_filters.add(b)
+    for b, cnt in sorted(badge_counts.items()):
+        if b not in seen_filters:
+            ordered_filter_badges.append({"badge": b, "count": int(cnt), "core": False})
+            seen_filters.add(b)
+
+    lineage_summary = lineage_graph["summary"] if lineage_graph is not None else {
+        "status": "UNAVAILABLE",
+        "canon_chapters_total": CANON_BOOK_CHAPTER_COUNT,
+        "canon_has_epilogue": CANON_HAS_EPILOGUE,
+        "chapters_with_scenes": 0,
+        "scenes_total": 0,
+        "shots_total": 0,
+        "shots_rendered": 0,
+        "reels_total": 0,
+        "orphan_recipe_shots": 0,
+        "duplicate_recipe_shots": 0,
+        "violations_count": 0,
+        "warnings_count": 0,
+    }
+    canon_checks = lineage_graph["canon_checks"] if lineage_graph is not None else {}
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "tool": TOOL_NAME,
+        "tool_version": TOOL_VERSION,
+        "canon_version": CANON_VERSION,
+        "advisory_only": True,
+        "ai_disclosure": "Made with AI",
+        "human_verdict_policy": "Advisory Only — Human QC Verdict Preserved",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "film_dir": film_dir.as_posix(),
+        "world_tokens": wt_path.as_posix(),
+        "limit": limit,
+        "scan_summary": scan_report["summary"],
+        "lineage_summary": lineage_summary,
+        "lineage_available": lineage_graph is not None,
+        "lineage_error": lineage_error,
+        "canon_checks": canon_checks,
+        "lineage_violations": list(lineage_graph.get("violations") or []) if lineage_graph else [],
+        "lineage_warnings": list(lineage_graph.get("warnings") or []) if lineage_graph else [],
+        "palette_swatches": palette_swatches,
+        "filter_badges": ordered_filter_badges,
+        "reel_cards": reel_cards,
+        "asset_cards": asset_cards,
+        "human_qc_summary": {
+            "manifest_loaded": merged_qc_manifest is not None,
+            "preserved_verdicts_count": human_verdicts_present,
+            "human_verdicts_mutated": False,
+            "manifest_summary": (
+                copy.deepcopy(merged_qc_manifest.get("summary"))
+                if merged_qc_manifest is not None
+                else None
+            ),
+        },
+    }
+
+
+def _render_badges_html(badges: Sequence[str]) -> str:
+    if not badges:
+        return '<span class="badge badge-muted">NONE</span>'
+    parts = [
+        f'<span class="badge {_badge_css_class(str(b))}">{escape_html_text(b)}</span>'
+        for b in badges
+    ]
+    return "".join(parts)
+
+
+def _render_human_qc_html(human_qc: Mapping[str, Any] | None) -> str:
+    if not isinstance(human_qc, Mapping):
+        return (
+            '<div class="human-qc human-qc-none">'
+            '<span class="hq-label">Human QC:</span> '
+            '<span class="verdict-pill verdict-unrev">PRESERVED / NO MANIFEST LOADED</span>'
+            "</div>"
+        )
+    verdict = str(human_qc.get("verdict") or human_qc.get("status") or "UNREVIEWED")
+    keeper = bool(human_qc.get("keeper"))
+    reviewer = str(human_qc.get("reviewer") or "Human / Director Neural")
+    notes = str(human_qc.get("notes") or "")
+    updated_at = str(human_qc.get("updated_at") or "")
+    keeper_html = ' <span class="keeper-pill">★ KEEPER</span>' if keeper else ""
+    notes_html = (
+        f'<div class="hq-notes"><strong>Human Notes:</strong> {escape_html_text(notes)}</div>'
+        if notes
+        else ""
+    )
+    meta_bits = [escape_html_text(reviewer)]
+    if updated_at:
+        meta_bits.append(escape_html_text(updated_at))
+    return (
+        '<div class="human-qc">'
+        '<div class="hq-row">'
+        '<span class="hq-label">Human QC (Read-Only):</span>'
+        f'<span class="verdict-pill {_human_verdict_css_class(verdict)}">{escape_html_text(verdict)}</span>'
+        f"{keeper_html}"
+        f'<span class="hq-meta">{" · ".join(meta_bits)}</span>'
+        "</div>"
+        f"{notes_html}"
+        "</div>"
+    )
+
+
+def _render_metrics_html(metrics: Mapping[str, Any] | None, *, media_type: str = "") -> str:
+    if not isinstance(metrics, Mapping):
+        return '<div class="metrics-empty">Metrics unavailable (not probed or outside --limit)</div>'
+    w = metrics.get("width", 0)
+    h = metrics.get("height", 0)
+    ar = metrics.get("aspect_ratio", 0.0)
+    has_audio = bool(metrics.get("has_audio_stream"))
+    audio_str = "Audio Stream Detected" if has_audio else ("Muted (Clean)" if media_type == "video" else "Still Image (No Audio)")
+    pal = metrics.get("palette") or {}
+    luma = metrics.get("luma") or {}
+    mean_dist = pal.get("mean_min_rgb_distance")
+    p90_dist = pal.get("p90_min_rgb_distance")
+    bucket = pal.get("nearest_bucket") or "—"
+    mean_hex = _normalize_safe_hex(pal.get("mean_hex"))
+    hex_chip = (
+        f'<span class="mini-swatch" style="background:{mean_hex}" title="{mean_hex}"></span>'
+        f"<code>{mean_hex}</code>"
+        if mean_hex
+        else "<code>—</code>"
+    )
+    luma_mean = luma.get("luma_mean")
+    frame_diff = luma.get("frame_diff_mean")
+    motion_str = f"Δ {frame_diff}" if frame_diff is not None else "—"
+    return (
+        '<div class="metrics-grid">'
+        f'<div><span class="m-k">Aspect / Res</span><span class="m-v">{escape_html_text(f"{w}×{h} ({ar})")}</span></div>'
+        f'<div><span class="m-k">Audio Status</span><span class="m-v">{escape_html_text(audio_str)}</span></div>'
+        f'<div><span class="m-k">Palette Dist</span><span class="m-v">{escape_html_text(f"{mean_dist} (p90: {p90_dist}) · {_format_palette_bucket_label(str(bucket))}")}</span></div>'
+        f'<div><span class="m-k">Mean Frame / Luma</span><span class="m-v">{hex_chip} · L={escape_html_text(luma_mean)} · {escape_html_text(motion_str)}</span></div>'
+        "</div>"
+    )
+
+
+def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
+    """Render a self-contained, zero-dependency dark-theme HTML Visual-QC Review Board."""
+    scan_s = board_data.get("scan_summary") or {}
+    lin_s = board_data.get("lineage_summary") or {}
+    checks = board_data.get("canon_checks") or {}
+    hq_s = board_data.get("human_qc_summary") or {}
+    reel_cards = board_data.get("reel_cards") or []
+    asset_cards = board_data.get("asset_cards") or []
+    palette_swatches = board_data.get("palette_swatches") or []
+    filter_badges = board_data.get("filter_badges") or []
+
+    # 1. Palette Swatches HTML
+    swatch_groups_html: list[str] = []
+    for grp in palette_swatches:
+        chips = []
+        for sw in grp.get("swatches") or []:
+            safe_hex = _normalize_safe_hex(sw.get("hex"))
+            if not safe_hex:
+                continue
+            note = str(sw.get("note") or "")
+            note_html = f'<span class="sw-note">{escape_html_text(note)}</span>' if note else ""
+            chips.append(
+                f'<div class="swatch-chip">'
+                f'<span class="swatch-box" style="background:{safe_hex}"></span>'
+                f'<span class="sw-meta"><code>{safe_hex}</code>{note_html}</span>'
+                f"</div>"
+            )
+        swatch_groups_html.append(
+            '<div class="palette-group">'
+            f'<div class="palette-group-title">{escape_html_text(grp.get("label") or grp.get("bucket"))}</div>'
+            f'<div class="swatch-row">{"".join(chips)}</div>'
+            "</div>"
+        )
+
+    # 2. Filter Chips HTML
+    filter_chips_html: list[str] = []
+    for idx, fb in enumerate(filter_badges):
+        badge_name = str(fb["badge"])
+        cnt = int(fb.get("count", 0))
+        active_cls = " active" if idx == 0 else ""
+        core_cls = " chip-core" if fb.get("core") else ""
+        filter_chips_html.append(
+            f'<button type="button" class="filter-chip{active_cls}{core_cls}" '
+            f'data-filter-badge="{escape_html_text(badge_name)}" '
+            f'aria-pressed="{"true" if idx == 0 else "false"}">'
+            f'{escape_html_text(badge_name)} <span class="chip-count">{cnt}</span>'
+            "</button>"
+        )
+
+    # 3. Verified Reel Recipes HTML (FC-R01..FC-R12)
+    reel_cards_html: list[str] = []
+    for rc in reel_cards:
+        badges = list(rc.get("advisory_badges") or [])
+        badge_attr = " ".join(str(b) for b in badges)
+        char_pills = []
+        for ch in rc.get("character_locks") or []:
+            label = str(ch.get("display_name") or ch.get("id") or "")
+            if ch.get("canon_relation") == "partner":
+                label = f"{label} (partner)"
+            lock_id = ch.get("lock_sheet_id")
+            suffix = f" · {lock_id}" if lock_id else ""
+            char_pills.append(f'<span class="lock-pill lock-char">{escape_html_text(label + suffix)}</span>')
+        if not char_pills:
+            char_pills.append('<span class="lock-pill lock-none">Environment / Ensemble</span>')
+
+        loc_id = rc.get("location_id")
+        loc_swatches = "".join(
+            f'<span class="mini-swatch" style="background:{h}" title="{h}"></span>'
+            for h in (rc.get("location_palette") or [])
+            if _normalize_safe_hex(h)
+        )
+        loc_html = (
+            f'<span class="lock-pill lock-loc">{loc_swatches}{escape_html_text(loc_id)}</span>'
+            if loc_id
+            else '<span class="lock-pill lock-none">Unmapped Location</span>'
+        )
+
+        score = rc.get("advisory_score")
+        score_text = f"{score}" if score is not None else "—"
+        hook_line = _join_shot_notes(rc.get("hook_title"), rc.get("hook_subtitle"))
+        shot_notes = str(rc.get("shot_notes") or "")
+        search_blob = " ".join([
+            str(rc.get("reel_id") or ""),
+            str(rc.get("chapter_id") or ""),
+            str(rc.get("scene_id") or ""),
+            str(rc.get("scene_title") or ""),
+            str(rc.get("shot_id") or ""),
+            str(loc_id or ""),
+            " ".join(str(c.get("display_name") or "") for c in (rc.get("character_locks") or [])),
+            hook_line,
+            shot_notes,
+            badge_attr,
+        ]).lower()
+
+        orphan_pill = (
+            '<span class="badge badge-crit">ORPHAN_SHOT</span>'
+            if rc.get("orphan")
+            else '<span class="badge badge-ok">LINEAGE_OK</span>'
+        )
+        notes_block = (
+            f'<div class="shot-notes"><span class="m-k">Shot Notes:</span> {escape_html_text(shot_notes)}</div>'
+            if shot_notes
+            else ""
+        )
+        hook_block = (
+            f'<div class="hook-line">{escape_html_text(hook_line)}</div>'
+            if hook_line
+            else ""
+        )
+
+        reel_cards_html.append(
+            f'<article class="card reel-card" data-badges="{escape_html_text(badge_attr)}" '
+            f'data-search="{escape_html_text(search_blob)}">'
+            '<div class="card-head">'
+            '<div class="card-id-wrap">'
+            f'<div class="card-id">{escape_html_text(rc.get("reel_id"))}</div>'
+            f'<div class="lineage-crumb">'
+            f'<span>{escape_html_text(rc.get("chapter_id"))}</span>'
+            f' <span class="sep">→</span> '
+            f'<span>{escape_html_text(rc.get("scene_id"))} ({escape_html_text(rc.get("scene_title"))})</span>'
+            f' <span class="sep">→</span> '
+            f'<code>{escape_html_text(rc.get("shot_id"))}</code>'
+            "</div>"
+            "</div>"
+            f'<div class="score-pill {_score_css_class(score)}" title="Advisory Pre-QC Score (0-100)">'
+            f'<span class="score-num">{escape_html_text(score_text)}</span>'
+            '<span class="score-cap">ADV</span>'
+            "</div>"
+            "</div>"
+            f"{hook_block}"
+            '<div class="meta-pills">'
+            f"{orphan_pill}"
+            f'<span class="badge badge-muted">{escape_html_text(str(rc.get("media_type") or "").upper())}</span>'
+            f'<span class="badge badge-muted">AUDIO:{escape_html_text(str(rc.get("audio_mode") or "").upper())}</span>'
+            f'<code class="render-path">{escape_html_text(rc.get("target_render") or "MISSING")}</code>'
+            "</div>"
+            f'<div class="badge-row">{_render_badges_html(badges)}</div>'
+            '<div class="locks-row">'
+            f'<div class="locks-group"><span class="m-k">Characters:</span> {"".join(char_pills)}</div>'
+            f'<div class="locks-group"><span class="m-k">Location Lock:</span> {loc_html}</div>'
+            "</div>"
+            f"{_render_metrics_html(rc.get('metrics'), media_type=str(rc.get('media_type') or ''))}"
+            f"{notes_block}"
+            f"{_render_human_qc_html(rc.get('human_qc'))}"
+            "</article>"
+        )
+
+    # 4. Scanned Media Assets HTML
+    asset_cards_html: list[str] = []
+    for ac in asset_cards:
+        badges = list(ac.get("advisory_badges") or [])
+        badge_attr = " ".join(str(b) for b in badges)
+        score = ac.get("advisory_score")
+        shot_notes = str(ac.get("shot_notes") or "")
+        recipe_tag = (
+            f'<span class="lock-pill lock-recipe">{escape_html_text(ac.get("recipe_id"))}</span>'
+            if ac.get("recipe_id")
+            else '<span class="lock-pill lock-none">No Reel Mapped</span>'
+        )
+        loc_tag = (
+            f'<span class="lock-pill lock-loc">{escape_html_text(ac.get("location_id"))}</span>'
+            if ac.get("location_id")
+            else ""
+        )
+        char_tags = "".join(
+            f'<span class="lock-pill lock-char">{escape_html_text(c.get("display_name") or c.get("id"))}</span>'
+            for c in (ac.get("character_locks") or [])
+        )
+        err_html = (
+            f'<div class="err-line"><strong>Probe Error:</strong> {escape_html_text(ac.get("error"))}</div>'
+            if ac.get("error")
+            else ""
+        )
+        notes_html = (
+            f'<div class="shot-notes"><span class="m-k">Shot Notes:</span> {escape_html_text(shot_notes)}</div>'
+            if shot_notes
+            else ""
+        )
+        search_blob = " ".join([
+            str(ac.get("filename") or ""),
+            str(ac.get("rel_path") or ""),
+            str(ac.get("chapter_id") or ""),
+            str(ac.get("scene_id") or ""),
+            str(ac.get("shot_id") or ""),
+            str(ac.get("recipe_id") or ""),
+            str(ac.get("location_id") or ""),
+            shot_notes,
+            str((ac.get("human_qc") or {}).get("notes") or ""),
+            badge_attr,
+        ]).lower()
+
+        asset_cards_html.append(
+            f'<article class="card asset-card" data-badges="{escape_html_text(badge_attr)}" '
+            f'data-search="{escape_html_text(search_blob)}">'
+            '<div class="card-head">'
+            '<div class="card-id-wrap">'
+            f'<div class="card-id">{escape_html_text(ac.get("filename"))}</div>'
+            f'<div class="lineage-crumb">'
+            f'<code>{escape_html_text(ac.get("rel_path"))}</code>'
+            f' <span class="sep">·</span> '
+            f'<span>{escape_html_text(ac.get("chapter_id"))} → {escape_html_text(ac.get("scene_id") or "—")} → {escape_html_text(ac.get("shot_id") or "—")}</span>'
+            "</div>"
+            "</div>"
+            f'<div class="score-pill {_score_css_class(score)}">'
+            f'<span class="score-num">{escape_html_text(score if score is not None else "—")}</span>'
+            '<span class="score-cap">ADV</span>'
+            "</div>"
+            "</div>"
+            '<div class="meta-pills">'
+            f"{recipe_tag}{char_tags}{loc_tag}"
+            "</div>"
+            f'<div class="badge-row">{_render_badges_html(badges)}</div>'
+            f"{_render_metrics_html(ac.get('metrics'), media_type=str(ac.get('media_type') or ''))}"
+            f"{err_html}"
+            f"{notes_html}"
+            f"{_render_human_qc_html(ac.get('human_qc'))}"
+            "</article>"
+        )
+
+    # 5. Canon checks strip
+    def _chk_pill(label: str, ok: Any) -> str:
+        if ok is True:
+            return f'<span class="badge badge-ok">{escape_html_text(label)}: PASS</span>'
+        if ok is False:
+            return f'<span class="badge badge-crit">{escape_html_text(label)}: FAIL</span>'
+        return f'<span class="badge badge-muted">{escape_html_text(label)}: N/A</span>'
+
+    canon_strip_html = "".join([
+        _chk_pill("Kora Vega = Partner", checks.get("kora_vega_partner")),
+        _chk_pill("15 Chapters + Epilogue", checks.get("chapter_count_15_plus_epilogue")),
+        _chk_pill("Zero Orphan Recipe Shots", checks.get("zero_orphan_recipe_shots")),
+        _chk_pill("Zero Duplicate Recipe Shots", checks.get("zero_duplicate_recipe_shots")),
+    ])
+
+    violations = board_data.get("lineage_violations") or []
+    violations_html = ""
+    if violations:
+        v_items = "".join(
+            f'<li><strong>[{escape_html_text(v.get("code"))}]</strong> '
+            f'<code>{escape_html_text(v.get("source"))}</code>: '
+            f'{escape_html_text(v.get("message"))}</li>'
+            for v in violations
+        )
+        violations_html = f'<div class="violations-box"><h3>Lineage Violations ({len(violations)})</h3><ul>{v_items}</ul></div>'
+
+    limit_note = (
+        f'Limit: first {board_data["limit"]} renders scanned'
+        if board_data.get("limit") is not None
+        else "Full render scan"
+    )
+    lineage_status = str(lin_s.get("status") or "UNAVAILABLE")
+    lineage_kpi_cls = "kpi-ok" if lineage_status == "PASS" else "kpi-warn"
+    safe_json_blob = escape_json_for_script(board_data)
+
+    reels_empty_note = (
+        f'<div class="empty-state">No reel recipes loaded ({escape_html_text(board_data.get("lineage_error") or "none")}).</div>'
+        if not reel_cards_html
+        else ""
+    )
+    assets_empty_note = (
+        '<div class="empty-state">No media assets scanned.</div>'
+        if not asset_cards_html
+        else ""
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>The Neural Wars — Visual-QC Review Board (Advisory Only)</title>
+<style>
+  :root {{
+    --bg: #07080d;
+    --bg-elev: #0e111b;
+    --bg-card: #121624;
+    --border: #252c42;
+    --border-hi: #3d486b;
+    --text: #eef2fa;
+    --muted: #98a3bc;
+    --steel: #708090;
+    --copper: #B87333;
+    --gold: #FFD700;
+    --amber: #FFBF00;
+    --indigo: #4B0082;
+    --cyan: #0080FF;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --crit: #ef4444;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    background:
+      radial-gradient(circle at 88% 0%, rgba(75,0,130,0.28), transparent 44%),
+      radial-gradient(circle at 10% 10%, rgba(184,115,51,0.14), transparent 38%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.45;
+  }}
+  code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+  }}
+  .topbar {{
+    position: sticky; top: 0; z-index: 30;
+    background: rgba(7,8,13,0.94);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 0.95rem 1.4rem;
+  }}
+  .topbar-inner {{
+    max-width: 1480px; margin: 0 auto;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.9rem;
+  }}
+  .kicker-row {{
+    display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; margin-bottom: 0.3rem;
+  }}
+  .pill-ai {{
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 0.18rem 0.55rem; border-radius: 999px;
+    background: rgba(75,0,130,0.45); border: 1px solid #7c3aed; color: #e9d5ff;
+  }}
+  .pill-advisory {{
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 0.18rem 0.6rem; border-radius: 999px;
+    background: rgba(184,115,51,0.22); border: 1px solid var(--copper); color: var(--amber);
+  }}
+  h1 {{ margin: 0; font-size: 1.25rem; letter-spacing: 0.015em; }}
+  .subtitle {{ margin: 0.2rem 0 0; font-size: 0.82rem; color: var(--muted); }}
+  .header-meta {{ text-align: right; font-size: 0.78rem; color: var(--muted); }}
+  .container {{ max-width: 1480px; margin: 0 auto; padding: 1.2rem 1.4rem 3rem; }}
+  .kpi-strip {{
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 0.7rem; margin-bottom: 1.15rem;
+  }}
+  .kpi-card {{
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+  }}
+  .kpi-label {{ font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
+  .kpi-value {{ font-size: 1.38rem; font-weight: 700; margin-top: 0.18rem; }}
+  .kpi-sub {{ font-size: 0.74rem; color: var(--muted); margin-top: 0.12rem; }}
+  .kpi-ok .kpi-value {{ color: var(--ok); }}
+  .kpi-warn .kpi-value {{ color: var(--warn); }}
+  .kpi-crit .kpi-value {{ color: var(--crit); }}
+  .kpi-accent .kpi-value {{ color: var(--amber); }}
+  .panel {{
+    background: var(--bg-elev); border: 1px solid var(--border); border-radius: 11px;
+    padding: 0.95rem 1.1rem; margin-bottom: 1.15rem;
+  }}
+  .panel-title {{
+    font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--amber);
+    margin: 0 0 0.65rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem;
+  }}
+  .palette-grid {{ display: flex; flex-wrap: wrap; gap: 0.9rem 1.25rem; }}
+  .palette-group-title {{ font-size: 0.76rem; color: var(--muted); margin-bottom: 0.35rem; font-weight: 600; }}
+  .swatch-row {{ display: flex; flex-wrap: wrap; gap: 0.4rem; }}
+  .swatch-chip {{
+    display: inline-flex; align-items: center; gap: 0.42rem;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 7px;
+    padding: 0.25rem 0.5rem; font-size: 0.76rem;
+  }}
+  .swatch-box {{
+    width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); flex-shrink: 0;
+  }}
+  .sw-meta {{ display: inline-flex; align-items: center; gap: 0.35rem; }}
+  .sw-note {{ font-size: 0.7rem; color: var(--muted); }}
+  .canon-strip {{ display: flex; flex-wrap: wrap; gap: 0.45rem; }}
+  .filter-bar {{
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;
+  }}
+  .chip-bar {{ display: flex; flex-wrap: wrap; gap: 0.42rem; }}
+  .filter-chip {{
+    background: var(--bg-card); border: 1px solid var(--border-hi); color: var(--text);
+    padding: 0.36rem 0.7rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }}
+  .filter-chip:hover {{ border-color: var(--cyan); background: #192038; }}
+  .filter-chip.active {{
+    background: linear-gradient(135deg, var(--indigo), #0055b8);
+    border-color: var(--cyan); color: #fff;
+  }}
+  .chip-count {{
+    display: inline-block; margin-left: 0.25rem; padding: 0.04rem 0.36rem;
+    border-radius: 999px; background: rgba(0,0,0,0.35); font-size: 0.72rem;
+  }}
+  .search-wrap {{ display: flex; align-items: center; gap: 0.5rem; flex: 1 1 240px; max-width: 380px; }}
+  .search-input {{
+    width: 100%; background: var(--bg-card); border: 1px solid var(--border-hi);
+    color: var(--text); padding: 0.42rem 0.7rem; border-radius: 8px; font-size: 0.84rem;
+  }}
+  .search-input:focus {{ outline: none; border-color: var(--cyan); }}
+  .section-head {{
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem;
+    margin: 1.45rem 0 0.75rem;
+  }}
+  .section-head h2 {{ margin: 0; font-size: 1.05rem; letter-spacing: 0.02em; }}
+  .section-count {{ font-size: 0.8rem; color: var(--muted); }}
+  .card-grid {{
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); gap: 0.85rem;
+  }}
+  .card {{
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 11px;
+    padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.55rem;
+  }}
+  .card[hidden] {{ display: none !important; }}
+  .card-head {{ display: flex; align-items: flex-start; justify-content: space-between; gap: 0.7rem; }}
+  .card-id {{ font-weight: 700; font-size: 0.96rem; word-break: break-word; }}
+  .lineage-crumb {{ font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }}
+  .sep {{ color: var(--copper); font-weight: 700; }}
+  .score-pill {{
+    min-width: 54px; text-align: center; border-radius: 8px; padding: 0.25rem 0.45rem;
+    border: 1px solid var(--border-hi); flex-shrink: 0;
+  }}
+  .score-num {{ display: block; font-size: 1.05rem; font-weight: 800; line-height: 1.1; }}
+  .score-cap {{ display: block; font-size: 0.62rem; letter-spacing: 0.1em; opacity: 0.8; }}
+  .score-good {{ background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.5); color: #86efac; }}
+  .score-warn {{ background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.55); color: #fcd34d; }}
+  .score-crit {{ background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.55); color: #fca5a5; }}
+  .score-pending {{ background: rgba(112,128,144,0.18); border-color: var(--steel); color: #cbd5e1; }}
+  .hook-line {{ font-size: 0.82rem; color: #dbe4ff; font-style: italic; }}
+  .meta-pills, .badge-row, .locks-row {{ display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }}
+  .locks-row {{ flex-direction: column; align-items: flex-start; gap: 0.3rem; }}
+  .locks-group {{ display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; font-size: 0.76rem; }}
+  .badge {{
+    display: inline-block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em;
+    padding: 0.16rem 0.48rem; border-radius: 5px; border: 1px solid transparent;
+  }}
+  .badge-ok {{ background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.42); color: #86efac; }}
+  .badge-warn {{ background: rgba(245,158,11,0.16); border-color: rgba(245,158,11,0.5); color: #fde68a; }}
+  .badge-crit {{ background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.55); color: #fecaca; }}
+  .badge-muted {{ background: rgba(112,128,144,0.16); border-color: rgba(112,128,144,0.4); color: #cbd5e1; }}
+  .lock-pill {{
+    display: inline-flex; align-items: center; gap: 0.28rem;
+    font-size: 0.72rem; padding: 0.14rem 0.45rem; border-radius: 5px; border: 1px solid var(--border-hi);
+  }}
+  .lock-char {{ background: rgba(75,0,130,0.25); border-color: rgba(139,92,246,0.45); color: #ddd6fe; }}
+  .lock-loc {{ background: rgba(184,115,51,0.18); border-color: rgba(184,115,51,0.55); color: #fed7aa; }}
+  .lock-recipe {{ background: rgba(0,128,255,0.16); border-color: rgba(0,128,255,0.5); color: #bae6fd; }}
+  .lock-none {{ background: rgba(100,116,139,0.14); color: var(--muted); }}
+  .render-path {{ color: var(--muted); font-size: 0.74rem; word-break: break-all; }}
+  .metrics-grid {{
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem 0.75rem;
+    background: rgba(7,8,13,0.55); border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.55rem 0.65rem; font-size: 0.76rem;
+  }}
+  .m-k {{ display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }}
+  .m-v {{ display: inline-flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; color: var(--text); }}
+  .metrics-empty {{ font-size: 0.76rem; color: var(--muted); font-style: italic; padding: 0.35rem 0; }}
+  .mini-swatch {{
+    display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+    border: 1px solid rgba(255,255,255,0.28); vertical-align: middle;
+  }}
+  .shot-notes {{
+    font-size: 0.78rem; color: #d5dcef; background: rgba(15,17,26,0.75);
+    border-left: 2px solid var(--copper); padding: 0.38rem 0.6rem; border-radius: 0 6px 6px 0;
+    word-break: break-word;
+  }}
+  .err-line {{ font-size: 0.78rem; color: #fca5a5; }}
+  .human-qc {{
+    border-top: 1px dashed var(--border-hi); padding-top: 0.45rem; font-size: 0.76rem;
+  }}
+  .hq-row {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }}
+  .hq-label {{ color: var(--muted); font-weight: 600; }}
+  .hq-meta {{ color: var(--muted); font-size: 0.72rem; }}
+  .hq-notes {{ margin-top: 0.25rem; color: #e2e8f0; word-break: break-word; }}
+  .verdict-pill {{
+    font-size: 0.7rem; font-weight: 700; padding: 0.12rem 0.46rem; border-radius: 5px;
+  }}
+  .verdict-pass {{ background: rgba(34,197,94,0.22); color: #86efac; border: 1px solid rgba(34,197,94,0.5); }}
+  .verdict-notes {{ background: rgba(245,158,11,0.22); color: #fde68a; border: 1px solid rgba(245,158,11,0.5); }}
+  .verdict-fail {{ background: rgba(239,68,68,0.22); color: #fecaca; border: 1px solid rgba(239,68,68,0.5); }}
+  .verdict-unrev {{ background: rgba(100,116,139,0.2); color: #cbd5e1; border: 1px solid rgba(100,116,139,0.45); }}
+  .keeper-pill {{
+    font-size: 0.7rem; font-weight: 700; padding: 0.1rem 0.42rem; border-radius: 5px;
+    background: rgba(255,215,0,0.16); border: 1px solid var(--gold); color: var(--gold);
+  }}
+  .violations-box {{
+    margin-top: 0.75rem; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.45);
+    border-radius: 8px; padding: 0.65rem 0.85rem; font-size: 0.8rem;
+  }}
+  .violations-box h3 {{ margin: 0 0 0.4rem; font-size: 0.84rem; color: #fecaca; }}
+  .violations-box ul {{ margin: 0; padding-left: 1.2rem; }}
+  .empty-state {{
+    background: var(--bg-card); border: 1px dashed var(--border-hi); border-radius: 10px;
+    padding: 1.2rem; color: var(--muted); text-align: center; font-size: 0.86rem;
+  }}
+  footer {{
+    margin-top: 2rem; border-top: 1px solid var(--border); padding-top: 0.9rem;
+    font-size: 0.76rem; color: var(--muted);
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem;
+  }}
+  @media (max-width: 680px) {{
+    .card-grid {{ grid-template-columns: 1fr; }}
+    .metrics-grid {{ grid-template-columns: 1fr; }}
+    .header-meta {{ text-align: left; }}
+  }}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div>
+      <div class="kicker-row">
+        <span class="pill-ai">Made with AI</span>
+        <span class="pill-advisory">Advisory Only — Human QC Verdict Preserved</span>
+      </div>
+      <h1>The Neural Wars — Visual-QC Review Board</h1>
+      <p class="subtitle">Book 1: Fractured Code ({escape_html_text(board_data.get("canon_version"))}) · Director Neural &amp; Nico · Zero-Generation Deterministic Pre-QC</p>
+    </div>
+    <div class="header-meta">
+      <div><code>{escape_html_text(board_data.get("film_dir"))}</code></div>
+      <div>{escape_html_text(limit_note)} · Generated {escape_html_text(board_data.get("generated_at"))}</div>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <section class="kpi-strip" aria-label="Summary KPIs">
+    <div class="kpi-card">
+      <div class="kpi-label">Assets Scanned</div>
+      <div class="kpi-value">{int(scan_s.get("total_scanned", 0))}</div>
+      <div class="kpi-sub">{escape_html_text(limit_note)}</div>
+    </div>
+    <div class="kpi-card kpi-ok">
+      <div class="kpi-label">Clean (OK)</div>
+      <div class="kpi-value">{int(scan_s.get("ok", 0))}</div>
+      <div class="kpi-sub">Zero drift warnings</div>
+    </div>
+    <div class="kpi-card kpi-warn">
+      <div class="kpi-label">Advisory Warnings</div>
+      <div class="kpi-value">{int(scan_s.get("advisory_warnings", 0))}</div>
+      <div class="kpi-sub">Non-blocking flags</div>
+    </div>
+    <div class="kpi-card kpi-crit">
+      <div class="kpi-label">Missing / Errors</div>
+      <div class="kpi-value">{int(scan_s.get("missing", 0)) + int(scan_s.get("errors", 0))}</div>
+      <div class="kpi-sub">{int(scan_s.get("missing", 0))} missing · {int(scan_s.get("errors", 0))} probe errors</div>
+    </div>
+    <div class="kpi-card kpi-accent">
+      <div class="kpi-label">Mean Advisory Score</div>
+      <div class="kpi-value">{escape_html_text(scan_s.get("mean_advisory_score", 100.0))}</div>
+      <div class="kpi-sub">Scale 0–100</div>
+    </div>
+    <div class="kpi-card {lineage_kpi_cls}">
+      <div class="kpi-label">Verified Reel Recipes</div>
+      <div class="kpi-value">{len(reel_cards)}</div>
+      <div class="kpi-sub">Lineage: {escape_html_text(lineage_status)} · {int(lin_s.get("orphan_recipe_shots", 0))} orphans</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Human Verdicts</div>
+      <div class="kpi-value">{int(hq_s.get("preserved_verdicts_count", 0))}</div>
+      <div class="kpi-sub">100% Read-Only Preserved</div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="WORLD_TOKENS Palette Swatches">
+    <div class="panel-title">
+      <span>WORLD_TOKENS.json Hex Palette Swatches</span>
+      <code>{escape_html_text(board_data.get("world_tokens"))}</code>
+    </div>
+    <div class="palette-grid">{"".join(swatch_groups_html)}</div>
+  </section>
+
+  <section class="panel" aria-label="Canon v7.1 Lineage Integrity">
+    <div class="panel-title">
+      <span>Canon v7.1 Lineage &amp; Lock Integrity</span>
+      <span>{int(lin_s.get("shots_rendered", 0))}/{int(lin_s.get("shots_total", 0))} shots rendered · {int(lin_s.get("scenes_total", 0))} scenes</span>
+    </div>
+    <div class="canon-strip">{canon_strip_html}</div>
+    {violations_html}
+  </section>
+
+  <section class="panel" aria-label="Badge Filters">
+    <div class="panel-title"><span>Filter by Advisory Badge</span><span id="filter-status">Showing all items</span></div>
+    <div class="filter-bar">
+      <div class="chip-bar" id="badge-chip-bar">{"".join(filter_chips_html)}</div>
+      <div class="search-wrap">
+        <input id="board-search" class="search-input" type="search" placeholder="Filter by reel, shot, scene, character, note..." aria-label="Search review board" />
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Verified Reel Recipes Board">
+    <div class="section-head">
+      <h2>Verified Reel Recipes (FC-R01..FC-R12) — Lineage &amp; Pre-QC Badges</h2>
+      <span class="section-count" id="reels-visible-count">{len(reel_cards)} / {len(reel_cards)} shown</span>
+    </div>
+    {reels_empty_note}
+    <div class="card-grid" id="reels-grid">{"".join(reel_cards_html)}</div>
+  </section>
+
+  <section aria-label="Scanned Media Assets Board">
+    <div class="section-head">
+      <h2>Scanned Media Renders — Deterministic Visual-Drift Pre-QC</h2>
+      <span class="section-count" id="assets-visible-count">{len(asset_cards)} / {len(asset_cards)} shown</span>
+    </div>
+    {assets_empty_note}
+    <div class="card-grid" id="assets-grid">{"".join(asset_cards_html)}</div>
+  </section>
+
+  <footer>
+    <span>Made with AI · Advisory Only — Human QC Verdict Preserved · Tool: {escape_html_text(TOOL_NAME)} v{escape_html_text(TOOL_VERSION)}</span>
+    <span>Zero external assets · Pure local deterministic Pre-QC</span>
+  </footer>
+</main>
+
+<script id="preqc-review-data" type="application/json">{safe_json_blob}</script>
+<script>
+(function () {{
+  "use strict";
+  var activeBadge = "ALL";
+  var chipBar = document.getElementById("badge-chip-bar");
+  var searchInput = document.getElementById("board-search");
+  var statusEl = document.getElementById("filter-status");
+  var reelsCountEl = document.getElementById("reels-visible-count");
+  var assetsCountEl = document.getElementById("assets-visible-count");
+  var reelCards = Array.prototype.slice.call(document.querySelectorAll("#reels-grid .card"));
+  var assetCards = Array.prototype.slice.call(document.querySelectorAll("#assets-grid .card"));
+
+  function cardMatches(card, badge, query) {{
+    if (badge !== "ALL") {{
+      var badges = (card.getAttribute("data-badges") || "").split(/\\s+/);
+      if (badges.indexOf(badge) === -1) return false;
+    }}
+    if (query) {{
+      var hay = card.getAttribute("data-search") || "";
+      if (hay.indexOf(query) === -1) return false;
+    }}
+    return true;
+  }}
+
+  function applyFilters() {{
+    var query = (searchInput ? searchInput.value : "").trim().toLowerCase();
+    var rShown = 0;
+    reelCards.forEach(function (c) {{
+      var ok = cardMatches(c, activeBadge, query);
+      c.hidden = !ok;
+      if (ok) rShown += 1;
+    }});
+    var aShown = 0;
+    assetCards.forEach(function (c) {{
+      var ok = cardMatches(c, activeBadge, query);
+      c.hidden = !ok;
+      if (ok) aShown += 1;
+    }});
+    if (reelsCountEl) reelsCountEl.textContent = rShown + " / " + reelCards.length + " shown";
+    if (assetsCountEl) assetsCountEl.textContent = aShown + " / " + assetCards.length + " shown";
+    if (statusEl) {{
+      var label = activeBadge === "ALL" ? "ALL badges" : activeBadge;
+      if (query) label += ' · query "' + query + '"';
+      statusEl.textContent = "Filter: " + label + " (" + rShown + " reels, " + aShown + " assets)";
+    }}
+  }}
+
+  if (chipBar) {{
+    chipBar.addEventListener("click", function (ev) {{
+      var btn = ev.target.closest ? ev.target.closest(".filter-chip") : null;
+      if (!btn) return;
+      activeBadge = btn.getAttribute("data-filter-badge") || "ALL";
+      var chips = chipBar.querySelectorAll(".filter-chip");
+      Array.prototype.forEach.call(chips, function (c) {{
+        var isAct = c === btn;
+        c.classList.toggle("active", isAct);
+        c.setAttribute("aria-pressed", isAct ? "true" : "false");
+      }});
+      applyFilters();
+    }});
+  }}
+  if (searchInput) {{
+    searchInput.addEventListener("input", applyFilters);
+  }}
+}})();
+</script>
+</body>
+</html>
+"""
+
+
+# ---------------------------------------------------------------------------
 # CLI Interface
 # ---------------------------------------------------------------------------
 
@@ -2282,6 +3506,91 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fail (exit 1) on warnings in addition to violations.",
     )
+
+    # review-sheet subcommand
+    p_rev = sub.add_parser(
+        "review-sheet",
+        help="Generate a self-contained dark-theme HTML Visual-QC Review Board (advisory only).",
+    )
+    p_rev.add_argument(
+        "--film-dir",
+        type=Path,
+        default=DEFAULT_FILM_DIR,
+        help=f"FILM root directory (default: {DEFAULT_FILM_DIR}).",
+    )
+    p_rev.add_argument(
+        "--world-tokens",
+        type=Path,
+        default=None,
+        help="Path to WORLD_TOKENS.json (defaults to <film-dir>/WORLD_TOKENS.json).",
+    )
+    p_rev.add_argument(
+        "--recipes",
+        type=Path,
+        default=None,
+        help="Optional path to REEL_RECIPES_Q1_2027.json (defaults to <film-dir>/plans/REEL_RECIPES_Q1_2027.json).",
+    )
+    p_rev.add_argument(
+        "--book-dir",
+        type=Path,
+        default=None,
+        help="Optional BOOK_01_FRACTURED_CODE directory (auto-detected if sibling of FILM/).",
+    )
+    p_rev.add_argument(
+        "--qc-manifest",
+        type=Path,
+        default=None,
+        help="Optional qc_reviewer manifest JSON (read-only; human verdicts are NEVER overwritten).",
+    )
+    p_rev.add_argument(
+        "--out-html",
+        type=Path,
+        default=None,
+        help="Output path for self-contained dark-theme HTML review board (O_NOFOLLOW enforced).",
+    )
+    p_rev.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of media assets to scan in deterministic order.",
+    )
+    p_rev.add_argument(
+        "--sample-frames",
+        type=int,
+        default=DEFAULT_SAMPLE_FRAMES,
+        help=f"Number of representative frames per video (default: {DEFAULT_SAMPLE_FRAMES}).",
+    )
+    p_rev.add_argument(
+        "--palette-threshold",
+        type=float,
+        default=DEFAULT_PALETTE_DRIFT_THRESHOLD,
+        help=f"Mean nearest-palette RGB distance threshold (default: {DEFAULT_PALETTE_DRIFT_THRESHOLD}).",
+    )
+    p_rev.add_argument(
+        "--media-type",
+        choices=("all", "video", "image"),
+        default="all",
+        help="Filter scanned assets by media type (default: all).",
+    )
+    p_rev.add_argument(
+        "--include-backups",
+        action="store_true",
+        help="Also scan _backup*/_pre_regen* directories inside FILM/renders.",
+    )
+    p_rev.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SUBPROCESS_TIMEOUT_S,
+        help=(
+            f"Per-subprocess ffprobe/ffmpeg timeout in seconds "
+            f"(default: {DEFAULT_SUBPROCESS_TIMEOUT_S}, max: {MAX_SUBPROCESS_TIMEOUT_S})."
+        ),
+    )
+    p_rev.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero (1) if any scan drift/warning/error or lineage violation/warning occurs.",
+    )
     return parser
 
 
@@ -2402,6 +3711,67 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         if args.strict and s["warnings_count"] > 0:
             return 1
+        return 0
+
+    if args.command == "review-sheet":
+        try:
+            _validate_dir_nofollow(args.film_dir, "--film-dir")
+            if args.out_html is not None:
+                _validate_output_path_nofollow(args.out_html, "--out-html")
+            wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
+            qc_manifest: dict[str, Any] | None = None
+            if args.qc_manifest is not None:
+                try:
+                    qc_raw = _read_text_nofollow(args.qc_manifest, "--qc-manifest")
+                except FileNotFoundError:
+                    print(f"Error: QC manifest not found: {args.qc_manifest}", file=sys.stderr)
+                    return 2
+                try:
+                    qc_manifest = json.loads(qc_raw)
+                except json.JSONDecodeError as exc:
+                    print(f"Error: invalid QC manifest JSON: {exc}", file=sys.stderr)
+                    return 2
+
+            board_data = build_review_sheet_data(
+                args.film_dir,
+                world_tokens_path=wt_path,
+                recipes_path=args.recipes,
+                book_dir=args.book_dir,
+                qc_manifest=qc_manifest,
+                limit=args.limit,
+                include_backups=args.include_backups,
+                media_type_filter=args.media_type,
+                sample_frames=max(1, args.sample_frames),
+                palette_drift_threshold=args.palette_threshold,
+                subprocess_timeout_s=args.timeout,
+            )
+            html_doc = render_review_sheet_html(board_data)
+
+            if args.out_html is not None:
+                _atomic_write_text(args.out_html, html_doc, label="--out-html")
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+        s = board_data["scan_summary"]
+        ls = board_data["lineage_summary"]
+        out_label = args.out_html.as_posix() if args.out_html is not None else "(stdout-skipped)"
+        print(
+            f"[preqc:review-sheet] scanned={s['total_scanned']} ok={s['ok']} "
+            f"advisory_warnings={s['advisory_warnings']} missing={s['missing']} "
+            f"errors={s['errors']} mean_score={s['mean_advisory_score']} "
+            f"reels={len(board_data['reel_cards'])} lineage={ls['status']} "
+            f"out_html={out_label}"
+        )
+        if args.strict:
+            if (
+                s["advisory_warnings"] > 0
+                or s["missing"] > 0
+                or s["errors"] > 0
+                or ls.get("violations_count", 0) > 0
+                or ls.get("warnings_count", 0) > 0
+            ):
+                return 1
         return 0
 
     return 2
