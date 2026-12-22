@@ -1,9 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SimEngine } from '../src/workers/sim-engine.ts';
+import {
+  SimEngine,
+  buildCanonicalEventTranscript,
+  computeReplayRoot,
+  verifyReplayProof,
+} from '../src/workers/sim-engine.ts';
+import {
+  buildCanonicalEventTranscript as sdkBuildCanonicalEventTranscript,
+  computeReplayRoot as sdkComputeReplayRoot,
+  verifyReplayProof as sdkVerifyReplayProof,
+} from '@goalchain/sdk';
 import { explorerTxUrl, explorerProgramUrl } from '../src/lib/explorerLinks.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -206,4 +217,188 @@ test('Opus+Neon webapp hardening: runtime genesis proof on signing paths, u64 ca
     engine.getState().eventLog.some((e) => e.type === 'FULLTIME'),
     'NaN matchDuration must fall back to 45 and still reach FULLTIME',
   );
+});
+
+test('Proof-of-Matchday: SimEngine SHA-256 replay root matches @goalchain/sdk and node:crypto byte-for-byte', async () => {
+  const config = {
+    matchDuration: 45,
+    tickRate: 1000,
+    eventProbability: 30,
+    commentaryInterval: 0,
+    seed: 20261222,
+  };
+  const home = makeTeam('home', 'Neo-Citania FC', 200);
+  const away = makeTeam('away', 'Solaris United', 190);
+
+  const runA = new SimEngine(config, home, away);
+  const runB = new SimEngine({ ...config, commentaryInterval: 999999 }, home, away);
+
+  for (let i = 0; i < 900; i++) {
+    runA.step();
+    runB.step();
+  }
+
+  const rootA = await runA.computeReplayRoot();
+  const rootB = await runB.computeReplayRoot();
+  const snapshot = await runA.exportReplayProof();
+
+  assert.match(rootA, /^[0-9a-f]{64}$/);
+  assert.equal(rootA, rootB, 'commentaryInterval must not alter SHA-256 replay root');
+  assert.equal(snapshot.replayRoot, rootA);
+  assert.equal(snapshot.algorithm, 'SHA-256');
+  assert.equal(snapshot.domain, 'goalchain:proof-of-matchday:v1');
+  assert.ok(snapshot.eventCount > 0, 'match run must generate events');
+
+  // Exact byte-for-byte canonical transcript and SHA-256 parity across webapp, @goalchain/sdk, and node:crypto
+  const webCanonical = runA.buildCanonicalTranscript();
+  const sdkCanonical = sdkBuildCanonicalEventTranscript({
+    seed: snapshot.seed,
+    config: snapshot.config,
+    events: snapshot.events,
+  });
+  assert.equal(webCanonical.transcript, sdkCanonical.transcript);
+  assert.equal(webCanonical.transcriptBytes, sdkCanonical.transcriptBytes);
+
+  const sdkRoot = await sdkComputeReplayRoot({
+    seed: snapshot.seed,
+    config: snapshot.config,
+    events: snapshot.events,
+  });
+  const nodeSha256 = crypto
+    .createHash('sha256')
+    .update(webCanonical.transcript, 'utf8')
+    .digest('hex');
+
+  assert.equal(rootA, sdkRoot, 'webapp SimEngine root must equal @goalchain/sdk computeReplayRoot');
+  assert.equal(rootA, nodeSha256, 'webapp SimEngine root must equal node:crypto SHA-256');
+  assert.equal(
+    await computeReplayRoot({ seed: snapshot.seed, config: snapshot.config, events: snapshot.events }),
+    rootA,
+  );
+  assert.equal(
+    buildCanonicalEventTranscript({ seed: snapshot.seed, config: snapshot.config, events: snapshot.events }).transcript,
+    webCanonical.transcript,
+  );
+
+  // reset() reproduces the exact same SHA-256 replay root; distinct seed produces a distinct root
+  runA.reset();
+  for (let i = 0; i < 900; i++) runA.step();
+  assert.equal(await runA.computeReplayRoot(), rootA);
+
+  const otherSeedRun = new SimEngine({ ...config, seed: 20261223 }, home, away);
+  for (let i = 0; i < 900; i++) otherSeedRun.step();
+  assert.notEqual(await otherSeedRun.computeReplayRoot(), rootA);
+});
+
+test('Proof-of-Matchday: 1-byte tamper detection in webapp SimEngine verifier and worker re-exports', async () => {
+  const config = {
+    matchDuration: 45,
+    tickRate: 1000,
+    eventProbability: 35,
+    commentaryInterval: 0,
+    seed: 7772026,
+  };
+  const engine = new SimEngine(
+    config,
+    makeTeam('home', 'Citania Prime', 205),
+    makeTeam('away', 'Aether FC', 195),
+  );
+  for (let i = 0; i < 800; i++) engine.step();
+
+  const proof = await engine.exportReplayProof();
+  assert.ok(proof.events.length >= 5, 'need enough events for tamper assertions');
+
+  // Baseline verifies cleanly in both webapp and SDK verifiers
+  const basePayload = {
+    seed: proof.seed,
+    config: proof.config,
+    events: proof.events,
+    expectedRoot: proof.replayRoot,
+  };
+  const webOk = await verifyReplayProof(basePayload);
+  const sdkOk = await sdkVerifyReplayProof(basePayload);
+  assert.equal(webOk.valid, true);
+  assert.equal(webOk.reason, 'verified');
+  assert.equal(sdkOk.valid, true);
+  assert.equal(sdkOk.reason, 'verified');
+
+  const flippedRoot =
+    proof.replayRoot.slice(0, 63) + (proof.replayRoot[63] === 'a' ? 'b' : 'a');
+
+  const targetIdx = Math.min(2, proof.events.length - 1);
+  const targetEvent = proof.events[targetIdx];
+
+  const tamperVectors = [
+    { name: '1-byte expectedRoot flip', payload: { ...basePayload, expectedRoot: flippedRoot } },
+    { name: 'seed + 1', payload: { ...basePayload, seed: proof.seed + 1 } },
+    {
+      name: 'config.eventProbability + 1',
+      payload: { ...basePayload, config: { ...proof.config, eventProbability: proof.config.eventProbability + 1 } },
+    },
+    {
+      name: 'event clock second tamper',
+      payload: {
+        ...basePayload,
+        events: proof.events.map((e, i) =>
+          i === targetIdx ? { ...e, second: (e.second + 1) % 60 } : e,
+        ),
+      },
+    },
+    {
+      name: 'event type tamper',
+      payload: {
+        ...basePayload,
+        events: proof.events.map((e, i) =>
+          i === targetIdx ? { ...e, type: e.type === 'GOAL' ? 'SHOT' : 'GOAL' } : e,
+        ),
+      },
+    },
+    {
+      name: 'event team flip',
+      payload: {
+        ...basePayload,
+        events: proof.events.map((e, i) =>
+          i === targetIdx ? { ...e, team: e.team === 'home' ? 'away' : 'home' } : e,
+        ),
+      },
+    },
+    {
+      name: 'event playerId 1-char tamper',
+      payload: {
+        ...basePayload,
+        events: proof.events.map((e, i) =>
+          i === targetIdx ? { ...e, playerId: `${targetEvent.playerId ?? 'p'}_x` } : e,
+        ),
+      },
+    },
+    {
+      name: 'dropped final event',
+      payload: { ...basePayload, events: proof.events.slice(0, -1) },
+    },
+  ];
+
+  for (const vec of tamperVectors) {
+    const webRes = await verifyReplayProof(vec.payload);
+    const sdkRes = await sdkVerifyReplayProof(vec.payload);
+    assert.equal(webRes.valid, false, `webapp verifier must reject ${vec.name}`);
+    assert.equal(webRes.reason, 'root_mismatch', `webapp verifier reason for ${vec.name}`);
+    assert.equal(sdkRes.valid, false, `SDK verifier must reject ${vec.name}`);
+    assert.equal(sdkRes.reason, 'root_mismatch', `SDK verifier reason for ${vec.name}`);
+    assert.equal(
+      webRes.computedRoot,
+      sdkRes.computedRoot,
+      `webapp and SDK must compute identical root for ${vec.name}`,
+    );
+  }
+
+  // Malformed expectedRoot fails cleanly without throwing
+  const malformed = await verifyReplayProof({ ...basePayload, expectedRoot: 'xyz' });
+  assert.equal(malformed.valid, false);
+  assert.equal(malformed.reason, 'invalid_expected_root');
+
+  // Verify Web Worker entry point exports the canonical Proof-of-Matchday verifier helpers
+  const workerSrc = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/workers/match-sim.worker.ts'), 'utf8');
+  assert.ok(workerSrc.includes('buildCanonicalEventTranscript'));
+  assert.ok(workerSrc.includes('computeReplayRoot'));
+  assert.ok(workerSrc.includes('verifyReplayProof'));
 });

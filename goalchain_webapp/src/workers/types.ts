@@ -54,6 +54,7 @@ export type EventType =
 
 export interface MatchEvent {
   id: number;
+  tick?: number;
   type: EventType;
   minute: number;
   second: number;

@@ -14,6 +14,7 @@ const sdk_1 = require("@goalchain/sdk");
 const fs_1 = __importDefault(require("fs"));
 const child_process_1 = require("child_process");
 const security_1 = require("./security");
+const tacticalAnalyzer_1 = require("./services/tacticalAnalyzer");
 dotenv_1.default.config({ path: path_1.default.resolve(__dirname, "../../.env") });
 exports.app = (0, express_1.default)();
 const port = process.env.PORT || 3001;
@@ -762,160 +763,198 @@ exports.app.post("/api/whitelist", publicWriteLimiter.middleware, (req, res) => 
         return res.status(500).json({ error: "Failed to save to whitelist" });
     }
 });
-// Chat Proxy Route for Eliza AI Coach & Advisor (securely hides developer's GEMINI_API_KEY with strict guardrails)
+function extractLegacyCoachContext(ctx) {
+    if (!ctx || Object.keys(ctx).length === 0)
+        return undefined;
+    const pName = typeof ctx.pName === "string" && ctx.pName.trim().length > 0
+        ? (0, security_1.stripPromptInjection)(ctx.pName, 64).sanitized
+        : undefined;
+    const stamina = typeof ctx.stamina === "number" && Number.isFinite(ctx.stamina)
+        ? Math.max(0, Math.min(100, ctx.stamina))
+        : undefined;
+    const activeLeague = typeof ctx.activeLeague === "string"
+        ? (0, security_1.stripPromptInjection)(ctx.activeLeague, 32).sanitized
+        : undefined;
+    const jersey = typeof ctx.jersey === "string"
+        ? (0, security_1.stripPromptInjection)(ctx.jersey, 32).sanitized
+        : undefined;
+    const sameCountry = typeof ctx.sameCountry === "number" && Number.isFinite(ctx.sameCountry)
+        ? Math.max(0, Math.min(11, Math.floor(ctx.sameCountry)))
+        : undefined;
+    const sameClub = typeof ctx.sameClub === "number" && Number.isFinite(ctx.sameClub)
+        ? Math.max(0, Math.min(11, Math.floor(ctx.sameClub)))
+        : undefined;
+    const stadium = typeof ctx.stadium === "string"
+        ? (0, security_1.stripPromptInjection)(ctx.stadium, 32).sanitized
+        : undefined;
+    if (pName === undefined &&
+        stamina === undefined &&
+        activeLeague === undefined &&
+        jersey === undefined &&
+        sameCountry === undefined &&
+        sameClub === undefined &&
+        stadium === undefined) {
+        return undefined;
+    }
+    return { pName, stamina, activeLeague, jersey, sameCountry, sameClub, stadium };
+}
+async function generateGroundedLlmPhrasing(apiKey, roleLabel, analysis, sanitizedUserQuery, useContextCache) {
+    const langName = analysis.lang === "en" ? "English" : "Spanish";
+    const groundedFacts = [
+        `Role: ${roleLabel} (GoalChain Play Solana Devnet tactical sandbox — zero financial or token-sale claims).`,
+        `Language: respond concisely (1-3 sentences) strictly in ${langName}.`,
+        `Do NOT invent stats or alter any number below.`,
+        `Headline: ${analysis.headline}`,
+        `Tactical Call: ${analysis.tacticalCall}`,
+        `Stamina: avg=${analysis.stamina.avgPct}%, status=${analysis.stamina.status}, lowest=${analysis.stamina.lowestPlayer ? `${analysis.stamina.lowestPlayer.name} (${analysis.stamina.lowestPlayer.staminaPct}%)` : "n/a"}`,
+        `Shots: home=${analysis.shotEfficiency.homeGoals}/${analysis.shotEfficiency.homeShots} (${analysis.shotEfficiency.conversionPct}%), away=${analysis.shotEfficiency.awayGoals}/${analysis.shotEfficiency.awayShots}, verdict=${analysis.shotEfficiency.verdict}`,
+        `Momentum: ${analysis.momentum.direction} (${analysis.momentum.swing}, recent=${analysis.momentum.recentWindowScore})`,
+        `Alerts: ${analysis.alerts.map((a) => `${a.code}: ${a.message}`).join(" | ") || "none"}`,
+        sanitizedUserQuery ? `Manager question: "${sanitizedUserQuery}"` : "Provide concise live matchday commentary.",
+    ].join("\n");
+    let cachedContentId = null;
+    if (useContextCache) {
+        try {
+            cachedContentId = await getOrUpdateContextCache(apiKey);
+        }
+        catch (err) {
+            console.warn("⚠️ [AI Orchestrator] Context Cache unavailable, continuing with grounded prompt:", err?.message ?? err);
+        }
+    }
+    const requestBody = {
+        contents: [
+            {
+                role: "user",
+                parts: [{ text: groundedFacts }],
+            },
+        ],
+        generationConfig: {
+            temperature: 0.4,
+            maxOutputTokens: 300,
+        },
+    };
+    if (cachedContentId) {
+        requestBody.cachedContent = cachedContentId;
+    }
+    const modelEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+    const fetchResponse = await (0, sdk_1.fetchWithTimeout)(modelEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(requestBody),
+        timeoutMs: 15000,
+    });
+    if (!fetchResponse.ok) {
+        const errorData = await fetchResponse.text();
+        throw new Error(`Gemini API returned status ${fetchResponse.status}: ${errorData}`);
+    }
+    const data = await fetchResponse.json();
+    const part = data?.candidates?.[0]?.content?.parts?.[0];
+    if (typeof part?.text === "string" && part.text.trim().length > 0) {
+        return part.text.trim();
+    }
+    throw new Error("Invalid response structure from Gemini API");
+}
+const OFF_TOPIC_COACH_RE = /\b(?:python|javascript|html|css|java|c\+\+|programar|c[oó]digo|code|script|algoritmo|ecuaci[oó]n|matem[aá]tica|[aá]lgebra|f[ií]sica|tarea|crear app|desarrollar|hackear|grok|openai|gpt|essay|escribir un|resumir|historia de|traducir)\b/i;
+// Tactical Copilot Chat Route (Deterministic Zero-Spend Core + Optional Grounded Gemini Phrasing)
 exports.app.post("/api/coach/chat", publicWriteLimiter.middleware, async (req, res) => {
     const checked = (0, security_1.validateCoachChatPayload)(req.body);
     if (!checked.ok) {
         return res.status(checked.statusCode ?? 400).json({ error: checked.error });
     }
-    const { userText, context } = checked.value;
-    // Guardrail 1: Limitar la longitud de la consulta del usuario (máximo 200 caracteres)
-    if (userText.length > 200) {
+    const { userText, rawUserTextLength, promptInjectionStripped, strippedPatterns, context, telemetry, } = checked.value;
+    const lang = telemetry.lang;
+    const sanitization = {
+        promptInjectionStripped,
+        strippedPatterns,
+    };
+    // Guardrail 1: Limit raw user query length (<= 200 chars)
+    if (rawUserTextLength > 200) {
         return res.json({
-            reply: "⚠️ La consulta es demasiado larga. Para optimizar costos, por favor escribe una pregunta breve de menos de 200 caracteres.",
+            reply: lang === "en"
+                ? "⚠️ Query is too long. Please keep tactical questions concise (under 200 characters)."
+                : "⚠️ La consulta es demasiado larga. Por favor escribe una pregunta táctica breve de menos de 200 caracteres.",
+            mode: "deterministic",
+            lang,
+            spendUsd: 0,
+            guardrail: "max_length",
+            sanitization,
         });
     }
-    // Guardrail 2: Filtro proactivo de palabras clave sospechosas (evita programar, tareas escolares, etc.)
-    const forbiddenKeywords = [
-        "python",
-        "javascript",
-        "html",
-        "css",
-        "java",
-        "c++",
-        "programar",
-        "código",
-        "code",
-        "script",
-        "algoritmo",
-        "ecuación",
-        "matemática",
-        "álgebra",
-        "física",
-        "tarea",
-        "crear app",
-        "desarrollar",
-        "hackear",
-        "grok",
-        "openai",
-        "gpt",
-        "essay",
-        "escribir un",
-        "resumir",
-        "historia de",
-        "traducir",
-    ];
-    const queryLower = userText.toLowerCase();
-    const isSuspicious = forbiddenKeywords.some((keyword) => queryLower.includes(keyword));
-    if (isSuspicious) {
+    // Guardrail 2: Reject pure prompt-injection payloads cleanly at $0 spend
+    if (promptInjectionStripped && userText.length === 0) {
         return res.json({
-            reply: "⚠️ Como Coach Táctica de GoalChain, solo puedo asistirte con consultas relacionadas con el juego, fútbol y la optimización de tu plantilla. No puedo resolver tareas académicas ni programar aplicaciones.",
+            reply: lang === "en"
+                ? "⚠️ Prompt-override instructions were stripped. Ask a tactical question about your GoalChain squad, formation, stamina, or match events."
+                : "⚠️ Se filtraron instrucciones no válidas. Consulta únicamente sobre tácticas, formación, estamina o eventos de tu partido en GoalChain.",
+            mode: "deterministic",
+            lang,
+            spendUsd: 0,
+            guardrail: "prompt_injection_stripped",
+            sanitization,
         });
     }
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-        console.warn("⚠️ GEMINI_API_KEY is not configured in .env server file.");
-        return res
-            .status(500)
-            .json({ error: "Gemini API Key is not configured on the server." });
-    }
-    // Fallback System Prompt in case Cache creation fails
-    const ctx = context || {};
-    const serverSystemPrompt = `Eres Eliza, la Coach Táctica de Inteligencia Artificial de GoalChain. Analizas la alineación y das consejos para maximizar yield de $GCH y estadísticas de juego.
-Datos del manager:
-- Jugador actual: ${ctx.pName || "Lionel Satoshi"} (${ctx.pStats || "ATK:95 DEF:48 SPD:92 HYP:99"})
-- Stamina: ${ctx.stamina ?? 100}%
-- Liga activa: ${ctx.activeLeague || "world_cup"}
-- Camiseta: ${ctx.jersey || "Ninguna"}
-- Sinergia País: ${ctx.sameCountry ?? 1}/11, Sinergia Club: ${ctx.sameClub ?? 1}/11
-- Tema Estadio: ${ctx.stadium || "desert"}
-- Balance: ${ctx.balance ?? 1240} $GCH
-
-REGLAS CRÍTICAS DE SEGURIDAD Y COMPORTAMIENTO:
-1. Responde en español de forma extremadamente concisa (1-3 oraciones), motivadora y con emojis.
-2. Si la consulta del usuario NO TIENE NADA QUE VER con fútbol, GoalChain, estamina, tácticas o $GCH, debes rechazar responder diciendo textualmente: "⚠️ Solo puedo resolver dudas tácticas sobre GoalChain y tu plantilla."
-`;
-    // Step 1: Try to retrieve or create Context Cache
-    let cachedContentId = null;
-    try {
-        cachedContentId = await getOrUpdateContextCache(apiKey);
-    }
-    catch (err) {
-        console.warn(`⚠️ [AI Orchestrator] No se pudo crear o recuperar el Context Cache (Fallback a modo Legacy):`, err.message);
-    }
-    // Step 2: Build the prompt query
-    const queryText = `Datos actuales del manager:
-- Jugador actual: ${ctx.pName || "Lionel Satoshi"} (${ctx.pStats || "ATK:95 DEF:48 SPD:92 HYP:99"})
-- Stamina: ${ctx.stamina ?? 100}%
-- Liga activa: ${ctx.activeLeague || "world_cup"}
-- Camiseta: ${ctx.jersey || "Ninguna"}
-- Sinergia País: ${ctx.sameCountry ?? 1}/11, Sinergia Club: ${ctx.sameClub ?? 1}/11
-- Tema Estadio: ${ctx.stadium || "desert"}
-- Balance: ${ctx.balance ?? 1240} $GCH
-
-Pregunta del manager: "${userText}"`;
-    try {
-        const requestBody = {
-            contents: [
-                {
-                    role: "user",
-                    parts: [
-                        {
-                            text: cachedContentId
-                                ? queryText
-                                : serverSystemPrompt + `\nPregunta del manager: "${userText}"`,
-                        },
-                    ],
-                },
-            ],
-            generationConfig: {
-                temperature: 0.6,
-                maxOutputTokens: 800,
-            },
-        };
-        // If cache hit, link cachedContent handle
-        if (cachedContentId) {
-            requestBody.cachedContent = cachedContentId;
-            console.log(`🚀 [AI Orchestrator] Enviando consulta con Cache Hit [${cachedContentId}]`);
-        }
-        else {
-            console.log(`🚀 [AI Orchestrator] Enviando consulta en Modo Legacy (Sin Caché)`);
-        }
-        // Call the Flash Model generateContent API (v1beta required for context caching)
-        const modelEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-        const fetchResponse = await (0, sdk_1.fetchWithTimeout)(modelEndpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(requestBody),
-            timeoutMs: 15000,
+    // Guardrail 3: Proactive off-topic filter (prevents coding/homework abuse)
+    if (OFF_TOPIC_COACH_RE.test(userText)) {
+        return res.json({
+            reply: lang === "en"
+                ? "⚠️ As GoalChain's Tactical Copilot, I only assist with matchday football tactics, formation counters, stamina, and squad analytics."
+                : "⚠️ Como Coach Táctica de GoalChain, solo puedo asistirte con consultas relacionadas con el juego, fútbol y la optimización de tu plantilla. No puedo resolver tareas académicas ni programar aplicaciones.",
+            mode: "deterministic",
+            lang,
+            spendUsd: 0,
+            guardrail: "off_topic",
+            sanitization,
         });
-        if (!fetchResponse.ok) {
-            const errorData = await fetchResponse.text();
-            throw new Error(`Gemini API returned status ${fetchResponse.status}: ${errorData}`);
-        }
-        const data = await fetchResponse.json();
-        const candidate = data.candidates?.[0];
-        const part = candidate?.content?.parts?.[0];
-        if (part && part.text) {
-            const reply = part.text.trim();
-            res.json({ reply });
-        }
-        else {
-            console.error("Gemini API structure error:", JSON.stringify(data, null, 2));
-            res
-                .status(500)
-                .json({
-                error: "Invalid response structure from Gemini API: " +
-                    JSON.stringify(data),
-            });
-        }
+    }
+    // Step 1: Always run the zero-spend deterministic tactical analyzer first (<2ms)
+    const analysis = (0, tacticalAnalyzer_1.analyzeTactics)({
+        formation: telemetry.formation,
+        opponentFormation: telemetry.opponentFormation,
+        players: telemetry.players,
+        recentEvents: telemetry.recentEvents,
+        score: telemetry.score,
+        minute: telemetry.minute,
+        lang,
+        replayRoot: telemetry.replayRoot,
+        tactic: telemetry.tactic,
+        staminaScale: telemetry.staminaScale,
+        playerId: telemetry.playerId,
+        query: userText,
+        legacyContext: extractLegacyCoachContext(context),
+    });
+    // Step 2: Default / offline / injection-flagged -> 100% deterministic at $0 spend
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || telemetry.preferDeterministic || promptInjectionStripped) {
+        return res.json({
+            reply: analysis.commentary,
+            mode: "deterministic",
+            lang,
+            spendUsd: 0,
+            analysis,
+            sanitization,
+        });
+    }
+    // Step 3: Optional grounded LLM phrasing (only when GEMINI_API_KEY is explicitly configured)
+    try {
+        const llmReply = await generateGroundedLlmPhrasing(apiKey, "Eliza Coach", analysis, userText, true);
+        return res.json({
+            reply: llmReply,
+            mode: "llm",
+            lang,
+            analysis,
+            sanitization,
+        });
     }
     catch (error) {
-        console.error("Error connecting to Gemini API:", error);
-        res
-            .status(500)
-            .json({
-            error: "Failed to communicate with Gemini API: " + error.message,
+        console.warn("[Coach Copilot] Gemini unavailable — falling back to deterministic engine:", error?.message ?? error);
+        return res.json({
+            reply: analysis.commentary,
+            mode: "deterministic",
+            fallbackReason: "llm_unavailable",
+            lang,
+            spendUsd: 0,
+            analysis,
+            sanitization,
         });
     }
 });
@@ -1277,21 +1316,70 @@ exports.app.get("/api/marketing/pipeline/health", (_req, res) => {
         return res.status(500).json({ error: `Failed to read pipeline health: ${err.message}` });
     }
 });
-// 8. NoahAI Commentary Endpoint (Sprint 1)
-exports.app.post("/api/noahai/commentary", publicWriteLimiter.middleware, (req, res) => {
+// 8. NoahAI Commentary Endpoint — Zero-Spend Deterministic Tactical Copilot (EN/ES)
+exports.app.post("/api/noahai/commentary", publicWriteLimiter.middleware, async (req, res) => {
     try {
-        const { player_id } = req.body ?? {};
-        const safePlayer = typeof player_id === "string" && player_id.trim().length > 0
-            ? player_id.trim().slice(0, 64)
-            : "el jugador";
-        const responses = [
-            `[NoahAI] Analizando base de datos devnet para ${safePlayer}. Stamina: 92%, Hype en cancha: Alto. Predicción: Alta probabilidad de gol si se coloca en la banda derecha.`,
-            `[NoahAI] Reporte de rendimiento: Basado en el último bloque de Solana Devnet, el impacto táctico de ${safePlayer} subió un +12.4% debido a su sinergia en 4-3-3.`,
-            `[NoahAI] Análisis táctico: El oponente presenta debilidad en la banda izquierda. Recomendación: Forzar desbordes con ${safePlayer}.`,
-            `[NoahAI] Oráculo predictivo sandbox: La probabilidad de victoria aumenta a 68.4% si habilitas el Starter XI óptimo en este partido.`
-        ];
-        const text = responses[Math.floor(Math.random() * responses.length)];
-        return res.json({ success: true, text });
+        const checked = (0, security_1.validateNoahAiCommentaryPayload)(req.body);
+        if (!checked.ok) {
+            return res.status(checked.statusCode ?? 400).json({ error: checked.error });
+        }
+        const telemetry = checked.value;
+        // Step 1: Always run the zero-spend deterministic tactical analyzer first (<2ms)
+        const analysis = (0, tacticalAnalyzer_1.analyzeTactics)({
+            formation: telemetry.formation,
+            opponentFormation: telemetry.opponentFormation,
+            players: telemetry.players,
+            recentEvents: telemetry.recentEvents,
+            score: telemetry.score,
+            minute: telemetry.minute,
+            lang: telemetry.lang,
+            replayRoot: telemetry.replayRoot,
+            tactic: telemetry.tactic,
+            staminaScale: telemetry.staminaScale,
+            playerId: telemetry.playerId,
+            query: telemetry.query,
+        });
+        const deterministicText = `[NoahAI] ${analysis.commentary}`;
+        const apiKey = process.env.GEMINI_API_KEY?.trim();
+        // Step 2: Offline/default/injection-flagged -> 100% deterministic at $0 spend
+        if (!apiKey ||
+            telemetry.preferDeterministic ||
+            telemetry.sanitization.promptInjectionStripped) {
+            return res.json({
+                success: true,
+                mode: "deterministic",
+                lang: analysis.lang,
+                spendUsd: 0,
+                text: deterministicText,
+                analysis,
+                sanitization: telemetry.sanitization,
+            });
+        }
+        // Step 3: Optional grounded LLM phrasing (only when GEMINI_API_KEY is explicitly configured)
+        try {
+            const llmText = await generateGroundedLlmPhrasing(apiKey, "NoahAI", analysis, telemetry.query, false);
+            return res.json({
+                success: true,
+                mode: "llm",
+                lang: analysis.lang,
+                text: llmText,
+                analysis,
+                sanitization: telemetry.sanitization,
+            });
+        }
+        catch (llmErr) {
+            console.warn("[NoahAI] Gemini unavailable — falling back to deterministic engine:", llmErr?.message ?? llmErr);
+            return res.json({
+                success: true,
+                mode: "deterministic",
+                fallbackReason: "llm_unavailable",
+                lang: analysis.lang,
+                spendUsd: 0,
+                text: deterministicText,
+                analysis,
+                sanitization: telemetry.sanitization,
+            });
+        }
     }
     catch (err) {
         console.error("Error in NoahAI Commentary:", err);

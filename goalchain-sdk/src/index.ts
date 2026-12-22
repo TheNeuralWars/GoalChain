@@ -6,10 +6,11 @@ export const PROGRAM_ID = new PublicKey("FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXd
 export { idl };
 export type { GoalchainProgram } from './goalchain_program.js';
 
-// Retry and timeout utilities
+// Retry, guardrail, environment, and Proof-of-Matchday utilities
 export * from './utils/retry.js';
 export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
+export * from './replayProof.js';
 
 export const SEEDS = {
     CONFIG: "config",

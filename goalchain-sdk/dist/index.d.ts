@@ -6,6 +6,7 @@ export type { GoalchainProgram } from './goalchain_program.js';
 export * from './utils/retry.js';
 export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
+export * from './replayProof.js';
 export declare const SEEDS: {
     CONFIG: string;
     STAKE: string;

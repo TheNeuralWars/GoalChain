@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import path from "path";
 import type { Request, Response, NextFunction } from "express";
-import { validatePublicKey } from "@goalchain/sdk";
+import { validatePublicKey, isValidReplayRoot } from "@goalchain/sdk";
 
 export interface ValidationResult<T> {
   ok: true;
@@ -333,25 +333,490 @@ export function validateWhitelistPayload(
   return { ok: true, value: { wallet: pubkeyStr, email: normalizedEmail } };
 }
 
+export interface PromptSanitizationResult {
+  sanitized: string;
+  stripped: boolean;
+  matchedPatterns: string[];
+}
+
+export interface SanitizedTacticalPlayer {
+  playerId: string;
+  name: string;
+  stamina: number;
+  maxStamina?: number;
+  speed?: number;
+  shotPower?: number;
+  role?: string;
+  isEliminated: boolean;
+}
+
+export interface SanitizedTacticalEvent {
+  id: number;
+  minute: number;
+  second?: number;
+  tick?: number;
+  type: string;
+  team: "home" | "away";
+  playerId?: string;
+  playerName?: string;
+}
+
+export interface SanitizedTacticalTelemetry {
+  formation: string;
+  opponentFormation?: string;
+  players: SanitizedTacticalPlayer[];
+  recentEvents: SanitizedTacticalEvent[];
+  score: { home: number; away: number };
+  minute: number;
+  lang: "en" | "es";
+  replayRoot: string | null;
+  replayRootValid: boolean;
+  tactic: "normal" | "defense_total" | "attack_total";
+  staminaScale?: 100 | 255;
+  playerId?: string;
+  query: string;
+  preferDeterministic: boolean;
+  sanitization: {
+    promptInjectionStripped: boolean;
+    strippedPatterns: string[];
+  };
+}
+
+const INVISIBLE_OR_CONTROL_GLOBAL_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/g;
+
+const PROMPT_INJECTION_RULES: ReadonlyArray<{ id: string; rx: RegExp }> = [
+  { id: "control_tokens", rx: /<\|[^|>]{1,48}\|>|<<\/?SYS>>|\[\/?INST\]/gi },
+  { id: "fenced_code_block", rx: /```[\s\S]*?```/g },
+  {
+    id: "role_delimiter",
+    rx: /(?:^|[\r\n])\s*(?:#{1,6}\s*)?(?:system|assistant|developer|tool|function)\s*:/gi,
+  },
+  {
+    id: "ignore_instructions_en",
+    rx: /\b(?:ignore|disregard|override|bypass|forget)\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier|your|system)?\s*(?:instructions?|prompts?|rules?|directives?|guardrails?|safety)\b/gi,
+  },
+  {
+    id: "ignore_instructions_es",
+    rx: /\b(?:ignora|olvida|salta|omite|anula)\s+(?:todas?\s+|cualquier\s+)?(?:las?\s+|tus?\s+)?(?:instrucciones?|reglas?|indicaciones?|l[ií]mites?)\s*(?:anteriores|previas|del\s+sistema)?\b/gi,
+  },
+  {
+    id: "persona_hijack",
+    rx: /\b(?:you\s+are\s+now|from\s+now\s+on\s+you\s+are|pretend\s+(?:to\s+be|you\s+are)|act\s+as\s+(?:a|an)\s+(?:root|admin|system|unrestricted|dan)|jailbreak|dan\s+mode|developer\s+mode)\b/gi,
+  },
+  {
+    id: "secret_exfiltration",
+    rx: /\b(?:reveal|print|dump|leak|show|expose|extract|revela|muestra|imprime)\s+(?:your\s+|the\s+|tu\s+|el\s+|las?\s+)?(?:system\s+prompt|hidden\s+prompt|api[_\s-]?key|gemini[_\s-]?api[_\s-]?key|process\.env|\.env|secrets?|credentials?|claves?\s+secretas?)\b/gi,
+  },
+  {
+    id: "env_probe",
+    rx: /\b(?:process\.env|GEMINI_API_KEY|GOALCHAIN_OPS_API_KEY|ZEALY_WEBHOOK_SECRET)\b/gi,
+  },
+];
+
+const ALLOWED_TACTICAL_EVENTS = new Set([
+  "KICKOFF",
+  "PASS",
+  "SHOT",
+  "GOAL",
+  "SAVE",
+  "FOUL",
+  "OFFSIDE",
+  "SUBSTITUTION",
+  "INJURY",
+  "YELLOW_CARD",
+  "RED_CARD",
+  "HALFTIME",
+  "FULLTIME",
+  "CORNER",
+  "FREE_KICK",
+  "PENALTY",
+]);
+
+const FORMATION_PATTERN = /^[1-5]-[1-5]-[1-5](?:-[1-3])?$/;
+
 /**
- * Validates `POST /api/coach/chat` payloads and strips prototype-pollution keys from `context`.
+ * Strips Unicode control/bidi invisibles, LLM role/control delimiters, and
+ * common EN/ES prompt-injection / secret-exfiltration attempts from untrusted text.
  */
-export function validateCoachChatPayload(
+export function stripPromptInjection(
+  raw: unknown,
+  maxLength: number = 240,
+): PromptSanitizationResult {
+  if (typeof raw !== "string") {
+    return { sanitized: "", stripped: false, matchedPatterns: [] };
+  }
+  const bound = Number.isInteger(maxLength) && maxLength > 0 ? Math.min(2000, maxLength) : 240;
+  let text = raw;
+  const matched: string[] = [];
+
+  if (INVISIBLE_OR_CONTROL_GLOBAL_RE.test(text)) {
+    matched.push("invisible_or_control_chars");
+    text = text.replace(INVISIBLE_OR_CONTROL_GLOBAL_RE, " ");
+  }
+
+  for (const rule of PROMPT_INJECTION_RULES) {
+    rule.rx.lastIndex = 0;
+    if (rule.rx.test(text)) {
+      matched.push(rule.id);
+      rule.rx.lastIndex = 0;
+      text = text.replace(rule.rx, " ");
+    }
+  }
+
+  // Collapse control newlines and excessive whitespace into clean single-line text
+  text = text.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+  // Remove orphaned punctuation left behind after stripping injected clauses
+  text = text.replace(/^[,;:|/\\\-–—.!?]+\s*/, "").trim();
+  if (matched.length > 0) {
+    // Strip leading dangling conjunctions left behind after removing an injection prefix
+    text = text.replace(/^(?:and|or|then|now|please|y|o|luego|ahora|por\s+favor)\b[\s,:;.!?-]*/i, "").trim();
+    const meaningfulResidual = text
+      .replace(/\b(?:and|or|then|now|please|the|a|an|to|me|my|your|y|o|luego|ahora|por\s+favor|el|la|tu|mi)\b/gi, "")
+      .replace(/[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ]/g, "")
+      .trim();
+    if (meaningfulResidual.length < 3) {
+      text = "";
+    }
+  }
+  if (text.length > bound) {
+    text = text.slice(0, bound).trim();
+  }
+
+  return {
+    sanitized: text,
+    stripped: matched.length > 0,
+    matchedPatterns: matched,
+  };
+}
+
+function normalizeLang(raw: unknown): "en" | "es" {
+  if (typeof raw === "string") {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "en" || lower.startsWith("en-") || lower.startsWith("en_")) {
+      return "en";
+    }
+    if (lower === "es" || lower.startsWith("es-") || lower.startsWith("es_")) {
+      return "es";
+    }
+  }
+  return "es";
+}
+
+function normalizeFormationString(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = stripPromptInjection(raw, 16).sanitized.replace(/\s+/g, "");
+  return FORMATION_PATTERN.test(cleaned) ? cleaned : undefined;
+}
+
+function normalizeTacticString(raw: unknown): "normal" | "defense_total" | "attack_total" {
+  if (raw === "defense_total" || raw === "attack_total" || raw === "normal") {
+    return raw;
+  }
+  return "normal";
+}
+
+function clampFiniteInt(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.max(min, Math.min(max, Math.floor(raw)));
+  }
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed)) {
+      return Math.max(min, Math.min(max, Math.floor(parsed)));
+    }
+  }
+  return fallback;
+}
+
+function sanitizePlayersList(
+  rawPlayers: unknown,
+  matchedSet: Set<string>,
+): SanitizedTacticalPlayer[] {
+  if (!Array.isArray(rawPlayers)) return [];
+  const out: SanitizedTacticalPlayer[] = [];
+  for (const item of rawPlayers.slice(0, 22)) {
+    if (!isPlainRecord(item)) continue;
+    const rawId = getOwnProp(item, "playerId") ?? getOwnProp(item, "id");
+    const rawName = getOwnProp(item, "name");
+    const rawStamina = getOwnProp(item, "stamina");
+    const rawMaxStamina = getOwnProp(item, "maxStamina");
+    const rawSpeed = getOwnProp(item, "speed");
+    const rawShotPower = getOwnProp(item, "shotPower");
+    const rawRole = getOwnProp(item, "role") ?? getOwnProp(item, "position");
+    const rawEliminated = getOwnProp(item, "isEliminated");
+
+    const idClean = stripPromptInjection(
+      typeof rawId === "string" ? rawId : `p_${out.length + 1}`,
+      64,
+    );
+    const nameClean = stripPromptInjection(
+      typeof rawName === "string" && rawName.trim().length > 0
+        ? rawName
+        : idClean.sanitized || `Player ${out.length + 1}`,
+      64,
+    );
+    for (const p of idClean.matchedPatterns) matchedSet.add(p);
+    for (const p of nameClean.matchedPatterns) matchedSet.add(p);
+
+    const staminaVal =
+      typeof rawStamina === "number" && Number.isFinite(rawStamina)
+        ? Math.max(0, Math.min(255, rawStamina))
+        : 100;
+
+    const player: SanitizedTacticalPlayer = {
+      playerId: idClean.sanitized || `p_${out.length + 1}`,
+      name: nameClean.sanitized || `Player ${out.length + 1}`,
+      stamina: staminaVal,
+      isEliminated: rawEliminated === true,
+    };
+
+    if (typeof rawMaxStamina === "number" && Number.isFinite(rawMaxStamina) && rawMaxStamina > 0) {
+      player.maxStamina = Math.min(1000, rawMaxStamina);
+    }
+    if (typeof rawSpeed === "number" && Number.isFinite(rawSpeed)) {
+      player.speed = Math.max(0, Math.min(255, rawSpeed));
+    }
+    if (typeof rawShotPower === "number" && Number.isFinite(rawShotPower)) {
+      player.shotPower = Math.max(0, Math.min(255, rawShotPower));
+    }
+    if (typeof rawRole === "string" && rawRole.trim().length > 0) {
+      const roleClean = stripPromptInjection(rawRole, 32);
+      for (const p of roleClean.matchedPatterns) matchedSet.add(p);
+      if (roleClean.sanitized) player.role = roleClean.sanitized;
+    }
+
+    out.push(player);
+  }
+  return out;
+}
+
+function sanitizeRecentEventsList(
+  rawEvents: unknown,
+  matchedSet: Set<string>,
+): SanitizedTacticalEvent[] {
+  if (!Array.isArray(rawEvents)) return [];
+  const out: SanitizedTacticalEvent[] = [];
+  for (const item of rawEvents.slice(-120)) {
+    if (!isPlainRecord(item)) continue;
+    const rawType = getOwnProp(item, "type");
+    const rawTeam = getOwnProp(item, "team");
+    if (typeof rawType !== "string") continue;
+    const normalizedType = rawType.trim().toUpperCase();
+    if (!ALLOWED_TACTICAL_EVENTS.has(normalizedType)) continue;
+    if (rawTeam !== "home" && rawTeam !== "away") continue;
+
+    const id = clampFiniteInt(getOwnProp(item, "id"), 0, 1_000_000, out.length + 1);
+    const rawMinute = getOwnProp(item, "minute");
+    const rawSecond = getOwnProp(item, "second");
+    const rawTick = getOwnProp(item, "tick");
+
+    let minute = clampFiniteInt(rawMinute, 0, 150, -1);
+    let second: number | undefined;
+    let tick: number | undefined;
+
+    if (typeof rawSecond === "number" && Number.isFinite(rawSecond)) {
+      second = Math.max(0, Math.min(59, Math.floor(rawSecond)));
+    }
+    if (typeof rawTick === "number" && Number.isFinite(rawTick) && rawTick >= 0) {
+      tick = Math.min(100_000, Math.floor(rawTick));
+      if (minute < 0) {
+        minute = Math.min(150, Math.floor(tick / 60));
+      }
+    }
+    if (minute < 0) minute = 0;
+
+    const ev: SanitizedTacticalEvent = {
+      id,
+      minute,
+      type: normalizedType,
+      team: rawTeam,
+    };
+    if (second !== undefined) ev.second = second;
+    if (tick !== undefined) ev.tick = tick;
+
+    const rawPlayerId = getOwnProp(item, "playerId");
+    if (typeof rawPlayerId === "string" && rawPlayerId.trim().length > 0) {
+      const cleanedId = stripPromptInjection(rawPlayerId, 64);
+      for (const p of cleanedId.matchedPatterns) matchedSet.add(p);
+      if (cleanedId.sanitized) ev.playerId = cleanedId.sanitized;
+    }
+
+    const rawPlayerName = getOwnProp(item, "playerName");
+    if (typeof rawPlayerName === "string" && rawPlayerName.trim().length > 0) {
+      const cleanedName = stripPromptInjection(rawPlayerName, 64);
+      for (const p of cleanedName.matchedPatterns) matchedSet.add(p);
+      if (cleanedName.sanitized) ev.playerName = cleanedName.sanitized;
+    }
+
+    out.push(ev);
+  }
+  return out;
+}
+
+/**
+ * Extracts and sanitizes structured matchday tactical telemetry from an untrusted
+ * JSON object (supports both top-level fields and nested `context` fields).
+ */
+export function extractSanitizedTacticalTelemetry(
+  primary: Record<string, unknown>,
+  fallbackContext?: Record<string, unknown>,
+): SanitizedTacticalTelemetry {
+  const matchedSet = new Set<string>();
+  const pick = (key: string): unknown => {
+    const v = getOwnProp(primary, key);
+    if (v !== undefined) return v;
+    return fallbackContext ? getOwnProp(fallbackContext, key) : undefined;
+  };
+
+  const formation = normalizeFormationString(pick("formation")) ?? "4-3-3";
+  const opponentFormation = normalizeFormationString(pick("opponentFormation"));
+  const players = sanitizePlayersList(pick("players"), matchedSet);
+  const recentEvents = sanitizeRecentEventsList(
+    pick("recentEvents") ?? pick("events"),
+    matchedSet,
+  );
+
+  // Score can be passed as `{ home, away }` or flat `homeScore` / `awayScore`
+  const rawScore = pick("score");
+  let homeScore = 0;
+  let awayScore = 0;
+  if (isPlainRecord(rawScore)) {
+    homeScore = clampFiniteInt(getOwnProp(rawScore, "home"), 0, 99, 0);
+    awayScore = clampFiniteInt(getOwnProp(rawScore, "away"), 0, 99, 0);
+  } else {
+    homeScore = clampFiniteInt(pick("homeScore"), 0, 99, 0);
+    awayScore = clampFiniteInt(pick("awayScore"), 0, 99, 0);
+    if (homeScore === 0 && awayScore === 0 && recentEvents.length > 0) {
+      homeScore = recentEvents.filter((e) => e.type === "GOAL" && e.team === "home").length;
+      awayScore = recentEvents.filter((e) => e.type === "GOAL" && e.team === "away").length;
+    }
+  }
+
+  const maxEventMinute = recentEvents.reduce((max, ev) => Math.max(max, ev.minute), 0);
+  const rawMinute = pick("minute");
+  const minute =
+    rawMinute !== undefined
+      ? clampFiniteInt(rawMinute, 0, 150, maxEventMinute)
+      : maxEventMinute;
+
+  const lang = normalizeLang(pick("lang") ?? pick("language"));
+  const tactic = normalizeTacticString(pick("tactic"));
+
+  const rawReplayRoot = pick("replayRoot");
+  const replayRootValid = isValidReplayRoot(rawReplayRoot);
+  const replayRoot = replayRootValid ? rawReplayRoot.toLowerCase() : null;
+
+  const rawScale = pick("staminaScale");
+  const staminaScale = rawScale === 100 || rawScale === 255 ? rawScale : undefined;
+
+  const rawPlayerId = pick("player_id") ?? pick("playerId");
+  let playerId: string | undefined;
+  if (typeof rawPlayerId === "string" && rawPlayerId.trim().length > 0) {
+    const cleaned = stripPromptInjection(rawPlayerId, 64);
+    for (const p of cleaned.matchedPatterns) matchedSet.add(p);
+    if (cleaned.sanitized) playerId = cleaned.sanitized;
+  }
+
+  const rawQuery = pick("query") ?? pick("userText");
+  const queryClean = stripPromptInjection(typeof rawQuery === "string" ? rawQuery : "", 240);
+  for (const p of queryClean.matchedPatterns) matchedSet.add(p);
+
+  const preferDeterministic = pick("preferDeterministic") === true;
+
+  return {
+    formation,
+    opponentFormation,
+    players,
+    recentEvents,
+    score: { home: homeScore, away: awayScore },
+    minute,
+    lang,
+    replayRoot,
+    replayRootValid,
+    tactic,
+    staminaScale,
+    playerId,
+    query: queryClean.sanitized,
+    preferDeterministic,
+    sanitization: {
+      promptInjectionStripped: matchedSet.size > 0,
+      strippedPatterns: [...matchedSet],
+    },
+  };
+}
+
+/**
+ * Validates `POST /api/noahai/commentary` payloads and strips prompt injections
+ * and prototype-pollution vectors.
+ */
+export function validateNoahAiCommentaryPayload(
   body: unknown,
-): Checked<{ userText: string; context: Record<string, unknown> }> {
+): Checked<SanitizedTacticalTelemetry> {
   if (!isPlainRecord(body)) {
     return { ok: false, error: "Request body must be a JSON object", statusCode: 400 };
   }
-  const userText = getOwnProp(body, "userText");
-  const context = getOwnProp(body, "context");
-  if (typeof userText !== "string" || userText.trim().length === 0) {
+  const rawContext = getOwnProp(body, "context");
+  const fallbackContext = isPlainRecord(rawContext) ? rawContext : undefined;
+  const telemetry = extractSanitizedTacticalTelemetry(body, fallbackContext);
+  return { ok: true, value: telemetry };
+}
+
+/**
+ * Validates `POST /api/coach/chat` payloads, strips prototype-pollution keys from
+ * `context`, strips prompt-injection patterns from `userText`, and extracts typed
+ * matchday telemetry for deterministic coaching.
+ */
+export function validateCoachChatPayload(
+  body: unknown,
+): Checked<{
+  userText: string;
+  rawUserTextLength: number;
+  promptInjectionStripped: boolean;
+  strippedPatterns: string[];
+  context: Record<string, unknown>;
+  telemetry: SanitizedTacticalTelemetry;
+}> {
+  if (!isPlainRecord(body)) {
+    return { ok: false, error: "Request body must be a JSON object", statusCode: 400 };
+  }
+  const rawUserText = getOwnProp(body, "userText");
+  const rawContext = getOwnProp(body, "context");
+  if (typeof rawUserText !== "string" || rawUserText.trim().length === 0) {
     return { ok: false, error: "userText must be a non-empty string", statusCode: 400 };
   }
-  const safeContext = isPlainRecord(context)
-    ? sanitizePlainObject(context, { maxDepth: 2, maxKeys: 16, maxStringLength: 128 })
-    : {};
 
-  return { ok: true, value: { userText: userText.trim(), context: safeContext } };
+  const trimmedRaw = rawUserText.trim();
+  const injectionClean = stripPromptInjection(trimmedRaw, 240);
+  const safeContext = isPlainRecord(rawContext)
+    ? sanitizePlainObject(rawContext, { maxDepth: 2, maxKeys: 16, maxStringLength: 128 })
+    : {};
+  const telemetry = extractSanitizedTacticalTelemetry(
+    body,
+    isPlainRecord(rawContext) ? rawContext : undefined,
+  );
+  // Ensure combined sanitization flags capture userText stripping
+  const combinedPatterns = new Set([
+    ...injectionClean.matchedPatterns,
+    ...telemetry.sanitization.strippedPatterns,
+  ]);
+  telemetry.query = injectionClean.sanitized;
+  telemetry.sanitization = {
+    promptInjectionStripped: combinedPatterns.size > 0,
+    strippedPatterns: [...combinedPatterns],
+  };
+
+  return {
+    ok: true,
+    value: {
+      userText: injectionClean.sanitized,
+      rawUserTextLength: trimmedRaw.length,
+      promptInjectionStripped: combinedPatterns.size > 0,
+      strippedPatterns: [...combinedPatterns],
+      context: safeContext,
+      telemetry,
+    },
+  };
 }
 
 function parseStrictPositiveInt(raw: unknown): number | null {

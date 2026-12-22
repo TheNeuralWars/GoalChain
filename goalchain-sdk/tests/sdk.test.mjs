@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   PROGRAM_ID,
   SEEDS,
@@ -26,6 +27,20 @@ import {
   fetchWithTimeout,
   fetchWithTimeoutAndRetry,
   createFetchWithDefaultTimeout,
+  REPLAY_PROOF_VERSION,
+  REPLAY_PROOF_DOMAIN,
+  normalizeReplaySeed,
+  normalizeReplayConfig,
+  resolveCanonicalEventTick,
+  formatCanonicalEventLine,
+  buildCanonicalEventTranscript,
+  hexToBytes32,
+  isValidReplayRoot,
+  constantTimeEqualHex,
+  sha256Hex,
+  computeReplayRoot,
+  createReplayProofCommitment,
+  verifyReplayProof,
 } from '../dist/index.js';
 
 test('SDK exports valid PROGRAM_ID, SEEDS, and IDL aligned to devnet program', () => {
@@ -708,4 +723,250 @@ test('Opus+Neon retry hardening: untyped status codes, throwing shouldRetry/onRe
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Proof-of-Matchday: canonical transcript, deterministic SHA-256 parity (WebCrypto vs node:crypto), and 32-byte commitment', async () => {
+  assert.equal(REPLAY_PROOF_VERSION, 1);
+  assert.equal(REPLAY_PROOF_DOMAIN, 'goalchain:proof-of-matchday:v1');
+
+  const eventsWithClock = [
+    { id: 1, minute: 0, second: 10, type: 'KICKOFF', team: 'home', playerId: 'home_10' },
+    { id: 2, minute: 1, second: 15, type: 'PASS', team: 'home', playerId: 'home_9' },
+    { id: 3, minute: 12, second: 40, type: 'GOAL', team: 'away', playerId: 'away_9' },
+    { id: 4, minute: 45, second: 0, type: 'HALFTIME', team: 'home', playerId: null },
+  ];
+  const eventsWithTicks = [
+    { id: 1, tick: 10, type: 'KICKOFF', team: 'home', playerId: 'home_10' },
+    { id: 2, tick: 75, type: 'PASS', team: 'home', playerId: 'home_9' },
+    { id: 3, tick: 760, type: 'GOAL', team: 'away', playerId: 'away_9' },
+    { id: 4, tick: 2700, type: 'HALFTIME', team: 'home' },
+  ];
+
+  const baseConfig = {
+    matchDuration: 45,
+    tickRate: 1000,
+    eventProbability: 30,
+    commentaryInterval: 0,
+  };
+
+  const canonicalA = buildCanonicalEventTranscript({
+    seed: 20261222,
+    config: baseConfig,
+    events: eventsWithClock,
+  });
+  // Changing UI-only commentaryInterval and using tick form must yield byte-identical transcript
+  const canonicalB = buildCanonicalEventTranscript({
+    seed: 20261222,
+    config: { ...baseConfig, commentaryInterval: 999999 },
+    events: eventsWithTicks,
+  });
+
+  assert.equal(canonicalA.transcript, canonicalB.transcript);
+  assert.equal(canonicalA.transcriptBytes, canonicalB.transcriptBytes);
+  assert.deepEqual(canonicalA.lines, [
+    '1:10:KICKOFF:home:home_10',
+    '2:75:PASS:home:home_9',
+    '3:760:GOAL:away:away_9',
+    '4:2700:HALFTIME:home:',
+  ]);
+  assert.equal(
+    canonicalA.transcript,
+    [
+      'goalchain:proof-of-matchday:v1',
+      'seed=20261222',
+      'cfg=45:1000:30',
+      'events=4',
+      '1:10:KICKOFF:home:home_10',
+      '2:75:PASS:home:home_9',
+      '3:760:GOAL:away:away_9',
+      '4:2700:HALFTIME:home:',
+    ].join('\n'),
+  );
+
+  // SHA-256 parity between isomorphic sha256Hex/computeReplayRoot (WebCrypto) and node:crypto
+  const expectedNodeSha = crypto
+    .createHash('sha256')
+    .update(canonicalA.transcript, 'utf8')
+    .digest('hex');
+
+  const rootA = await computeReplayRoot({
+    seed: 20261222,
+    config: baseConfig,
+    events: eventsWithClock,
+  });
+  const rootB = await computeReplayRoot({
+    seed: 20261222,
+    config: { ...baseConfig, commentaryInterval: 999999 },
+    events: eventsWithTicks,
+  });
+
+  assert.equal(isValidReplayRoot(rootA), true);
+  assert.equal(rootA, expectedNodeSha);
+  assert.equal(rootB, expectedNodeSha);
+  assert.equal(await sha256Hex(canonicalA.transcript), expectedNodeSha);
+  assert.equal(constantTimeEqualHex(rootA, expectedNodeSha), true);
+
+  // Full 32-byte commitment and case-insensitive root verification
+  const commitment = await createReplayProofCommitment({
+    seed: 20261222,
+    config: baseConfig,
+    events: eventsWithClock,
+  });
+  assert.equal(commitment.algorithm, 'SHA-256');
+  assert.equal(commitment.replayRoot, expectedNodeSha);
+  assert.equal(commitment.replayRootBytes.length, 32);
+  assert.equal(Buffer.from(commitment.replayRootBytes).toString('hex'), expectedNodeSha);
+  assert.deepEqual(hexToBytes32(expectedNodeSha.toUpperCase()), commitment.replayRootBytes);
+
+  const verifiedLower = await verifyReplayProof({
+    seed: 20261222,
+    config: baseConfig,
+    events: eventsWithClock,
+    expectedRoot: expectedNodeSha,
+  });
+  const verifiedUpper = await verifyReplayProof({
+    seed: 20261222,
+    config: baseConfig,
+    events: eventsWithTicks,
+    expectedRoot: expectedNodeSha.toUpperCase(),
+  });
+  assert.equal(verifiedLower.valid, true);
+  assert.equal(verifiedLower.reason, 'verified');
+  assert.equal(verifiedLower.computedRoot, expectedNodeSha);
+  assert.equal(verifiedUpper.valid, true);
+  assert.equal(verifiedUpper.reason, 'verified');
+});
+
+test('Proof-of-Matchday: 1-byte tamper detection across seed, config, events, delimiter injection, and invalid inputs', async () => {
+  const baseInput = {
+    seed: 20261222,
+    config: { matchDuration: 45, tickRate: 1000, eventProbability: 30 },
+    events: [
+      { id: 1, minute: 0, second: 10, type: 'PASS', team: 'home', playerId: 'home_10' },
+      { id: 2, minute: 4, second: 20, type: 'SHOT', team: 'home', playerId: 'home_9' },
+      { id: 3, minute: 9, second: 50, type: 'SAVE', team: 'away', playerId: 'away_9' },
+      { id: 4, minute: 18, second: 30, type: 'GOAL', team: 'home', playerId: 'home_9' },
+    ],
+  };
+
+  const validRoot = await computeReplayRoot(baseInput);
+  const flippedLastNibble =
+    validRoot.slice(0, 63) + (validRoot[63] === '0' ? '1' : '0');
+
+  // 1. 1-byte tamper on expectedRoot itself
+  const rootTamper = await verifyReplayProof({
+    ...baseInput,
+    expectedRoot: flippedLastNibble,
+  });
+  assert.equal(rootTamper.valid, false);
+  assert.equal(rootTamper.reason, 'root_mismatch');
+  assert.equal(rootTamper.computedRoot, validRoot);
+
+  // 2. 1-byte/1-unit tampers across every single commitment field
+  const tamperedCases = [
+    { label: 'seed + 1', payload: { ...baseInput, seed: baseInput.seed + 1 } },
+    {
+      label: 'config.eventProbability + 1',
+      payload: { ...baseInput, config: { ...baseInput.config, eventProbability: 31 } },
+    },
+    {
+      label: 'config.matchDuration + 1',
+      payload: { ...baseInput, config: { ...baseInput.config, matchDuration: 46 } },
+    },
+    {
+      label: 'event second + 1',
+      payload: {
+        ...baseInput,
+        events: baseInput.events.map((e, i) => (i === 1 ? { ...e, second: e.second + 1 } : e)),
+      },
+    },
+    {
+      label: 'event type SHOT -> GOAL',
+      payload: {
+        ...baseInput,
+        events: baseInput.events.map((e, i) => (i === 1 ? { ...e, type: 'GOAL' } : e)),
+      },
+    },
+    {
+      label: 'event team home -> away',
+      payload: {
+        ...baseInput,
+        events: baseInput.events.map((e, i) => (i === 3 ? { ...e, team: 'away' } : e)),
+      },
+    },
+    {
+      label: 'event playerId home_9 -> home_8',
+      payload: {
+        ...baseInput,
+        events: baseInput.events.map((e, i) => (i === 3 ? { ...e, playerId: 'home_8' } : e)),
+      },
+    },
+    {
+      label: 'dropped 1 event',
+      payload: { ...baseInput, events: baseInput.events.slice(0, 3) },
+    },
+    {
+      label: 'swapped event order',
+      payload: {
+        ...baseInput,
+        events: [baseInput.events[0], baseInput.events[2], baseInput.events[1], baseInput.events[3]],
+      },
+    },
+  ];
+
+  for (const tc of tamperedCases) {
+    const res = await verifyReplayProof({ ...tc.payload, expectedRoot: validRoot });
+    assert.equal(res.valid, false, `expected tamper "${tc.label}" to fail verification`);
+    assert.equal(res.reason, 'root_mismatch', `expected root_mismatch for "${tc.label}"`);
+    assert.notEqual(res.computedRoot, validRoot);
+  }
+
+  // 3. Delimiter/newline injection resistance (percent-encoding prevents second-preimage forgery)
+  const injectedEventLine = formatCanonicalEventLine({
+    id: 1,
+    tick: 10,
+    type: 'PASS',
+    team: 'home',
+    playerId: 'home_9\n2:20:GOAL:home:forged',
+  });
+  assert.ok(!injectedEventLine.includes('\n'), 'canonical line must escape embedded newlines');
+  assert.ok(injectedEventLine.includes('%0A') && injectedEventLine.includes('%3A'));
+
+  const injectedRoot = await computeReplayRoot({
+    seed: 7,
+    config: baseInput.config,
+    events: [
+      { id: 1, tick: 10, type: 'PASS', team: 'home', playerId: 'home_9\n2:20:GOAL:home:forged' },
+    ],
+  });
+  const splitRoot = await computeReplayRoot({
+    seed: 7,
+    config: baseInput.config,
+    events: [
+      { id: 1, tick: 10, type: 'PASS', team: 'home', playerId: 'home_9' },
+      { id: 2, tick: 20, type: 'GOAL', team: 'home', playerId: 'forged' },
+    ],
+  });
+  assert.notEqual(injectedRoot, splitRoot);
+
+  // 4. Malformed inputs return structured diagnostics without throwing
+  const badRootRes = await verifyReplayProof({ ...baseInput, expectedRoot: 'not-a-sha256' });
+  assert.equal(badRootRes.valid, false);
+  assert.equal(badRootRes.reason, 'invalid_expected_root');
+
+  const badSeedRes = await verifyReplayProof({ ...baseInput, seed: -1, expectedRoot: validRoot });
+  assert.equal(badSeedRes.valid, false);
+  assert.equal(badSeedRes.reason, 'invalid_input');
+
+  const mismatchTickRes = await verifyReplayProof({
+    ...baseInput,
+    events: [{ id: 1, tick: 99, minute: 1, second: 0, type: 'PASS', team: 'home' }],
+    expectedRoot: validRoot,
+  });
+  assert.equal(mismatchTickRes.valid, false);
+  assert.equal(mismatchTickRes.reason, 'invalid_input');
+
+  assert.throws(() => normalizeReplaySeed(0x1_0000_0000), RangeError);
+  assert.throws(() => normalizeReplayConfig(['bad']), TypeError);
+  assert.throws(() => resolveCanonicalEventTick({ id: 1, minute: 1, second: 60, type: 'PASS', team: 'home' }), RangeError);
 });

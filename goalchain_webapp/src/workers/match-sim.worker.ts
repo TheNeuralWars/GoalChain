@@ -159,5 +159,10 @@ function runLoop(): void {
 self.addEventListener('message', handleMessage);
 
 // Export for testing
-export { SimEngine } from './sim-engine';
+export {
+  SimEngine,
+  buildCanonicalEventTranscript,
+  computeReplayRoot,
+  verifyReplayProof,
+} from './sim-engine';
 export { commentaryGenerator } from './commentary-generator';
