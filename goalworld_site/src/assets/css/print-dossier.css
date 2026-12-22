@@ -86,8 +86,11 @@
   .canon-explorer-controls,
   .glossary-filter-controls,
   .glossary-filter-bar,
+  [data-glossary-filter-bar],
   .glossary-status,
+  [data-glossary-count],
   .glossary-empty,
+  [data-glossary-empty],
   .canon-quotes-selector-row,
   .canon-quote-actions,
   .canon-quote-status,
@@ -186,6 +189,8 @@
   [data-dossier-tabs] [role="tabpanel"][hidden],
   .glossary-entry[hidden],
   [data-glossary-category][hidden],
+  .timeline-milestone[hidden],
+  [data-timeline-id][hidden],
   .expand-panel,
   #sample-more {
     display: block !important;
@@ -351,6 +356,7 @@
   .quote-grid,
   .launch-roadmap-list,
   .book-faq-list,
+  .glossary-timeline-layout,
   .glossary-list,
   .universe-timeline,
   .trust-grid,
@@ -386,6 +392,7 @@
   .book-faq-item,
   .glossary-entry,
   .timeline-milestone,
+  .glossary-craft-note,
   figure,
   table,
   tr,
@@ -422,6 +429,15 @@
     display: none !important;
   }
 
+  .glossary-section-head,
+  .glossary-panel-head,
+  .timeline-panel-head,
+  .glossary-term,
+  .timeline-milestone-meta {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
   .glossary-term {
     display: block !important;
     font-weight: 700 !important;
@@ -447,6 +463,11 @@
     padding: 1pt 4pt !important;
     font-size: 7pt !important;
     font-weight: 700 !important;
+  }
+
+  .glossary-category-badge,
+  .timeline-era-badge {
+    margin-left: 6pt !important;
   }
 
   .dossier-card {

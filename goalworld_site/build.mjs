@@ -728,9 +728,10 @@ function safeJsonForScript(obj) {
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/&/g, "\\u0026")
+    .replace(/'/g, "\\u0027")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
-  if (/[<>&\u2028\u2029]|<\/script|<!--|-->/i.test(escaped)) {
+  if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(escaped)) {
     throw new Error("safeJsonForScript: unescaped HTML or script-breaking sequence detected");
   }
   return escaped;
@@ -742,7 +743,9 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replace(/'/g, "&#39;")
+    .replace(/\u2028/g, "&#x2028;")
+    .replace(/\u2029/g, "&#x2029;");
 }
 
 const BOOK_FAQ_ORIGIN = "https://goalworld.fun";
@@ -1340,26 +1343,72 @@ function prerenderUniverse(body, canon, U) {
 }
 
 // ---- Bilingual Canon v7.1 Universe Glossary & Timeline (/universe & /es/universe) ----
-const UNIVERSE_GLOSSARY_ALLOWED_ERAS = new Set([
+const UNIVERSE_GLOSSARY_ERA_ORDER = [
   "pre-severing",
   "optimization",
   "fractured-code",
   "earths-new-song",
+];
+const UNIVERSE_GLOSSARY_ALLOWED_ERAS = new Set(UNIVERSE_GLOSSARY_ERA_ORDER);
+
+const UNIVERSE_GLOSSARY_FORBIDDEN_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "hasownproperty",
+  "tostring",
+  "tolocalestring",
+  "valueof",
+  "isprototypeof",
+  "propertyisenumerable",
+  "__definegetter__",
+  "__definesetter__",
+  "__lookupgetter__",
+  "__lookupsetter__",
 ]);
 
+function isForbiddenGlossaryKey(key) {
+  if (typeof key !== "string" || !key) return true;
+  const lower = key.toLowerCase();
+  return BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(key) || UNIVERSE_GLOSSARY_FORBIDDEN_KEYS.has(lower);
+}
+
 const UNIVERSE_GLOSSARY_ERA_LABELS = Object.assign(Object.create(null), {
-  "pre-severing": { en: "Era I · Deep Time", es: "Época I · Tiempo profundo" },
-  optimization: { en: "Era II · Optimization", es: "Época II · Optimización" },
-  "fractured-code": { en: "Era III · 2148 Book 1", es: "Época III · 2148 Libro 1" },
-  "earths-new-song": { en: "Era IV · Horizon", es: "Época IV · Horizonte" },
+  "pre-severing": Object.assign(Object.create(null), { en: "Era I · Deep Time", es: "Época I · Tiempo profundo" }),
+  optimization: Object.assign(Object.create(null), { en: "Era II · Optimization", es: "Época II · Optimización" }),
+  "fractured-code": Object.assign(Object.create(null), { en: "Era III · 2148 Book 1", es: "Época III · 2148 Libro 1" }),
+  "earths-new-song": Object.assign(Object.create(null), { en: "Era IV · Horizon", es: "Época IV · Horizonte" }),
 });
+
+const UNIVERSE_GLOSSARY_HTML_SYNTAX_RE = /<\/?script\b|<!--|-->|javascript:|on[a-z]+\s*=/i;
 
 const UNIVERSE_GLOSSARY_EXTRA_FORBIDDEN_RULES = [
   { code: "spoiler-reconfigured-renaissance", re: /Reconfigured\s+Renaissance\s+Protocol/i },
   { code: "spoiler-first-invitation", re: /\bFirst\s+Invitation\b|\bPrimera\s+Invitacion\b/i },
-  { code: "canon-sibling-word", re: /\b(?:sisters?|siblings?|hermanas?|hermanos?|hermanitas?|hermanastr[oa]s?)\b/i },
+  {
+    code: "canon-sibling-word",
+    re: /\b(?:sisters?|stepsisters?|halfsisters?|siblings?|hermanas?|hermanos?|hermanit[oa]s?|hermanastr[oa]s?|medios?\s+herman[oa]s?)\b/i,
+  },
+  { code: "canon-missing-epilogue", re: /\b(?:no|without(?:\s+an?)?|sin)\s+epilogu?e?o?\b/i },
+  { code: "canon-hundred-chapters", re: /\b[1-9]\d{2,}\s+(?:chapters?|capitulos?)\b/i },
   { code: "brand-hard-scifi", re: /\bhard\s+sci[-\s]?fi\b/i },
   { code: "brand-world-cup", re: /\bWorld\s+Cup\b/i },
+  {
+    code: "store-extended",
+    re: /\b(?:Google\s+Play|MercadoLibre|Apple\s+Store|Play\s+Store|Fnac|El\s+Corte\s+Ingles|Storytel|Scribd|Everand|Libro\.fm|BookDepository|Lulu\.com|Payhip|Shopify|Etsy|Walmart|Target)\b/i,
+  },
+  {
+    code: "date-exact-2027-extended",
+    re: /\b2027[.,\s]+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\b|\b(?:\d{1,2}\s+(?:de\s+)?)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic)\.?\s+(?:\d{1,2},?\s+)?(?:de(?:l)?\s+)?2027\b|\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)\s+\d{1,2},?\s+(?:de(?:l)?\s+)?2027\b|\b2027\.(?:0?[1-9]|1[0-2])(?:\.(?:0?[1-9]|[12]\d|3[01]))?\b|\b(?:0?[1-9]|[12]\d|3[01])\.(?:0?[1-9]|1[0-2])\.2027\b|\b(?:0?[1-9]|1[0-2])[-/.]2027\b|\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter\s+(?:of\s+)?2027\b|\b(?:primer|segundo|tercer|cuarto)\s+trimestre\s+(?:de(?:l)?\s+)?2027\b|\b(?:first|second|1st|2nd)\s+half\s+(?:of\s+)?2027\b|\b(?:primer|segundo)\s+semestre\s+(?:de(?:l)?\s+)?2027\b/i,
+  },
+  {
+    code: "policy-ai-voice-extended",
+    re: /\bAI[-\s]?generated\s+(?:voice|audio|narration|speech)\b|\bcloned\s+voice\b|\bvoz\s+(?:sintetica|artificial|clonada|generada\s+(?:por|con)\s+IA)\b|\b(?:doblaje|locucion)\s+(?:de|con|por)\s+IA\b|\b(?:Murf|PlayHT|HeyGen)\b/i,
+  },
+  {
+    code: "policy-investment-extended",
+    re: /\b(?:equity|securities|presale|ICO|IDO|IEO|passive\s+income|guaranteed\s+profit|ingresos\s+pasivos|ganancias\s+garantizadas|participacion\s+en\s+(?:ingresos|ganancias))\b/i,
+  },
 ];
 
 const UNIVERSE_GLOSSARY_SECTION_KEYS = [
@@ -1383,7 +1432,7 @@ function assertExactGlossaryObjectKeys(obj, expectedKeys, pathLabel) {
   }
   const expectedSet = new Set(expectedKeys);
   for (const key of Object.keys(obj)) {
-    if (BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(key)) {
+    if (isForbiddenGlossaryKey(key)) {
       throw new Error(`universe-glossary.json: ${pathLabel} contains forbidden prototype key "${key}"`);
     }
     if (BOOK_FAQ_VOLATILE_KEYS.has(key)) {
@@ -1418,6 +1467,9 @@ function assertSafeGlossaryText(text, fieldPath) {
       `universe-glossary.json: ${fieldPath} contains forbidden control, invisible, bidi, fullwidth, or homoglyph characters`
     );
   }
+  if (UNIVERSE_GLOSSARY_HTML_SYNTAX_RE.test(text)) {
+    throw new Error(`universe-glossary.json: ${fieldPath} contains forbidden script/HTML/event syntax`);
+  }
 }
 
 function assertUniverseGlossaryTextClean(text, fieldPath) {
@@ -1434,6 +1486,15 @@ function assertUniverseGlossaryTextClean(text, fieldPath) {
       throw new Error(`universe-glossary.json: ${fieldPath} violates Canon v7.1 policy [${code}] (${m[0]})`);
     }
   }
+  const strippedNegatedSynthetic = folded
+    .replace(/\b(?:zero|no|without)\s+synthetic\s+narrat(?:or|ion)\b/gi, "")
+    .replace(/\bsin\s+narracion\s+sintetica\b/gi, "");
+  const synthMatch = strippedNegatedSynthetic.match(/\bsynthetic\s+narrat(?:or|ion)\b|\bnarracion\s+sintetica\b/i);
+  if (synthMatch) {
+    throw new Error(
+      `universe-glossary.json: ${fieldPath} violates Canon v7.1 policy [policy-synthetic-narration] (${synthMatch[0]})`
+    );
+  }
 }
 
 function parseUniverseGlossaryJsonSafe(rawText) {
@@ -1441,13 +1502,13 @@ function parseUniverseGlossaryJsonSafe(rawText) {
     throw new Error("universe-glossary.json: source JSON must be a non-empty string");
   }
   return JSON.parse(rawText, (key, value) => {
-    if (key && BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(key)) {
+    if (key && isForbiddenGlossaryKey(key)) {
       throw new Error(`universe-glossary.json: forbidden prototype key "${key}"`);
     }
     if (value && typeof value === "object" && !Array.isArray(value)) {
       const safeObj = Object.create(null);
       for (const k of Object.keys(value)) {
-        if (BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(k)) {
+        if (isForbiddenGlossaryKey(k)) {
           throw new Error(`universe-glossary.json: forbidden prototype key "${k}"`);
         }
         safeObj[k] = value[k];
@@ -1531,6 +1592,9 @@ function assertUniverseGlossaryCanonCompliance(data) {
   if (!/\b(?:zero|no)\s+synthetic\s+narration\b/i.test(enBlob)) {
     throw new Error("universe-glossary.json: EN data must explicitly affirm zero synthetic narration");
   }
+  if (!/\bcaptions(?:[-\s]only)?\b/i.test(enBlob) || !/\bhuman\s+voice\b/i.test(enBlob)) {
+    throw new Error("universe-glossary.json: EN data must explicitly affirm captions-only and Nico's human voice policy");
+  }
 
   const requiredEsMarkers = [
     "15 capítulos + epílogo",
@@ -1567,6 +1631,9 @@ function assertUniverseGlossaryCanonCompliance(data) {
   if (!/\bsin\s+narraci[oó]n\s+sint[eé]tica\b/i.test(esBlob)) {
     throw new Error("universe-glossary.json: ES data must explicitly affirm sin narración sintética");
   }
+  if (!/\bsubt[ií]tulos\b/i.test(esBlob) || !/\bvoz\s+humana\b/i.test(esBlob)) {
+    throw new Error("universe-glossary.json: ES data must explicitly affirm subtítulos and voz humana policy");
+  }
 }
 
 function validateUniverseGlossaryData(rawData) {
@@ -1585,6 +1652,9 @@ function validateUniverseGlossaryData(rawData) {
   }
 
   assertExactGlossaryObjectKeys(rawData.section, ["en", "es"], "section");
+  if (JSON.stringify(Object.keys(rawData.section.en)) !== JSON.stringify(Object.keys(rawData.section.es))) {
+    throw new Error("universe-glossary.json: section.en and section.es key order parity mismatch");
+  }
   const normalizedSection = Object.create(null);
   for (const lang of ["en", "es"]) {
     const langSec = rawData.section[lang];
@@ -1621,14 +1691,14 @@ function validateUniverseGlossaryData(rawData) {
   }
   const seenCatIds = new Set();
   const normalizedCategories = [];
-  const categoryMap = Object.create(null);
+  const categoryMap = new Map();
   for (let i = 0; i < rawData.categories.length; i++) {
     const cat = rawData.categories[i];
     assertExactGlossaryObjectKeys(cat, ["id", "en", "es"], `categories[${i}]`);
     if (
       typeof cat.id !== "string" ||
       !BOOK_FAQ_ID_RE.test(cat.id) ||
-      BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(cat.id) ||
+      isForbiddenGlossaryKey(cat.id) ||
       BOOK_FAQ_VOLATILE_KEYS.has(cat.id)
     ) {
       throw new Error(`universe-glossary.json: categories[${i}].id invalid ("${cat.id}")`);
@@ -1644,7 +1714,7 @@ function validateUniverseGlossaryData(rawData) {
     }
     const normCat = Object.assign(Object.create(null), { id: cat.id, en: cat.en, es: cat.es });
     normalizedCategories.push(normCat);
-    categoryMap[cat.id] = normCat;
+    categoryMap.set(cat.id, normCat);
   }
   if (normalizedCategories[0].id !== "all") {
     throw new Error('universe-glossary.json: categories[0].id must be "all"');
@@ -1656,6 +1726,8 @@ function validateUniverseGlossaryData(rawData) {
     );
   }
   const seenGlossaryIds = new Set();
+  const seenTermsEn = new Set();
+  const seenTermsEs = new Set();
   const usedCategories = new Set();
   const normalizedGlossary = [];
   for (let i = 0; i < rawData.glossary.length; i++) {
@@ -1664,7 +1736,7 @@ function validateUniverseGlossaryData(rawData) {
     if (
       typeof entry.id !== "string" ||
       !BOOK_FAQ_ID_RE.test(entry.id) ||
-      BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(entry.id) ||
+      isForbiddenGlossaryKey(entry.id) ||
       BOOK_FAQ_VOLATILE_KEYS.has(entry.id)
     ) {
       throw new Error(`universe-glossary.json: glossary[${i}].id invalid ("${entry.id}")`);
@@ -1676,7 +1748,8 @@ function validateUniverseGlossaryData(rawData) {
     if (
       typeof entry.category !== "string" ||
       entry.category === "all" ||
-      !Object.hasOwn(categoryMap, entry.category)
+      isForbiddenGlossaryKey(entry.category) ||
+      !categoryMap.has(entry.category)
     ) {
       throw new Error(`universe-glossary.json: glossary[${i}] ("${entry.id}") references invalid category "${entry.category}"`);
     }
@@ -1698,6 +1771,16 @@ function validateUniverseGlossaryData(rawData) {
         canon_ref: blk.canon_ref,
       });
     }
+    if (JSON.stringify(Object.keys(entry.en)) !== JSON.stringify(Object.keys(entry.es))) {
+      throw new Error(`universe-glossary.json: glossary[${i}] ("${entry.id}") EN/ES field key order mismatch`);
+    }
+    const enTermKey = normEntry.en.term.toLowerCase();
+    const esTermKey = normEntry.es.term.toLowerCase();
+    if (seenTermsEn.has(enTermKey) || seenTermsEs.has(esTermKey)) {
+      throw new Error(`universe-glossary.json: duplicate localized glossary term at "${entry.id}"`);
+    }
+    seenTermsEn.add(enTermKey);
+    seenTermsEs.add(esTermKey);
     if (normEntry.en.summary === normEntry.es.summary) {
       throw new Error(`universe-glossary.json: glossary[${i}] ("${entry.id}") has identical EN/ES summary`);
     }
@@ -1718,6 +1801,10 @@ function validateUniverseGlossaryData(rawData) {
     );
   }
   const seenTimelineIds = new Set();
+  const seenTitlesEn = new Set();
+  const seenTitlesEs = new Set();
+  const seenEras = new Set();
+  let lastEraIdx = -1;
   const normalizedTimeline = [];
   for (let i = 0; i < rawData.timeline.length; i++) {
     const step = rawData.timeline[i];
@@ -1725,7 +1812,7 @@ function validateUniverseGlossaryData(rawData) {
     if (
       typeof step.id !== "string" ||
       !BOOK_FAQ_ID_RE.test(step.id) ||
-      BOOK_FAQ_FORBIDDEN_PROTO_KEYS.has(step.id) ||
+      isForbiddenGlossaryKey(step.id) ||
       BOOK_FAQ_VOLATILE_KEYS.has(step.id)
     ) {
       throw new Error(`universe-glossary.json: timeline[${i}].id invalid ("${step.id}")`);
@@ -1734,9 +1821,17 @@ function validateUniverseGlossaryData(rawData) {
       throw new Error(`universe-glossary.json: duplicate timeline id "${step.id}"`);
     }
     seenTimelineIds.add(step.id);
-    if (typeof step.era !== "string" || !UNIVERSE_GLOSSARY_ALLOWED_ERAS.has(step.era)) {
+    if (typeof step.era !== "string" || isForbiddenGlossaryKey(step.era) || !UNIVERSE_GLOSSARY_ALLOWED_ERAS.has(step.era)) {
       throw new Error(`universe-glossary.json: timeline[${i}] ("${step.id}") has invalid era "${step.era}"`);
     }
+    const eraIdx = UNIVERSE_GLOSSARY_ERA_ORDER.indexOf(step.era);
+    if (eraIdx < lastEraIdx) {
+      throw new Error(
+        `universe-glossary.json: timeline[${i}] ("${step.id}") era "${step.era}" is out of chronological order`
+      );
+    }
+    lastEraIdx = eraIdx;
+    seenEras.add(step.era);
 
     const normStep = Object.assign(Object.create(null), {
       id: step.id,
@@ -1754,6 +1849,16 @@ function validateUniverseGlossaryData(rawData) {
         detail: blk.detail,
       });
     }
+    if (JSON.stringify(Object.keys(step.en)) !== JSON.stringify(Object.keys(step.es))) {
+      throw new Error(`universe-glossary.json: timeline[${i}] ("${step.id}") EN/ES field key order mismatch`);
+    }
+    const enTitleKey = normStep.en.title.toLowerCase();
+    const esTitleKey = normStep.es.title.toLowerCase();
+    if (seenTitlesEn.has(enTitleKey) || seenTitlesEs.has(esTitleKey)) {
+      throw new Error(`universe-glossary.json: duplicate localized timeline title at "${step.id}"`);
+    }
+    seenTitlesEn.add(enTitleKey);
+    seenTitlesEs.add(esTitleKey);
     if (normStep.en.title === normStep.es.title) {
       throw new Error(`universe-glossary.json: timeline[${i}] ("${step.id}") has identical EN/ES title`);
     }
@@ -1761,6 +1866,11 @@ function validateUniverseGlossaryData(rawData) {
       throw new Error(`universe-glossary.json: timeline[${i}] ("${step.id}") has identical EN/ES detail`);
     }
     normalizedTimeline.push(normStep);
+  }
+  for (const requiredEra of UNIVERSE_GLOSSARY_ERA_ORDER) {
+    if (!seenEras.has(requiredEra)) {
+      throw new Error(`universe-glossary.json: timeline missing canonical era "${requiredEra}"`);
+    }
   }
 
   const normalized = Object.assign(Object.create(null), {
@@ -1800,25 +1910,114 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     typeof data !== "object" ||
     !data.section ||
     !Object.hasOwn(data.section, lang) ||
+    !data.section[lang] ||
+    typeof data.section[lang] !== "object" ||
     !Array.isArray(data.categories) ||
+    data.categories.length < 2 ||
     !Array.isArray(data.glossary) ||
-    !Array.isArray(data.timeline)
+    !data.glossary.length ||
+    !Array.isArray(data.timeline) ||
+    !data.timeline.length
   ) {
     throw new Error(`renderUniverseGlossaryTimelineSection: malformed data for lang "${lang}"`);
   }
 
   const sec = data.section[lang];
-  const totalCount = data.glossary.length;
-  const catLabelById = Object.create(null);
-  const catCountById = Object.create(null);
-  for (const cat of data.categories) {
-    catLabelById[cat.id] = cat[lang];
-    catCountById[cat.id] = 0;
+  for (const secKey of UNIVERSE_GLOSSARY_SECTION_KEYS) {
+    if (!Object.hasOwn(sec, secKey) || typeof sec[secKey] !== "string" || !sec[secKey].trim()) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: missing/empty section.${lang}.${secKey}`);
+    }
   }
-  catCountById.all = totalCount;
-  for (const entry of data.glossary) {
-    if (Object.hasOwn(catCountById, entry.category)) {
-      catCountById[entry.category] += 1;
+
+  const totalCount = data.glossary.length;
+  const catLabelById = new Map();
+  const catCountById = new Map();
+  for (let i = 0; i < data.categories.length; i++) {
+    const cat = data.categories[i];
+    if (
+      !cat ||
+      typeof cat !== "object" ||
+      typeof cat.id !== "string" ||
+      !BOOK_FAQ_ID_RE.test(cat.id) ||
+      isForbiddenGlossaryKey(cat.id)
+    ) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: invalid category id at index ${i}`);
+    }
+    if (catLabelById.has(cat.id)) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: duplicate category id "${cat.id}"`);
+    }
+    if (!Object.hasOwn(cat, lang) || typeof cat[lang] !== "string" || !cat[lang].trim()) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: missing/empty label for category "${cat.id}" (${lang})`);
+    }
+    catLabelById.set(cat.id, cat[lang]);
+    catCountById.set(cat.id, 0);
+  }
+  if (data.categories[0].id !== "all") {
+    throw new Error('renderUniverseGlossaryTimelineSection: categories[0].id must be "all"');
+  }
+  catCountById.set("all", totalCount);
+
+  const seenGlossaryIds = new Set();
+  for (let i = 0; i < data.glossary.length; i++) {
+    const entry = data.glossary[i];
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.id !== "string" ||
+      !BOOK_FAQ_ID_RE.test(entry.id) ||
+      isForbiddenGlossaryKey(entry.id)
+    ) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: invalid glossary id at index ${i}`);
+    }
+    if (seenGlossaryIds.has(entry.id)) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: duplicate glossary id "${entry.id}"`);
+    }
+    seenGlossaryIds.add(entry.id);
+    if (
+      typeof entry.category !== "string" ||
+      entry.category === "all" ||
+      isForbiddenGlossaryKey(entry.category) ||
+      !catCountById.has(entry.category)
+    ) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: invalid category "${entry.category}" on "${entry.id}"`);
+    }
+    if (!Object.hasOwn(entry, lang) || !entry[lang] || typeof entry[lang] !== "object") {
+      throw new Error(`renderUniverseGlossaryTimelineSection: missing "${lang}" entry for "${entry.id}"`);
+    }
+    for (const f of ["term", "summary", "canon_ref"]) {
+      if (!Object.hasOwn(entry[lang], f) || typeof entry[lang][f] !== "string" || !entry[lang][f].trim()) {
+        throw new Error(`renderUniverseGlossaryTimelineSection: missing/empty ${lang}.${f} on "${entry.id}"`);
+      }
+    }
+    catCountById.set(entry.category, (catCountById.get(entry.category) || 0) + 1);
+  }
+
+  const seenTimelineIds = new Set();
+  for (let i = 0; i < data.timeline.length; i++) {
+    const step = data.timeline[i];
+    if (
+      !step ||
+      typeof step !== "object" ||
+      typeof step.id !== "string" ||
+      !BOOK_FAQ_ID_RE.test(step.id) ||
+      isForbiddenGlossaryKey(step.id)
+    ) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: invalid timeline id at index ${i}`);
+    }
+    if (seenTimelineIds.has(step.id)) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: duplicate timeline id "${step.id}"`);
+    }
+    seenTimelineIds.add(step.id);
+    if (typeof step.era !== "string" || isForbiddenGlossaryKey(step.era) || !UNIVERSE_GLOSSARY_ALLOWED_ERAS.has(step.era)) {
+      throw new Error(`renderUniverseGlossaryTimelineSection: invalid era "${step.era}" on "${step.id}"`);
+    }
+    if (!Object.hasOwn(step, lang) || !step[lang] || typeof step[lang] !== "object") {
+      throw new Error(`renderUniverseGlossaryTimelineSection: missing "${lang}" step for "${step.id}"`);
+    }
+    for (const f of ["period", "title", "detail"]) {
+      if (!Object.hasOwn(step[lang], f) || typeof step[lang][f] !== "string" || !step[lang][f].trim()) {
+        throw new Error(`renderUniverseGlossaryTimelineSection: missing/empty ${lang}.${f} on "${step.id}"`);
+      }
     }
   }
 
@@ -1829,7 +2028,7 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
       const isAll = idx === 0 && cat.id === "all";
       const activeCls = isAll ? " is-active" : "";
       const pressed = isAll ? "true" : "false";
-      const count = catCountById[cat.id] || 0;
+      const count = catCountById.get(cat.id) || 0;
       return [
         `            <button type="button" class="glossary-filter-btn${activeCls}" data-glossary-filter="${escId}" data-glossary-filter-label="${escLabel}" aria-pressed="${pressed}" aria-controls="canon-glossary-list">`,
         `              ${escLabel} <span class="glossary-filter-count" aria-hidden="true">${count}</span>`,
@@ -1843,7 +2042,7 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     .map((entry) => {
       const escId = escapeHtml(entry.id);
       const escCat = escapeHtml(entry.category);
-      const catLabel = Object.hasOwn(catLabelById, entry.category) ? catLabelById[entry.category] : entry.category;
+      const catLabel = catLabelById.get(entry.category) || entry.category;
       const item = entry[lang];
       return [
         `          <div class="glossary-entry" id="glossary-${escId}" data-glossary-id="${escId}" data-glossary-category="${escCat}">`,
@@ -1879,9 +2078,10 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     })
     .join("\n");
 
-  const initialCountText = sec.countTemplate
-    .replace(/\{visible\}/g, String(totalCount))
-    .replace(/\{total\}/g, String(totalCount));
+  const initialCountRaw = sec.countTemplate
+    .replace(/\{visible\}/g, () => String(totalCount))
+    .replace(/\{total\}/g, () => String(totalCount));
+  const initialCountText = /\.$/.test(initialCountRaw) ? initialCountRaw : `${initialCountRaw}.`;
   const bandClass = options.band ? " band" : "";
 
   return [
@@ -1893,7 +2093,7 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     `      <p class="lead">${escapeGlossaryHtml(sec.lead, lang)}</p>`,
     `    </div>`,
     `    <div class="glossary-timeline-layout">`,
-    `      <div class="glossary-panel" aria-labelledby="canon-glossary-heading">`,
+    `      <div class="glossary-panel" role="region" aria-labelledby="canon-glossary-heading">`,
     `        <div class="glossary-panel-head">`,
     `          <h3 id="canon-glossary-heading">${escapeGlossaryHtml(sec.glossaryHeading, lang)}</h3>`,
     `          <p class="muted">${escapeGlossaryHtml(sec.glossaryLead, lang)}</p>`,
@@ -1903,14 +2103,14 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     `          <div class="glossary-filter-bar" role="group" aria-labelledby="glossary-filter-label" data-glossary-filter-bar>`,
     filterButtonsHtml,
     `          </div>`,
-    `          <p class="glossary-status" role="status" aria-live="polite" aria-atomic="true" data-glossary-count>${escapeHtml(initialCountText)}.</p>`,
+    `          <p class="glossary-status" role="status" aria-live="polite" aria-atomic="true" data-glossary-count>${escapeHtml(initialCountText)}</p>`,
     `        </div>`,
     `        <dl class="glossary-list" id="canon-glossary-list" data-glossary-list>`,
     glossaryEntriesHtml,
     `        </dl>`,
     `        <p class="glossary-empty card" data-glossary-empty hidden>${escapeHtml(sec.emptyMessage)}</p>`,
     `      </div>`,
-    `      <div class="timeline-panel" aria-labelledby="canon-timeline-heading">`,
+    `      <div class="timeline-panel" role="region" aria-labelledby="canon-timeline-heading">`,
     `        <div class="timeline-panel-head">`,
     `          <h3 id="canon-timeline-heading">${escapeGlossaryHtml(sec.timelineHeading, lang)}</h3>`,
     `          <p class="muted">${escapeGlossaryHtml(sec.timelineLead, lang)}</p>`,
@@ -1926,6 +2126,91 @@ function renderUniverseGlossaryTimelineSection(data, lang, options = {}) {
     `  </div>`,
     `</section>`,
   ].join("\n");
+}
+
+function extractUniverseGlossaryTimeline(html) {
+  const secMatches = [
+    ...String(html).matchAll(/<section\b[^>]*\bid="canon-glossary-timeline"[^>]*>([\s\S]*?)<\/section>/g),
+  ];
+  if (secMatches.length !== 1) {
+    throw new Error(
+      `extractUniverseGlossaryTimeline: expected exactly 1 <section id="canon-glossary-timeline"> (found ${secMatches.length})`
+    );
+  }
+  const sectionHtml = secMatches[0][1];
+  if (/<script\b/i.test(sectionHtml)) {
+    throw new Error("extractUniverseGlossaryTimeline: inline <script> tag forbidden inside glossary/timeline section");
+  }
+  if (/\son[a-z]+\s*=/i.test(sectionHtml)) {
+    throw new Error("extractUniverseGlossaryTimeline: inline event handler attribute forbidden inside glossary/timeline section");
+  }
+
+  const filterButtons = [];
+  const btnRe = /<button\b([^>]*data-glossary-filter="([^"]+)"[^>]*)>([\s\S]*?)<\/button>/g;
+  let bm;
+  while ((bm = btnRe.exec(sectionHtml))) {
+    const attrs = bm[1];
+    const filterId = bm[2];
+    const countMatch = bm[3].match(/<span\s+class="glossary-filter-count"[^>]*>(\d+)<\/span>/);
+    if (!BOOK_FAQ_ID_RE.test(filterId) || isForbiddenGlossaryKey(filterId)) {
+      throw new Error(`extractUniverseGlossaryTimeline: invalid filter button id "${filterId}"`);
+    }
+    if (!/\btype="button"/.test(attrs) || !/\baria-controls="canon-glossary-list"/.test(attrs)) {
+      throw new Error(`extractUniverseGlossaryTimeline: filter button "${filterId}" missing type="button" or aria-controls`);
+    }
+    filterButtons.push({
+      id: filterId,
+      pressed: (attrs.match(/\baria-pressed="([^"]+)"/) || [])[1] || "",
+      count: countMatch ? Number(countMatch[1]) : -1,
+    });
+  }
+
+  const glossaryEntries = [];
+  const entryRe = /<div\b([^>]*data-glossary-id="([^"]+)"[^>]*)>/g;
+  let em;
+  while ((em = entryRe.exec(sectionHtml))) {
+    const attrs = em[1];
+    const gid = em[2];
+    const domId = (attrs.match(/\bid="([^"]+)"/) || [])[1] || "";
+    const cat = (attrs.match(/\bdata-glossary-category="([^"]+)"/) || [])[1] || "";
+    if (!BOOK_FAQ_ID_RE.test(gid) || isForbiddenGlossaryKey(gid) || domId !== `glossary-${gid}`) {
+      throw new Error(`extractUniverseGlossaryTimeline: glossary DOM id mismatch (id="${domId}", data-glossary-id="${gid}")`);
+    }
+    if (!BOOK_FAQ_ID_RE.test(cat) || isForbiddenGlossaryKey(cat)) {
+      throw new Error(`extractUniverseGlossaryTimeline: invalid data-glossary-category "${cat}" on "${gid}"`);
+    }
+    if (/\bhidden(?:\s|=|$)/i.test(attrs)) {
+      throw new Error(`extractUniverseGlossaryTimeline: glossary entry "${gid}" must not be hidden in static HTML`);
+    }
+    glossaryEntries.push({ id: gid, category: cat });
+  }
+
+  const timelineItems = [];
+  const tlRe = /<li\b([^>]*data-timeline-id="([^"]+)"[^>]*)>/g;
+  let tm;
+  while ((tm = tlRe.exec(sectionHtml))) {
+    const attrs = tm[1];
+    const tid = tm[2];
+    const domId = (attrs.match(/\bid="([^"]+)"/) || [])[1] || "";
+    const era = (attrs.match(/\bdata-timeline-era="([^"]+)"/) || [])[1] || "";
+    if (!BOOK_FAQ_ID_RE.test(tid) || isForbiddenGlossaryKey(tid) || domId !== `timeline-${tid}`) {
+      throw new Error(`extractUniverseGlossaryTimeline: timeline DOM id mismatch (id="${domId}", data-timeline-id="${tid}")`);
+    }
+    if (!UNIVERSE_GLOSSARY_ALLOWED_ERAS.has(era)) {
+      throw new Error(`extractUniverseGlossaryTimeline: invalid data-timeline-era "${era}" on "${tid}"`);
+    }
+    if (/\bhidden(?:\s|=|$)/i.test(attrs)) {
+      throw new Error(`extractUniverseGlossaryTimeline: timeline item "${tid}" must not be hidden in static HTML`);
+    }
+    timelineItems.push({ id: tid, era });
+  }
+
+  return {
+    filterButtons,
+    glossaryEntries,
+    timelineItems,
+    plainText: plainText(sectionHtml),
+  };
 }
 
 function prerenderUniverseGlossaryTimeline(body, data, lang, slug) {
@@ -2563,6 +2848,13 @@ function build() {
       ) {
         throw new Error(`es/universe.html missing Canon v7.1 Glossary & Timeline markup or script`);
       }
+      for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
+        if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+          throw new Error(`es/universe.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
+        }
+      }
+      const esExtractedGlossary = extractUniverseGlossaryTimeline(html);
+      assertUniverseGlossaryTextClean(esExtractedGlossary.plainText, "dist/es/universe.html:#canon-glossary-timeline");
     }
     if (f === "universe.html") {
       if (!/<html\s+lang="en"/.test(html)) throw new Error(`universe.html missing <html lang="en">`);
@@ -2591,6 +2883,22 @@ function build() {
       ) {
         throw new Error(`universe.html missing Canon v7.1 Glossary & Timeline markup or script`);
       }
+      for (let bIdx = 0; bIdx < ldBlocks.length; bIdx++) {
+        if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(ldBlocks[bIdx][1])) {
+          throw new Error(`universe.html JSON-LD block #${bIdx} contains unescaped HTML/script-breaking characters`);
+        }
+      }
+      const bootBlocks = [
+        ...html.matchAll(/<script\s+type="application\/json"\s+id="universe-canon-bootstrap">([\s\S]*?)<\/script>/g),
+      ];
+      if (bootBlocks.length !== 1) {
+        throw new Error(`universe.html expected exactly 1 #universe-canon-bootstrap JSON block (found ${bootBlocks.length})`);
+      }
+      if (/[<>&'\u2028\u2029]|<\/script|<!--|-->/i.test(bootBlocks[0][1])) {
+        throw new Error("universe.html #universe-canon-bootstrap contains unescaped HTML/script-breaking characters");
+      }
+      const enExtractedGlossary = extractUniverseGlossaryTimeline(html);
+      assertUniverseGlossaryTextClean(enExtractedGlossary.plainText, "dist/universe.html:#canon-glossary-timeline");
     }
     if (f === "index.html") {
       for (const t of ["Organization", "WebSite"]) {
@@ -2630,37 +2938,40 @@ function build() {
         `Canon Explorer entity parity drift: EN=${JSON.stringify(enEntities)} vs ES=${JSON.stringify(esEntities)}`
       );
     }
-    const srcCatIds = universeGlossary.categories.map((c) => c.id);
-    const enCatIds = extractAttr(enUniHtml, "data-glossary-filter");
-    const esCatIds = extractAttr(esUniHtml, "data-glossary-filter");
+    const enGlossParsed = extractUniverseGlossaryTimeline(enUniHtml);
+    const esGlossParsed = extractUniverseGlossaryTimeline(esUniHtml);
+    const srcCatSig = universeGlossary.categories.map((c, idx) => ({
+      id: c.id,
+      pressed: idx === 0 ? "true" : "false",
+      count:
+        c.id === "all"
+          ? universeGlossary.glossary.length
+          : universeGlossary.glossary.filter((g) => g.category === c.id).length,
+    }));
     if (
-      JSON.stringify(enCatIds) !== JSON.stringify(srcCatIds) ||
-      JSON.stringify(esCatIds) !== JSON.stringify(srcCatIds)
+      JSON.stringify(enGlossParsed.filterButtons) !== JSON.stringify(srcCatSig) ||
+      JSON.stringify(esGlossParsed.filterButtons) !== JSON.stringify(srcCatSig)
     ) {
       throw new Error(
-        `Universe Glossary category parity drift: EN=${JSON.stringify(enCatIds)} vs ES=${JSON.stringify(esCatIds)} vs JSON=${JSON.stringify(srcCatIds)}`
+        `Universe Glossary category/count parity drift: EN=${JSON.stringify(enGlossParsed.filterButtons)} vs ES=${JSON.stringify(esGlossParsed.filterButtons)} vs JSON=${JSON.stringify(srcCatSig)}`
       );
     }
-    const srcGlossIds = universeGlossary.glossary.map((g) => g.id);
-    const enGlossIds = extractAttr(enUniHtml, "data-glossary-id");
-    const esGlossIds = extractAttr(esUniHtml, "data-glossary-id");
+    const srcGlossSig = universeGlossary.glossary.map((g) => ({ id: g.id, category: g.category }));
     if (
-      JSON.stringify(enGlossIds) !== JSON.stringify(srcGlossIds) ||
-      JSON.stringify(esGlossIds) !== JSON.stringify(srcGlossIds)
+      JSON.stringify(enGlossParsed.glossaryEntries) !== JSON.stringify(srcGlossSig) ||
+      JSON.stringify(esGlossParsed.glossaryEntries) !== JSON.stringify(srcGlossSig)
     ) {
       throw new Error(
-        `Universe Glossary item parity drift: EN=${JSON.stringify(enGlossIds)} vs ES=${JSON.stringify(esGlossIds)} vs JSON=${JSON.stringify(srcGlossIds)}`
+        `Universe Glossary item/category parity drift: EN=${JSON.stringify(enGlossParsed.glossaryEntries)} vs ES=${JSON.stringify(esGlossParsed.glossaryEntries)} vs JSON=${JSON.stringify(srcGlossSig)}`
       );
     }
-    const srcTimelineIds = universeGlossary.timeline.map((t) => t.id);
-    const enTimelineIds = extractAttr(enUniHtml, "data-timeline-id");
-    const esTimelineIds = extractAttr(esUniHtml, "data-timeline-id");
+    const srcTimelineSig = universeGlossary.timeline.map((t) => ({ id: t.id, era: t.era }));
     if (
-      JSON.stringify(enTimelineIds) !== JSON.stringify(srcTimelineIds) ||
-      JSON.stringify(esTimelineIds) !== JSON.stringify(srcTimelineIds)
+      JSON.stringify(enGlossParsed.timelineItems) !== JSON.stringify(srcTimelineSig) ||
+      JSON.stringify(esGlossParsed.timelineItems) !== JSON.stringify(srcTimelineSig)
     ) {
       throw new Error(
-        `Universe Timeline item parity drift: EN=${JSON.stringify(enTimelineIds)} vs ES=${JSON.stringify(esTimelineIds)} vs JSON=${JSON.stringify(srcTimelineIds)}`
+        `Universe Timeline item/era parity drift: EN=${JSON.stringify(enGlossParsed.timelineItems)} vs ES=${JSON.stringify(esGlossParsed.timelineItems)} vs JSON=${JSON.stringify(srcTimelineSig)}`
       );
     }
   }

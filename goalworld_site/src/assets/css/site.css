@@ -4460,7 +4460,7 @@ a.lang-pill:hover {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0.45rem 0.95rem;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -4543,9 +4543,19 @@ a.lang-pill:hover {
   transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
 }
 
+.glossary-entry[hidden] {
+  display: none;
+}
+
 .glossary-entry:hover {
   border-color: rgba(229, 169, 60, 0.52);
   transform: translateY(-2px);
+}
+
+.glossary-entry:target,
+.timeline-milestone:target {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px rgba(229, 169, 60, 0.35);
 }
 
 .glossary-entry[data-glossary-category="characters"] {
@@ -4629,7 +4639,7 @@ a.lang-pill:hover {
   font-family: var(--mono);
   font-size: 0.74rem;
   letter-spacing: 0.04em;
-  color: var(--faint);
+  color: rgba(240, 240, 245, 0.72);
 }
 
 .glossary-ref-label {
@@ -4641,6 +4651,10 @@ a.lang-pill:hover {
   margin-top: 1rem;
   text-align: center;
   color: var(--muted);
+}
+
+.glossary-empty[hidden] {
+  display: none;
 }
 
 /* Chronological Universe Timeline (<ol class="universe-timeline">) */
@@ -4752,7 +4766,7 @@ a.lang-pill:hover {
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--faint);
+  color: rgba(240, 240, 245, 0.72);
 }
 
 .timeline-title {
@@ -4818,10 +4832,20 @@ a.lang-pill:hover {
 @media (forced-colors: active) {
   .glossary-entry,
   .timeline-milestone,
-  .glossary-filter-btn {
+  .glossary-filter-btn,
+  .glossary-category-badge,
+  .timeline-period {
     border: 1px solid CanvasText;
   }
-  .glossary-filter-btn:focus-visible {
+  .glossary-filter-btn[aria-pressed="true"],
+  .glossary-filter-btn.is-active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .glossary-filter-btn:focus-visible,
+  .glossary-entry:target,
+  .timeline-milestone:target {
     outline: 3px solid Highlight;
     outline-offset: 3px;
   }

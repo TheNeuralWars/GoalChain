@@ -898,6 +898,455 @@ class TestUniverseGlossaryAndTimeline(unittest.TestCase):
         ):
             self.assertIn(marker, print_css, f"print-dossier.css missing required print rule: {marker!r}")
 
+    def test_07_xss_html_and_embedded_json_script_escaping_hardening(self) -> None:
+        """Regression tests for strict HTML, attribute, U+2028/U+2029, and embedded JSON/JSON-LD escaping."""
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+
+        # 1. Verify built dist/universe.html & dist/es/universe.html JSON-LD & bootstrap JSON blocks
+        script_json_re = re.compile(
+            r'<script\s+type="(application/ld\+json|application/json)"[^>]*>([\s\S]*?)</script>',
+            re.IGNORECASE,
+        )
+        for rel_label, raw_html, min_blocks in (
+            ("dist/universe.html", self.en_html, 2),
+            ("dist/es/universe.html", self.es_html, 1),
+        ):
+            blocks = script_json_re.findall(raw_html)
+            self.assertGreaterEqual(len(blocks), min_blocks, f"{rel_label}: expected >= {min_blocks} embedded JSON blocks")
+            for idx, (stype, payload) in enumerate(blocks):
+                self.assertNotRegex(
+                    payload,
+                    re.compile(r"[<>&'\u2028\u2029]|</script|<!--|-->", re.IGNORECASE),
+                    f"{rel_label} {stype} block #{idx} leaked unescaped HTML/script-breaking chars",
+                )
+                parsed = json.loads(payload)
+                self.assertIsInstance(parsed, dict)
+
+        # 2. Verify build.mjs escaping helpers neutralize every XSS/script/comment/line-separator payload
+        node_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("// ---- JSON-LD structured data");
+        assert.ok(start > 0 && end > start);
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", helperCode + `
+          return {{
+            safeJsonForScript,
+            escapeHtml,
+            escapeGlossaryHtml,
+            validateUniverseGlossaryData,
+            renderUniverseGlossaryTimelineSection,
+          }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl);
+
+        const hostile = '</ScRiPt><!--comment--><script>alert("xss")</script><img src=x onerror=alert(1)>&\\'\\u2028\\u2029';
+        const escHtml = H.escapeHtml(hostile);
+        for (const ch of ["<", ">", '"', "'", "\\u2028", "\\u2029"]) {{
+          assert.ok(!escHtml.includes(ch), "escapeHtml leaked raw char: " + JSON.stringify(ch));
+        }}
+        assert.ok(escHtml.includes("&lt;/ScRiPt&gt;&lt;!--comment--&gt;"));
+        assert.ok(escHtml.includes("&#x2028;&#x2029;"));
+
+        // ES Made with AI wrapping happens strictly AFTER HTML escaping
+        const esWrapped = H.escapeGlossaryHtml(hostile + " Made with AI", "es");
+        assert.ok(esWrapped.includes('<span lang="en">Made with AI</span>'));
+        assert.ok(!esWrapped.includes("<script>alert"));
+        assert.ok(!esWrapped.includes("<img src=x"));
+
+        // safeJsonForScript neutralizes <, >, &, ', </script>, <!--, -->, U+2028, U+2029 and round-trips
+        const escJson = H.safeJsonForScript({{ payload: hostile }});
+        assert.ok(!/[<>&'\\u2028\\u2029]|<\\/script|<!--|-->/i.test(escJson));
+        assert.equal(JSON.parse(escJson).payload, hostile);
+
+        // renderUniverseGlossaryTimelineSection strictly escapes hostile strings in EN & ES text + attrs
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+        const fakeData = cloneValid();
+        fakeData.section.en.heading = hostile;
+        fakeData.section.en.filterLabel = hostile;
+        fakeData.categories[1].en = hostile;
+        fakeData.glossary[0].en.term = hostile;
+        fakeData.glossary[0].en.summary = hostile;
+        fakeData.glossary[0].en.canon_ref = hostile;
+        fakeData.timeline[0].en.period = hostile;
+        fakeData.timeline[0].en.title = hostile;
+        fakeData.timeline[0].en.detail = hostile;
+        const renderedEn = H.renderUniverseGlossaryTimelineSection(fakeData, "en");
+        assert.ok(!renderedEn.includes("<script>alert"));
+        assert.ok(!renderedEn.includes("<img src=x"));
+        assert.ok(!renderedEn.includes("<!--comment-->"));
+        assert.ok(!renderedEn.includes("\\u2028") && !renderedEn.includes("\\u2029"));
+
+        // validateUniverseGlossaryData fails closed on raw script/HTML/comment/handler tokens in JSON
+        for (const bad of ["<script>x</script>", "</script>", "<!-- hi -->", "javascript:alert(1)", "x onerror=alert(1)"]) {{
+          const m = cloneValid();
+          m.glossary[0].en.summary += " " + bad;
+          assert.throws(() => H.validateUniverseGlossaryData(m), "Failed to reject hostile markup: " + bad);
+        }}
+        console.log("XSS_ESCAPING_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", node_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"XSS hardening probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("XSS_ESCAPING_HARDENING_OK", proc.stdout)
+
+    def test_08_prototype_pollution_and_url_filter_fallback_hardening(self) -> None:
+        """Regression tests for Object.prototype key blocking & safe URL/filter fallback in build.mjs & JS."""
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+
+        node_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const mod = require({self.src_js_path!r});
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("// ---- JSON-LD structured data");
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", helperCode + `
+          return {{
+            parseUniverseGlossaryJsonSafe,
+            validateUniverseGlossaryData,
+            renderUniverseGlossaryTimelineSection,
+          }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl);
+
+        const dangerousKeys = [
+          "__proto__",
+          "constructor",
+          "prototype",
+          "hasOwnProperty",
+          "hasownproperty",
+          "toString",
+          "tostring",
+          "toLocaleString",
+          "valueOf",
+          "valueof",
+          "isPrototypeOf",
+          "propertyIsEnumerable",
+          "__defineGetter__",
+          "__defineSetter__",
+          "__lookupGetter__",
+          "__lookupSetter__",
+        ];
+
+        // 1. build.mjs parser, validator & renderer reject every dangerous key
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+        for (const key of dangerousKeys) {{
+          assert.throws(() => H.parseUniverseGlossaryJsonSafe(JSON.stringify({{ [key]: 1 }})), /prototype/i);
+
+          const badCat = cloneValid();
+          badCat.categories[1].id = key;
+          assert.throws(() => H.validateUniverseGlossaryData(badCat), "validator allowed cat.id=" + key);
+          assert.throws(() => H.renderUniverseGlossaryTimelineSection(badCat, "en"), "renderer allowed cat.id=" + key);
+
+          const badEntry = cloneValid();
+          badEntry.glossary[0].id = key;
+          assert.throws(() => H.validateUniverseGlossaryData(badEntry), "validator allowed glossary.id=" + key);
+          assert.throws(() => H.renderUniverseGlossaryTimelineSection(badEntry, "en"), "renderer allowed glossary.id=" + key);
+
+          const badStep = cloneValid();
+          badStep.timeline[0].id = key;
+          assert.throws(() => H.validateUniverseGlossaryData(badStep), "validator allowed timeline.id=" + key);
+          assert.throws(() => H.renderUniverseGlossaryTimelineSection(badStep, "en"), "renderer allowed timeline.id=" + key);
+        }}
+        assert.equal(({{}}).pwn, undefined);
+
+        // 2. universe-glossary.js key guard rejects every dangerous key, non-string, and oversized input
+        for (const key of dangerousKeys) {{
+          assert.equal(mod.isSafeCategoryKey(key), false, "isSafeCategoryKey accepted: " + key);
+          assert.equal(mod.normalizeCategory(key), "all");
+        }}
+        for (const bad of [null, undefined, 123, {{}}, [], "", "   ", "a".repeat(200), "bad key", "../etc", "<script>"]) {{
+          assert.equal(mod.isSafeCategoryKey(bad), false);
+          assert.equal(mod.normalizeCategory(bad), "all");
+        }}
+
+        // 3. URL query & hash filter parsing + runtime mount fallback
+        const allowed = new Set(["all", "characters", "factions", "places", "technology"]);
+        assert.equal(mod.parseUrlFilterCategory("?glossary=characters", "", allowed).category, "characters");
+        assert.equal(mod.parseUrlFilterCategory("?glossary-category=places", "", allowed).category, "places");
+        assert.equal(mod.parseUrlFilterCategory("?glossary-filter=technology", "", allowed).category, "technology");
+        assert.equal(mod.parseUrlFilterCategory("", "#glossary-category=factions", allowed).category, "factions");
+        assert.equal(mod.parseUrlFilterCategory("", "#canon-glossary-timeline?glossary=places", allowed).category, "places");
+
+        for (const hostileUrl of [
+          ["?glossary=__proto__", ""],
+          ["?glossary=constructor", ""],
+          ["?glossary=prototype", ""],
+          ["?glossary=hasOwnProperty", ""],
+          ["?glossary=toString", ""],
+          ["?glossary=valueOf", ""],
+          ["?glossary=unknown-category", ""],
+          ["?glossary=%3Cscript%3Ealert(1)%3C%2Fscript%3E", ""],
+          ["?glossary=%E0%A4%A", ""],
+          ["", "#glossary-filter=__proto__"],
+          ["", "#glossary-category=toString"],
+          ["", "#glossary-category=does-not-exist"],
+          ["", "#canon-glossary-timeline?glossary=valueOf"],
+        ]) {{
+          const parsed = mod.parseUrlFilterCategory(hostileUrl[0], hostileUrl[1], allowed);
+          assert.equal(parsed.category, "all", "Hostile URL did not fall back to all: " + JSON.stringify(hostileUrl));
+          assert.equal(parsed.valid, false);
+        }}
+
+        // 4. Special $-pattern safety in formatCountText
+        const dollarMsg = mod.formatCountText({{
+          lang: "en",
+          visible: 2,
+          total: 4,
+          category: "characters",
+          categoryLabel: "$$ $& $' Characters",
+        }});
+        assert.equal(dollarMsg, "Showing 2 of 4 Canon v7.1 glossary terms ($$ $& $' Characters).");
+        // Hostile category in formatCountText falls back to unfiltered count
+        const protoCount = mod.formatCountText({{
+          lang: "en",
+          visible: 4,
+          total: 4,
+          category: "toString",
+          categoryLabel: "EVIL",
+        }});
+        assert.equal(protoCount, "Showing 4 of 4 Canon v7.1 glossary terms.");
+
+        // 5. Mounted runtime URL hydration, anchor un-hide, Space & Escape keyboard reset
+        function makeEl(attrs, text) {{
+          const map = Object.assign({{}}, attrs || {{}});
+          const dataset = {{}};
+          for (const [k, v] of Object.entries(map)) {{
+            if (k.startsWith("data-")) {{
+              const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+              dataset[camel] = v;
+            }}
+          }}
+          const listeners = {{}};
+          const classes = new Set();
+          return {{
+            dataset,
+            hidden: map.hidden === "true",
+            textContent: text || "",
+            focused: false,
+            classList: {{
+              add: (c) => classes.add(c),
+              toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+              contains: (c) => classes.has(c)
+            }},
+            getAttribute: (k) => (Object.prototype.hasOwnProperty.call(map, k) ? map[k] : null),
+            setAttribute: (k, v) => {{ map[k] = String(v); }},
+            addEventListener: (ev, fn) => {{ (listeners[ev] = listeners[ev] || []).push(fn); }},
+            dispatch: (ev, payload) => {{ (listeners[ev] || []).forEach((fn) => fn(payload || {{ preventDefault() {{}} }})); }},
+            focus: function () {{ this.focused = true; }}
+          }};
+        }}
+        function buildDom(lang) {{
+          const btns = [
+            makeEl({{ "data-glossary-filter": "all", "data-glossary-filter-label": "All Terms", "aria-pressed": "true" }}, "All"),
+            makeEl({{ "data-glossary-filter": "characters", "data-glossary-filter-label": "Characters", "aria-pressed": "false" }}, "Characters"),
+            makeEl({{ "data-glossary-filter": "places", "data-glossary-filter-label": "Places", "aria-pressed": "false" }}, "Places"),
+            makeEl({{ "data-glossary-filter": "toString", "data-glossary-filter-label": "Bad", "aria-pressed": "false" }}, "Bad"),
+          ];
+          const entries = [
+            makeEl({{ "data-glossary-id": "mileo-chen", "data-glossary-category": "characters" }}, "Mileo Chen"),
+            makeEl({{ "data-glossary-id": "neo-citania", "data-glossary-category": "places" }}, "Neo-Citania"),
+          ];
+          const countEl = makeEl({{ "data-glossary-count": "" }}, "");
+          const emptyEl = makeEl({{ "data-glossary-empty": "", hidden: "true" }}, "");
+          const sec = makeEl({{ "data-universe-glossary-timeline": "v7.1", "data-glossary-lang": lang }}, "");
+          sec.querySelectorAll = (sel) => sel === "[data-glossary-filter]" ? btns : sel === "[data-glossary-category]" ? entries : [];
+          sec.querySelector = (sel) => sel === "[data-glossary-count]" ? countEl : sel === "[data-glossary-empty]" ? emptyEl : null;
+          return {{ sec, btns, entries, countEl, emptyEl }};
+        }}
+
+        // Hostile button data-glossary-filter="toString" is excluded from allowedCategories
+        const dom1 = buildDom("en");
+        const ctrl1 = mod.mountGlossary(dom1.sec, {{ location: {{ search: "?glossary=hasOwnProperty", hash: "" }} }});
+        assert.ok(!ctrl1.getAllowedCategories().includes("tostring"));
+        assert.equal(ctrl1.getActiveCategory(), "all");
+        assert.equal(dom1.entries.filter((e) => !e.hidden).length, 2);
+
+        // Valid URL filter hydrates "places", then #glossary-mileo-chen anchor resets to "all" so entry is visible
+        const dom2 = buildDom("en");
+        const ctrl2 = mod.mountGlossary(dom2.sec, {{ location: {{ search: "?glossary=places", hash: "" }} }});
+        assert.equal(ctrl2.getActiveCategory(), "places");
+        assert.equal(dom2.entries[0].hidden, true);
+        assert.equal(dom2.entries[1].hidden, false);
+        ctrl2.applyUrlFilter("", "#glossary-mileo-chen");
+        assert.equal(ctrl2.getActiveCategory(), "all");
+        assert.equal(dom2.entries[0].hidden, false);
+
+        // Space activates "characters", Escape resets to "all" and returns focus to "all" button
+        dom2.btns[1].dispatch("keydown", {{ key: " ", preventDefault() {{}} }});
+        assert.equal(ctrl2.getActiveCategory(), "characters");
+        dom2.btns[1].dispatch("keydown", {{ key: "Escape", preventDefault() {{}} }});
+        assert.equal(ctrl2.getActiveCategory(), "all");
+        assert.equal(dom2.btns[0].focused, true);
+
+        // Unknown category falls back to "all" without throwing or hiding anything
+        assert.equal(ctrl2.setCategory("nonexistent-category"), 2);
+        assert.equal(ctrl2.getActiveCategory(), "all");
+        assert.equal(Object.isFrozen(mod), true);
+        console.log("PROTO_AND_URL_FILTER_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", node_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Prototype/URL filter probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("PROTO_AND_URL_FILTER_HARDENING_OK", proc.stdout)
+
+    def test_09_strict_en_es_parity_order_and_canon_v7_1_drift_hardening(self) -> None:
+        """Regression tests for EN/ES key & order parity, chronological eras, and extended Canon v7.1 drift checks."""
+        build_mjs_path = os.path.join(SITE_DIR, "build.mjs")
+        src_json_path = self.src_json_path
+        en_html_path = self.en_path
+        es_html_path = self.es_path
+
+        node_probe = f"""
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const src = fs.readFileSync({build_mjs_path!r}, "utf8");
+        const start = src.indexOf("function safeJsonForScript(");
+        const end = src.indexOf("// ---- JSON-LD structured data");
+        const helperCode = src.slice(start, end);
+        const fillImpl = (tpl, vars) => tpl.replace(/\\{{\\{{([A-Z_]+)\\}}\\}}/g, (all, key) => Object.hasOwn(vars, key) ? vars[key] : all);
+        const H = new Function("existsSync", "readFileSync", "fill", helperCode + `
+          return {{
+            validateUniverseGlossaryData,
+            extractUniverseGlossaryTimeline,
+          }};
+        `)(fs.existsSync, fs.readFileSync, fillImpl);
+
+        const cloneValid = () => JSON.parse(fs.readFileSync({src_json_path!r}, "utf8"));
+
+        // 1. Strict EN/ES key order parity, duplicate localized term/title, era order & coverage
+        const parityMutations = [
+          ["section-key-order-drift", (d) => {{
+            const entries = Object.entries(d.section.es).reverse();
+            d.section.es = Object.fromEntries(entries);
+          }}],
+          ["glossary-field-order-drift", (d) => {{
+            d.glossary[0].es = {{ canon_ref: d.glossary[0].es.canon_ref, term: d.glossary[0].es.term, summary: d.glossary[0].es.summary }};
+          }}],
+          ["timeline-field-order-drift", (d) => {{
+            d.timeline[0].es = {{ detail: d.timeline[0].es.detail, period: d.timeline[0].es.period, title: d.timeline[0].es.title }};
+          }}],
+          ["dup-en-term", (d) => {{ d.glossary[1].en.term = d.glossary[0].en.term; }}],
+          ["dup-es-title", (d) => {{ d.timeline[1].es.title = d.timeline[0].es.title; }}],
+          ["out-of-order-era", (d) => {{
+            const tmp = d.timeline[0];
+            d.timeline[0] = d.timeline[7];
+            d.timeline[7] = tmp;
+          }}],
+          ["missing-era-coverage", (d) => {{
+            d.timeline[7].era = "fractured-code";
+          }}],
+        ];
+        for (const [label, mutate] of parityMutations) {{
+          const m = cloneValid();
+          mutate(m);
+          assert.throws(() => H.validateUniverseGlossaryData(m), "Failed to reject parity mutation: " + label);
+        }}
+
+        // 2. Extended Canon v7.1 & public copy drift checks
+        const canonMutations = [
+          ["date-year-first", (d) => {{ d.timeline[7].en.detail += " 2027, February 8."; }}],
+          ["date-es-month-day", (d) => {{ d.timeline[7].es.detail += " febrero 8, 2027."; }}],
+          ["date-es-abbrev", (d) => {{ d.timeline[7].es.detail += " 8 feb 2027."; }}],
+          ["date-dotted", (d) => {{ d.timeline[7].en.detail += " 2027.02.08."; }}],
+          ["date-mm-yyyy", (d) => {{ d.timeline[7].en.detail += " 02/2027."; }}],
+          ["date-quarter-en", (d) => {{ d.timeline[7].en.detail += " first quarter of 2027."; }}],
+          ["date-quarter-es", (d) => {{ d.timeline[7].es.detail += " primer trimestre de 2027."; }}],
+          ["store-google-play", (d) => {{ d.glossary[0].en.summary += " On Google Play."; }}],
+          ["store-mercadolibre", (d) => {{ d.glossary[0].es.summary += " En MercadoLibre."; }}],
+          ["store-storytel", (d) => {{ d.glossary[0].en.summary += " On Storytel."; }}],
+          ["kora-stepsister", (d) => {{ d.glossary[1].en.summary += " stepsister."; }}],
+          ["kora-media-hermana", (d) => {{ d.glossary[1].es.summary += " media hermana."; }}],
+          ["missing-epilogue-en", (d) => {{ d.glossary[6].en.summary += " no epilogue."; }}],
+          ["missing-epilogue-es", (d) => {{ d.glossary[6].es.summary += " sin epílogo."; }}],
+          ["hundred-chapters", (d) => {{ d.glossary[6].en.summary += " 100 chapters."; }}],
+          ["positive-synthetic-narration-en", (d) => {{ d.glossary[0].en.summary += " Uses synthetic narration."; }}],
+          ["positive-synthetic-narration-es", (d) => {{ d.glossary[0].es.summary += " Usa narración sintética."; }}],
+          ["ai-generated-voice", (d) => {{ d.glossary[0].en.summary += " AI-generated voice."; }}],
+          ["voz-sintetica", (d) => {{ d.glossary[0].es.summary += " voz sintética."; }}],
+          ["investment-passive-income", (d) => {{ d.timeline[0].en.detail += " passive income."; }}],
+          ["investment-equity", (d) => {{ d.timeline[0].en.detail += " equity stake."; }}],
+          ["crypto-devnet-literary", (d) => {{ d.glossary[0].en.summary += " Solana Devnet."; }}],
+          ["crypto-mainnet", (d) => {{ d.glossary[0].en.summary += " mainnet launch."; }}],
+          ["missing-human-voice-en", (d) => {{ d.section.en.craftDisclosure = d.section.en.craftDisclosure.replace(/human voice/gi, "voice"); }}],
+          ["missing-captions-en", (d) => {{ d.section.en.craftDisclosure = d.section.en.craftDisclosure.replace(/captions-only/gi, "silent"); }}],
+          ["missing-voz-humana-es", (d) => {{ d.section.es.craftDisclosure = d.section.es.craftDisclosure.replace(/voz humana/gi, "voz"); }}],
+          ["missing-subtitulos-es", (d) => {{ d.section.es.craftDisclosure = d.section.es.craftDisclosure.replace(/subtítulos/gi, "texto"); }}],
+        ];
+        for (const [label, mutate] of canonMutations) {{
+          const m = cloneValid();
+          mutate(m);
+          assert.throws(() => H.validateUniverseGlossaryData(m), "Failed to reject Canon v7.1 drift: " + label);
+        }}
+
+        // 3. Built HTML extractor enforces EN/ES exact parity & fails closed on tampering
+        const enHtml = fs.readFileSync({en_html_path!r}, "utf8");
+        const esHtml = fs.readFileSync({es_html_path!r}, "utf8");
+        const enExt = H.extractUniverseGlossaryTimeline(enHtml);
+        const esExt = H.extractUniverseGlossaryTimeline(esHtml);
+        assert.deepEqual(enExt.filterButtons, esExt.filterButtons);
+        assert.deepEqual(enExt.glossaryEntries, esExt.glossaryEntries);
+        assert.deepEqual(enExt.timelineItems, esExt.timelineItems);
+        const hiddenMut = enHtml.replace('id="glossary-mileo-chen"', 'id="glossary-mileo-chen" hidden');
+        assert.notEqual(hiddenMut, enHtml);
+        assert.throws(() => H.extractUniverseGlossaryTimeline(hiddenMut));
+        const onclickMut = enHtml.replace('id="canon-glossary-list"', 'id="canon-glossary-list" onclick="alert(1)"');
+        assert.notEqual(onclickMut, enHtml);
+        assert.throws(() => H.extractUniverseGlossaryTimeline(onclickMut));
+        const scriptMut = enHtml.replace('id="canon-glossary-list" data-glossary-list>', 'id="canon-glossary-list" data-glossary-list><script>alert(1)</script>');
+        assert.notEqual(scriptMut, enHtml);
+        assert.throws(() => H.extractUniverseGlossaryTimeline(scriptMut));
+        console.log("PARITY_AND_CANON_DRIFT_HARDENING_OK");
+        """
+        proc = subprocess.run(["node", "-e", node_probe], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Parity/Canon drift probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("PARITY_AND_CANON_DRIFT_HARDENING_OK", proc.stdout)
+
+    def test_10_a11y_landmarks_no_js_and_print_dossier_hardening(self) -> None:
+        """Regression tests for ARIA 1.2 named regions, live-region formatting, touch targets, forced-colors & print."""
+        for lang, raw_html, doc in (("en", self.en_html, self.en_doc), ("es", self.es_html, self.es_doc)):
+            # ARIA 1.2: panels using aria-labelledby declare role="region"
+            self.assertIn('class="glossary-panel" role="region" aria-labelledby="canon-glossary-heading"', raw_html)
+            self.assertIn('class="timeline-panel" role="region" aria-labelledby="canon-timeline-heading"', raw_html)
+            # Live counter has role="status", aria-live="polite", aria-atomic="true", and no double period
+            self.assertEqual("true", doc.live_counters[0].get("aria-atomic"))
+            self.assertTrue(doc.live_texts and not doc.live_texts[0].endswith(".."), f"{lang}: double period in live text")
+
+        with open(os.path.join(DIST_DIR, "assets", "css", "site.css"), encoding="utf-8") as fh:
+            site_css = fh.read()
+        with open(os.path.join(DIST_DIR, "assets", "css", "print-dossier.css"), encoding="utf-8") as fh:
+            print_css = fh.read()
+
+        for marker in (
+            ".glossary-entry[hidden]",
+            ".glossary-empty[hidden]",
+            "min-height: 44px;",
+            ".glossary-entry:target,",
+            ".timeline-milestone:target",
+            "background: Highlight;",
+            "color: HighlightText;",
+        ):
+            self.assertIn(marker, site_css, f"site.css missing hardened a11y rule: {marker!r}")
+
+        for marker in (
+            "[data-glossary-filter-bar],",
+            "[data-glossary-count],",
+            "[data-glossary-empty],",
+            ".timeline-milestone[hidden],",
+            "[data-timeline-id][hidden],",
+            ".glossary-timeline-layout,",
+            ".glossary-craft-note,",
+            ".glossary-panel-head,",
+            ".timeline-panel-head,",
+            "break-after: avoid;",
+            "margin-left: 6pt !important;",
+        ):
+            self.assertIn(marker, print_css, f"print-dossier.css missing hardened print rule: {marker!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
