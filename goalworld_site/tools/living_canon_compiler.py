@@ -71,6 +71,8 @@ INLINE_HTML_TAGS = frozenset(
 )
 GLUED_TEXT_ATTRS = ("alt", "title", "aria-label", "aria-description", "placeholder", "aria-placeholder", "label", "value")
 HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+# Legacy checked-in static hero image filenames kept for zero-delete asset compatibility.
+LEGACY_HERO_ASSET_RE = re.compile(r"/assets/img/hero-neo-veridia(?:-(?:400|800))?\.webp", re.IGNORECASE)
 # Invisible / format characters used to split forbidden words without changing rendering
 # (soft hyphen, ZW space/joiners, LRM/RLM, bidi embeddings/isolates, word joiner, BOM, variation selectors, tags).
 INVISIBLE_CHARS_RE = re.compile(
@@ -1680,10 +1682,22 @@ def _scan_literary_html_surface(
             seen=seen,
         )
     )
+    raw_variants_for_city = [
+        LEGACY_HERO_ASSET_RE.sub("/assets/img/hero-neo-citania.webp", v) for v in raw_variants
+    ]
+    findings.extend(
+        _scan_variants(
+            raw_variants_for_city,
+            [ruleset.city_drift_rule],
+            target="dist_literary_surfaces",
+            rel_path=rel_path,
+            seen=seen,
+        )
+    )
     findings.extend(
         _scan_variants(
             raw_variants,
-            [ruleset.city_drift_rule, *ruleset.kora_rules, *ruleset.store_rules],
+            [*ruleset.kora_rules, *ruleset.store_rules],
             target="dist_literary_surfaces",
             rel_path=rel_path,
             seen=seen,

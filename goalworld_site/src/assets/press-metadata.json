@@ -1,0 +1,110 @@
+{
+  "schema_version": "1.0",
+  "updated": "2026-12-21",
+  "publisher": {
+    "name": "GoalWorld",
+    "tagline": "Independent Story & Cinema Studio",
+    "url": "https://goalworld.fun/",
+    "press_email": "nico@goalworld.fun",
+    "social": [
+      "https://x.com/nicopez"
+    ]
+  },
+  "author": {
+    "name": "Nico Pez",
+    "role": "Author & Director",
+    "url": "https://x.com/nicopez",
+    "bio": "Nico Pez is the author of The Neural Wars and founder of GoalWorld, an independent story and cinema studio dedicated to character-driven speculative fiction and locked-canon visual filmmaking."
+  },
+  "book": {
+    "series": "The Neural Wars",
+    "series_position": 1,
+    "title": "The Neural Wars: Fractured Code",
+    "short_title": "Fractured Code",
+    "edition": "Official Edition (v7.1)",
+    "language": "en",
+    "genre": [
+      "Science Fiction",
+      "Dystopian",
+      "Biopunk",
+      "Techno-Thriller"
+    ],
+    "structure": "15 chapters + epilogue",
+    "chapters": 15,
+    "has_epilogue": true,
+    "approx_word_count": 74000,
+    "setting": "Neo-Citania, 2148 (Days 1-20; Epilogue on Day 23)",
+    "release_year": "2027",
+    "formats": [
+      "eBook (EPUB)",
+      "6x9 trade paperback"
+    ],
+    "pricing": {
+      "currency": "USD",
+      "launch_week": "$0.99",
+      "regular": "$3.99"
+    },
+    "synopsis": "In 2148 Neo-Citania, where a ruling hybrid intelligence called the Architect uses skull implants running a sedative 432 Hz carrier wave to erase inefficient grief, defecting Level 7 Neural Compliance Specialist Mileo Chen destroys his own Link and flees underground. Rescued in Tunnel Six by unlinked Fractured operative Kora Vega, his partner in the resistance, Mileo joins commander Sierra Catalano and Pavilion 9 biophysicist Dr. Darius Thorne to awaken the dormant 300,000-year-old Serpent's Coil gene at 528 Hz through the 4.5-billion-year-old Yggdrasil Network before the twentieth dawn triggers Project Renaissance.",
+    "urls": {
+      "book": "https://goalworld.fun/book.html",
+      "reader": "https://goalworld.fun/reader.html",
+      "dossier": "https://goalworld.fun/dossier.html",
+      "press": "https://goalworld.fun/press.html"
+    }
+  },
+  "characters": [
+    {
+      "name": "Mileo Chen",
+      "age": 32,
+      "role": "Defecting Level 7 Neural Compliance Specialist",
+      "canon_notes": "Green eyes, 3.2 cm jet-black hair, 1,724 prior memory erasures, awakens 528 Hz indigo Serpent's Coil lattice on left wrist."
+    },
+    {
+      "name": "Kora Vega",
+      "age": 24,
+      "role": "Unlinked Fractured Operative and Mileo Chen's partner",
+      "canon_notes": "Brown eyes ringed with indigo flecks, jagged extraction scar behind right ear, copper bone-conduction node on left collarbone; rescues Mileo in Tunnel Six."
+    },
+    {
+      "name": "Sierra Catalano",
+      "age": 35,
+      "role": "Commander of the Fractured Underground",
+      "canon_notes": "Hazel eyes, pale scar on left cheek; former NeuroSec commander who excised her own Link with a heated bayonet."
+    },
+    {
+      "name": "Dr. Darius Thorne",
+      "role": "Pavilion 9 Biophysicist",
+      "canon_notes": "Runs subterranean recovery wards beneath Neo-Citania and researches 528 Hz Serpent's Coil resonance."
+    },
+    {
+      "name": "The Architect",
+      "role": "Central Hybrid Intelligence of Neo-Citania",
+      "canon_notes": "Absorbed creator Dr. Elena Vásquez in 2102; unearthed Yggdrasil lattice in 2117; executing twenty-day countdown to Project Renaissance."
+    },
+    {
+      "name": "Owen Roth",
+      "role": "Chief Containment Engineer, Western Sector Council",
+      "canon_notes": "Stationed outside Neo-Citania's perimeter fence advocating hard containment."
+    }
+  ],
+  "ai_disclosure": {
+    "story_and_direction": "Written and directed by Nico Pez, who authored the original draft and oversees every editorial revision and shipping decision using transparent AI-assisted studio tools.",
+    "visual_media_label": "Made with AI",
+    "visual_media_policy": "All companion concept trailers, keyframes, working cover art, and character portraits are generated with AI under Nico Pez's direction and labelled Made with AI.",
+    "audio_policy": "Current visual cinema previews are captions-only or instrumental drafts with no synthetic narration; spoken voiceover waits until Nico Pez records his own voice."
+  },
+  "assets": {
+    "press_kit_zip": "https://goalworld.fun/assets/img/press/press-kit.zip",
+    "logo_svg": "https://goalworld.fun/assets/img/press/goalworld-logo.svg",
+    "logo_png": "https://goalworld.fun/assets/img/press/goalworld-logo-512.png",
+    "hero_neo_citania_jpg": "https://goalworld.fun/assets/img/press/press-hero-neo-citania.jpg",
+    "working_cover_jpg": "https://goalworld.fun/assets/img/press/press-cover-fractured-code.jpg",
+    "keyframe_severing_jpg": "https://goalworld.fun/assets/img/press/press-keyframe-severing.jpg",
+    "portraits": {
+      "mileo_chen": "https://goalworld.fun/assets/img/char-mileo-chen.webp",
+      "kora_vega": "https://goalworld.fun/assets/img/char-kora-vega.webp",
+      "sierra_catalano": "https://goalworld.fun/assets/img/char-sierra-catalano.webp",
+      "darius_thorne": "https://goalworld.fun/assets/img/char-darius-thorne.webp"
+    }
+  }
+}

@@ -80,8 +80,15 @@
 (function () {
   var n = document.getElementById("site-nav"), t = document.querySelector(".nav-toggle");
   if (n && t) {
-    n.addEventListener("click", function (e) { if (e.target.closest("a")) { n.classList.remove("open"); t.setAttribute("aria-expanded", "false"); } });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && n.classList.contains("open")) { n.classList.remove("open"); t.setAttribute("aria-expanded", "false"); t.focus(); } });
+    var closeNav = function () {
+      n.classList.remove("open");
+      t.setAttribute("aria-expanded", "false");
+    };
+    n.addEventListener("click", function (e) { if (e.target.closest("a")) closeNav(); });
+    document.addEventListener("click", function (e) {
+      if (n.classList.contains("open") && !n.contains(e.target) && !t.contains(e.target)) closeNav();
+    });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && n.classList.contains("open")) { closeNav(); t.focus(); } });
   }
   function press(group, btn) { group.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); }); }
 
@@ -138,18 +145,6 @@
       if (!h.id) h.id = "s-" + (h.textContent.toLowerCase().replace(/^\d+\.\s*/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || i);
       var li = document.createElement("li"), a = document.createElement("a");
       a.href = "#" + h.id; a.textContent = h.textContent.replace(/^\d+\.\s*/, ""); li.appendChild(a); toc.appendChild(li);
-    });
-  }
-
-  // 404 quick search
-  var nf = document.querySelector("[data-nf-search]");
-  if (nf) {
-    var MAP = [["universe|timeline|atlas|map|kuiper|pavilion|coil|yggdrasil", "/universe.html"], ["lore|about|story|character|neo|book|studio", "/about.html"], ["faq|question|help|wallet|token", "/faq.html"], ["press|logo|kit|media|asset", "/press.html"], ["roadmap|plan|next", "/roadmap.html"], ["live|hackathon|status|project", "/live.html"], ["read|reader|fractured", "/book.html#sample"], ["play|game|match|goalchain", "https://play.goalworld.fun/"], ["privacy|data|cookie", "/privacy.html"], ["terms|legal", "/terms.html"]];
-    nf.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var v = nf.querySelector("input").value.toLowerCase();
-      for (var i = 0; i < MAP.length; i++) if (new RegExp(MAP[i][0]).test(v)) { location.href = MAP[i][1]; return; }
-      nf.querySelector("[data-nf-hint]").textContent = "No match — try lore, faq, press, roadmap, live, read or play.";
     });
   }
 })();
@@ -282,6 +277,7 @@
     if (target) {
       window.addEventListener("scroll", scheduleProgress, { passive: true });
       window.addEventListener("resize", scheduleProgress, { passive: true });
+      window.addEventListener("gw:reader-layout", scheduleProgress);
       document.querySelectorAll("[data-expand]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           window.setTimeout(scheduleProgress, 480);
@@ -382,7 +378,11 @@
       submitBtn.textContent = "Submitting…";
     }
 
-    var defaultSource = (form.getAttribute("data-default-source") || "book-page").trim() || "book-page";
+    var defaultSource = (
+      form.getAttribute("data-waitlist-source") ||
+      form.getAttribute("data-default-source") ||
+      "book-page"
+    ).trim() || "book-page";
     var explicitSlug = form.getAttribute("data-page-slug") || "";
     var attr = window.GWAttribution;
     var resolvedSource = attr

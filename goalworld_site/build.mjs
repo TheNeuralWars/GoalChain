@@ -33,7 +33,8 @@ const DIST = join(HERE, "dist");
 const ORIGIN = "https://goalworld.fun";
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
-const NAV_KEYS = ["BOOK", "UNIVERSE", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
+const NAV_KEYS = ["BOOK", "UNIVERSE", "READER", "DOSSIER", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
+const LITERARY_SLUGS = new Set(["book", "universe", "reader", "dossier", "press"]);
 
 function parsePage(file) {
   const raw = readFileSync(file, "utf8");
@@ -206,6 +207,86 @@ function buildJsonLd(slug, canonical, meta, body) {
       sameAs: ["https://x.com/nicopez", "https://github.com/TheNeuralWars/GoalChain"],
     });
   }
+  if (slug === "press") {
+    const AUTHOR_ID = `${ORIGIN}/press.html#author`;
+    const BOOK_ID = `${ORIGIN}/book.html#book`;
+    graph.push({
+      "@type": "Organization",
+      "@id": ORG_ID,
+      name: "GoalWorld",
+      url: `${ORIGIN}/`,
+      email: "nico@goalworld.fun",
+      description: "Independent story and cinema studio publishing The Neural Wars saga and companion visual film drafts.",
+      logo: { "@type": "ImageObject", url: `${ORIGIN}/assets/img/icon-512.png` },
+      sameAs: ["https://x.com/nicopez"],
+    });
+    graph.push({
+      "@type": "Person",
+      "@id": AUTHOR_ID,
+      name: "Nico Pez",
+      url: "https://x.com/nicopez",
+      sameAs: ["https://x.com/nicopez"],
+      jobTitle: "Author & Director",
+      worksFor: { "@id": ORG_ID },
+    });
+    graph.push({
+      "@type": "Book",
+      "@id": BOOK_ID,
+      url: `${ORIGIN}/book.html`,
+      name: "The Neural Wars: Fractured Code",
+      alternateName: "Fractured Code",
+      author: { "@id": AUTHOR_ID },
+      publisher: { "@id": ORG_ID },
+      isPartOf: { "@type": "BookSeries", name: "The Neural Wars", position: 1 },
+      position: 1,
+      bookEdition: "Official Edition (v7.1)",
+      bookFormat: "https://schema.org/EBook",
+      inLanguage: "en",
+      genre: ["Science Fiction", "Biopunk", "Techno-Thriller"],
+      image: `${ORIGIN}/assets/img/cover-fractured-code.webp`,
+      description: "Book 1 of The Neural Wars by Nico Pez. Official v7.1 edition, 15 chapters plus epilogue, set in 2148 Neo-Citania. Releasing 2027 ($0.99 launch week / $3.99 regular).",
+    });
+  }
+  if (slug === "reader") {
+    graph.push({
+      "@type": "Book",
+      "@id": `${ORIGIN}/book.html#book`,
+      url: `${ORIGIN}/book.html`,
+      name: "The Neural Wars: Fractured Code",
+      alternateName: "Fractured Code",
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+      publisher: { "@id": ORG_ID },
+      bookEdition: "Official Edition (v7.1)",
+      inLanguage: "en",
+      genre: ["Science Fiction", "Biopunk", "Techno-Thriller"],
+      image: `${ORIGIN}/assets/img/cover-fractured-code.webp`,
+    });
+    graph.push({
+      "@type": "Chapter",
+      "@id": `${canonical}#chapter-1`,
+      name: "Chapter 1: Threshold",
+      position: 1,
+      isAccessibleForFree: true,
+      inLanguage: "en",
+      isPartOf: { "@id": `${ORIGIN}/book.html#book` },
+      author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+    });
+  }
+  if (slug === "dossier") {
+    graph.push({
+      "@type": "CollectionPage",
+      "@id": `${canonical}#collection`,
+      url: canonical,
+      name: "Fractured Code — Character & World Dossier",
+      description: meta.description,
+      inLanguage: "en",
+      about: {
+        "@type": "Book",
+        "@id": `${ORIGIN}/book.html#book`,
+        name: "The Neural Wars: Fractured Code",
+      },
+    });
+  }
   if (slug === "faq") {
     const faqs = extractFaqs(body);
     if (!faqs.length) throw new Error("faq page: no faq-item blocks found for FAQPage schema");
@@ -264,32 +345,51 @@ function build() {
     if (slug === "universe" && universeCanon && universeR) {
       bodyOut = prerenderUniverse(bodyOut, universeCanon, universeR);
     }
-    const stickyCta =
-      slug === "book"
-        ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>'
-        : slug === "universe"
-        ? '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>'
-        : '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
+    const isLiterary = LITERARY_SLUGS.has(slug);
+    let stickyCta =
+      '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Book 1 free</a><a class="btn btn-secondary" href="https://play.goalworld.fun/">Play</a></div>';
+    if (slug === "book") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
+    } else if (slug === "universe") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
+    } else if (slug === "reader") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#reader-text">Read Ch. 1</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
+    } else if (slug === "dossier") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/reader.html">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
+    } else if (slug === "press") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/assets/img/press/press-kit.zip">Download kit</a><a class="btn btn-secondary" href="/reader.html">Read Ch. 1</a></div>';
+    }
     const ogImageAlt =
-      slug === "book"
-        ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
-        : slug === "universe"
+      slug === "universe"
         ? "The Neural Wars Universe Atlas &amp; Timeline — GoalWorld Story &amp; Cinema Studio."
+        : isLiterary
+        ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
         : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
-    const footerExploreExtra = isReaderSurface
+    const extraHeadLinks = isLiterary
       ? ""
-      : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
-    const footerCommunityExtra = isReaderSurface
-      ? ""
-      : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
+      : '\n    <link rel="ard" href="/.well-known/ard.json" type="application/ai-catalog+json" />\n    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" type="application/ai-catalog+json" />';
+    const pageScripts = slug === "404" ? '\n    <script src="/assets/js/notfound.js" defer></script>' : "";
     const extraScripts = Array.isArray(meta.scripts)
       ? meta.scripts.map((src) => `<script src="${src}" defer></script>`).join("\n    ")
       : "";
+    const footerExploreExtra = isLiterary
+      ? ""
+      : '\n              <li><a href="/collect.html">Collectors &amp; creators</a></li>\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
+    const footerCommunityExtra = isLiterary
+      ? ""
+      : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
     const html = fill(layout, {
       TITLE: meta.title,
       DESC: meta.description,
       CANONICAL: canonical,
       OG_IMAGE_ALT: ogImageAlt,
+      EXTRA_HEAD_LINKS: extraHeadLinks,
+      PAGE_SCRIPTS: pageScripts,
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
       EXTRA_SCRIPTS: extraScripts,
@@ -316,8 +416,33 @@ function build() {
   copyFileSync(join(SRC, "llms.txt"), join(DIST, "llms.txt"));
   cpSync(join(SRC, ".well-known"), join(DIST, ".well-known"), { recursive: true });
   cpSync(join(SRC, "assets"), join(DIST, "assets"), { recursive: true });
-  // live feed: editable data, served same-origin at /data/live-feed.json (fetched at runtime)
+  // editable data served same-origin at /data/* (live-feed.json + dossier-snippets.json)
   if (existsSync(join(SRC, "data"))) cpSync(join(SRC, "data"), join(DIST, "data"), { recursive: true });
+  const dossierSnippetsSrc = join(SRC, "data/dossier-snippets.json");
+  const dossierSnippetsDist = join(DIST, "data/dossier-snippets.json");
+  if (existsSync(dossierSnippetsSrc)) {
+    mkdirSync(join(DIST, "data"), { recursive: true });
+    copyFileSync(dossierSnippetsSrc, dossierSnippetsDist);
+    const dsSize = statSync(dossierSnippetsDist).size;
+    if (dsSize >= 5120) {
+      throw new Error(`dossier-snippets.json exceeds 5 KB budget (${dsSize} bytes)`);
+    }
+    const dsObj = JSON.parse(readFileSync(dossierSnippetsDist, "utf8"));
+    const entityKeys = dsObj && dsObj.entities ? Object.keys(dsObj.entities) : [];
+    if (!entityKeys.length) {
+      throw new Error("dossier-snippets.json: missing non-empty entities map");
+    }
+    const readerDistHtml = existsSync(join(DIST, "reader.html"))
+      ? readFileSync(join(DIST, "reader.html"), "utf8")
+      : "";
+    const usedLoreIds = [...readerDistHtml.matchAll(/data-lore-id="([^"]+)"/g)].map((m) => m[1]);
+    for (const lid of usedLoreIds) {
+      if (!Object.prototype.hasOwnProperty.call(dsObj.entities, lid)) {
+        throw new Error(`reader.html references unknown data-lore-id="${lid}" not in dossier-snippets.json`);
+      }
+    }
+    console.log(`  dossier-snippets.json  (${entityKeys.length} entities, ${(dsSize / 1024).toFixed(2)} KB)`);
+  }
 
   // sitemap
   const urls = sitemap
@@ -329,10 +454,21 @@ function build() {
   );
   console.log(`  sitemap.xml  (${sitemap.length} urls, lastmod ${BUILD_DATE})`);
 
+  // stamp build date on structured press metadata JSON if present
+  const pressMetaDist = join(DIST, "assets/press-metadata.json");
+  if (existsSync(pressMetaDist)) {
+    const metaObj = JSON.parse(readFileSync(pressMetaDist, "utf8"));
+    metaObj.updated = BUILD_DATE;
+    writeFileSync(pressMetaDist, JSON.stringify(metaObj, null, 2) + "\n");
+    console.log(`  press-metadata.json  (stamped ${BUILD_DATE})`);
+  }
+
   // best-effort press zip (not required for the site to work)
   try {
     const pressDir = join(DIST, "assets/img/press");
-    execFileSync("python3", [join(HERE, "tools/make_press_zip.py"), pressDir], { stdio: "pipe" });
+    const zipArgs = [join(HERE, "tools/make_press_zip.py"), pressDir];
+    if (existsSync(pressMetaDist)) zipArgs.push(pressMetaDist);
+    execFileSync("python3", zipArgs, { stdio: "pipe" });
     const zSize = statSync(join(pressDir, "press-kit.zip")).size;
     console.log(`  press-kit.zip  (${(zSize / 1024).toFixed(0)} KB)`);
   } catch {
@@ -369,6 +505,11 @@ function build() {
     if (f === "index.html") {
       for (const t of ["Organization", "WebSite"]) {
         if (!graph.some((n) => n["@type"] === t)) throw new Error(`index.html missing ${t} node`);
+      }
+    }
+    if (f === "press.html") {
+      for (const t of ["Book", "Person", "Organization"]) {
+        if (!graph.some((n) => n["@type"] === t)) throw new Error(`press.html missing ${t} JSON-LD node`);
       }
     }
     if (f === "faq.html") {
@@ -422,6 +563,43 @@ function build() {
     }
   }
   console.log(`  banned-claims check OK — 0 violations across ${checkedFiles.length} output files`);
+
+  // strict brand-separation contract on literary funnel pages, metadata, manifest & shared scripts
+  const BRAND_FORBIDDEN = [
+    { label: "GoalChain", re: /\bGoalChain\b/i },
+    { label: "Solana", re: /\bSolana\b/i },
+    { label: "tokens", re: /\btokens?\b/i },
+    { label: "crypto", re: /\bcrypto\b/i },
+    { label: "blockchain", re: /\bblockchain\b/i },
+    { label: "web3", re: /\bweb3\b/i },
+    { label: "wallet", re: /\bwallet\b/i },
+    { label: "Matchday", re: /\bMatchday\b/i },
+    { label: "Devnet", re: /\bDevnet\b/i },
+    { label: "NFT", re: /\bNFTs?\b/i },
+    { label: "play.goalworld.fun", re: /play\.goalworld\.fun/i },
+  ];
+  const brandCleanFiles = [
+    ...Array.from(LITERARY_SLUGS, (s) => `${s}.html`),
+    ...Array.from(LITERARY_SLUGS, (s) => `${s}/index.html`),
+    "assets/press-metadata.json",
+    "data/dossier-snippets.json",
+    "site.webmanifest",
+    "assets/js/site.js",
+    "assets/js/reader-ui.js",
+    "assets/js/live-feed-render.js",
+  ];
+  for (const rel of brandCleanFiles) {
+    const full = join(DIST, rel);
+    if (!existsSync(full)) continue;
+    const text = readFileSync(full, "utf8");
+    for (const { label, re } of BRAND_FORBIDDEN) {
+      const m = text.match(re);
+      if (m) {
+        throw new Error(`brand-separation leak "${label}" (${m[0]}) found in dist/${rel}`);
+      }
+    }
+  }
+  console.log(`  brand-separation check OK — 0 leaks across ${brandCleanFiles.length} literary files & shared scripts`);
   console.log(`  sanity OK — ${pageFiles.length} pages built into ${DIST}`);
 }
 

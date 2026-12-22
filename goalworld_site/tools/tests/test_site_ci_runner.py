@@ -381,9 +381,9 @@ class TestSiteCiRunnerEndToEnd(unittest.TestCase):
                 "fake_reader.py",
                 (
                     "import json, sys\n"
-                    "print(json.dumps({'audit_mode': 'book_surface', 'audited_pages': ['book.html'], "
-                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 8, "
-                    "'contrast_aa_passed': 8, 'contrast_aaa_passed': 7, 'status': 'PASS'}, 'findings': []}))\n"
+                    "print(json.dumps({'audit_mode': 'dedicated_reader', 'audited_pages': ['book.html', 'reader.html'], "
+                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 16, "
+                    "'contrast_aa_passed': 16, 'contrast_aaa_passed': 14, 'status': 'PASS'}, 'findings': []}))\n"
                     "sys.exit(2)\n"
                 ),
             )
@@ -609,9 +609,9 @@ class TestSiteCiRunnerEndToEnd(unittest.TestCase):
                 "bad_aa_reader.py",
                 (
                     "import json, sys\n"
-                    "print(json.dumps({'audit_mode': 'book_surface', 'audited_pages': ['book.html'], "
-                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 8, "
-                    "'contrast_aa_passed': 7, 'contrast_aaa_passed': 6, 'status': 'PASS'}, 'findings': []}))\n"
+                    "print(json.dumps({'audit_mode': 'dedicated_reader', 'audited_pages': ['book.html', 'reader.html'], "
+                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 16, "
+                    "'contrast_aa_passed': 15, 'contrast_aaa_passed': 14, 'status': 'PASS'}, 'findings': []}))\n"
                     "sys.exit(0)\n"
                 ),
             )
@@ -738,6 +738,9 @@ class TestSiteCiRunnerEndToEnd(unittest.TestCase):
         # 3. Clean-URL reader/index.html OR broken reader.html symlink MUST NOT downgrade to book_surface
         with self._clone_full_dist() as td:
             dist = os.path.join(td, "dist")
+            reader_html = os.path.join(dist, "reader.html")
+            if os.path.lexists(reader_html):
+                os.remove(reader_html)
             os.makedirs(os.path.join(dist, "reader"), exist_ok=True)
             with open(os.path.join(dist, "reader", "index.html"), "w", encoding="utf-8") as fh:
                 fh.write("<!doctype html><html lang='en'><head><title>Mirror</title></head><body><main><h1>Mirror</h1></main></body></html>")
@@ -747,7 +750,13 @@ class TestSiteCiRunnerEndToEnd(unittest.TestCase):
 
         with self._clone_full_dist() as td:
             dist = os.path.join(td, "dist")
-            os.symlink(os.path.join(td, "does_not_exist.html"), os.path.join(dist, "reader.html"))
+            reader_html = os.path.join(dist, "reader.html")
+            if os.path.lexists(reader_html):
+                os.remove(reader_html)
+            reader_dir = os.path.join(dist, "reader")
+            if os.path.isdir(reader_dir):
+                shutil.rmtree(reader_dir)
+            os.symlink(os.path.join(td, "does_not_exist.html"), reader_html)
             _, rep_link = reader_audit.run_audit(dist)
             self.assertEqual("dedicated_reader", rep_link["audit_mode"])
             self.assertIn("reader-entry-invalid", {f["check_id"] for f in rep_link["findings"]})

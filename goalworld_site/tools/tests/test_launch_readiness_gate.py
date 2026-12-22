@@ -364,6 +364,7 @@ class TestLaunchReadinessGateRegressions(unittest.TestCase):
             book_html = _read_text(book_p)
             book_html = book_html.replace("10366763", "99999999")
             book_html = book_html.replace("Check your inbox and click the confirmation link", "You are subscribed instantly")
+            book_html = book_html.replace("click the double opt-in confirmation link in your inbox", "sign up right away")
             _write_text(book_p, book_html)
             _write_text(os.path.join(dist, "book", "index.html"), book_html)
 

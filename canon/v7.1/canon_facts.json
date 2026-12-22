@@ -27,7 +27,7 @@
     "required_pattern": "\\b15\\s+chapters\\s*\\+\\s*epilogue\\b|\\bfifteen\\s+chapters\\s+and\\s+an\\s+epilogue\\b",
     "approximate_word_count": 74000,
     "timeline_days": "Days 1-20 + Day 23 (Epilogue)",
-    "forbidden_chapter_count_pattern": "\\b(?:(?:[1-9]|1[0-4]|1[6-9]|[2-9]\\d)\\s+chapters?\\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)\\s+chapters?\\b|(?:[1-9]|1[0-4]|1[6-9]|[2-9]\\d)\\s+cap[ií]tulos\\b)"
+    "forbidden_chapter_count_pattern": "\\b(?:(?:[2-9]|1[0-4]|1[6-9]|[2-9]\\d)[ \\t]+chapters\\b|(?<!Day[ \\t])(?<!Book[ \\t])(?<![#-])1[ \\t]+chapter\\b(?![ \\t]*\\d)|one[ \\t]+chapter\\b(?![ \\t]*\\d)|(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)[ \\t]+chapters\\b|(?:[2-9]|1[0-4]|1[6-9]|[2-9]\\d)[ \\t]+cap[ií]tulos\\b)"
   },
   "pricing": {
     "currency": "USD",
