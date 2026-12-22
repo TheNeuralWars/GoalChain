@@ -25,7 +25,7 @@ Commands:
   continuity  Pre-spend visual canon, storyboard continuity & audio sync QC
   qc          Local self-contained Visual QC & contact-sheet HTML generator
   shortform   9:16 vertical shortform assembler & SRT subtitle validator/generator
-  preqc       Automated visual-drift Pre-QC scanner, lineage, festival-bundle, trailer-pack, caption-sync & audio-spec
+  preqc       Automated visual-drift Pre-QC scanner, lineage, festival-bundle, trailer-pack, caption-sync, audio-spec & storyboard-pack
   --version   Print package version
 """
 

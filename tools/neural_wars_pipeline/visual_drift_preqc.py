@@ -59,6 +59,13 @@ Subcommands:
                   Mn/Me/NFKC/negation evasions), mandatory 'Made with AI'
                   visual/metadata disclosure, Canon v7.1 lint, strict finite
                   JSON, and O_NOFOLLOW + O_NONBLOCK filesystem hardening.
+  storyboard-pack Validate Storyboard Beat-Sheets & Aspect-Ratio/Pacing Continuity
+                  for Fractured Code 9:16 vertical reels and 16:9 trailer cuts,
+                  enforcing strictly sequential beat ordering, runtime budgets,
+                  aspect-ratio & pixel-dimension consistency, allowlisted
+                  transitions & continuity cues, Canon v7.1, mandatory 'Made with AI'
+                  disclosure, Zero AI Voice, and strict O_NOFOLLOW + O_NONBLOCK I/O;
+                  exports deterministic JSON + Markdown director beat sheets.
 """
 
 from __future__ import annotations
@@ -5690,6 +5697,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     else:
         from . import audio_spec as as_mod
     as_mod.add_audio_spec_arguments(p_as)
+
+    # storyboard-pack subcommand
+    p_sb = sub.add_parser(
+        "storyboard-pack",
+        help=(
+            "Validate Storyboard Beat-Sheets & Aspect-Ratio/Pacing Continuity (9:16 vertical_reel "
+            "& 16:9 trailer_cut, Canon v7.1, Made with AI, Zero AI Voice) and export JSON + MD."
+        ),
+    )
+    if __package__ in (None, ""):
+        from tools.neural_wars_pipeline import storyboard_pack as sb_mod
+    else:
+        from . import storyboard_pack as sb_mod
+    sb_mod.add_storyboard_pack_arguments(p_sb)
     return parser
 
 
@@ -6017,6 +6038,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             from . import audio_spec as as_mod
         return as_mod.run_cli_args(args)
+
+    if args.command == "storyboard-pack":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import storyboard_pack as sb_mod
+        else:
+            from . import storyboard_pack as sb_mod
+        return sb_mod.run_cli_args(args)
 
     return 2
 
