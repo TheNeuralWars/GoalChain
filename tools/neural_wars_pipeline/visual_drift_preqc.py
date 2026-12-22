@@ -66,6 +66,13 @@ Subcommands:
                   transitions & continuity cues, Canon v7.1, mandatory 'Made with AI'
                   disclosure, Zero AI Voice, and strict O_NOFOLLOW + O_NONBLOCK I/O;
                   exports deterministic JSON + Markdown director beat sheets.
+  color-luts      Validate Color-Grading & Visual-Continuity LUT/Palette Specs for
+                  Fractured Code cuts across Rec.709 SDR, HDR10 PQ, and HDR HLG
+                  profiles, enforcing color-space/transfer/primaries/bit-depth/nit
+                  bounds, LUT cube/CDL path & reference integrity, palette WCAG
+                  contrast & shot-to-shot luminance continuity, Canon v7.1,
+                  mandatory 'Made with AI' disclosure, Zero AI Voice, and strict
+                  O_NOFOLLOW + O_NONBLOCK I/O; exports deterministic JSON + MD.
 """
 
 from __future__ import annotations
@@ -5711,6 +5718,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     else:
         from . import storyboard_pack as sb_mod
     sb_mod.add_storyboard_pack_arguments(p_sb)
+
+    # color-luts subcommand
+    p_cl = sub.add_parser(
+        "color-luts",
+        help=(
+            "Validate Color-Grading & Visual-Continuity LUT/Palette Specs (Rec.709 SDR, "
+            "HDR10 PQ, HDR HLG, WCAG contrast, LUT integrity, Canon v7.1, Made with AI, Zero AI Voice)."
+        ),
+    )
+    if __package__ in (None, ""):
+        from tools.neural_wars_pipeline import color_lut_spec as cl_mod
+    else:
+        from . import color_lut_spec as cl_mod
+    cl_mod.add_color_lut_arguments(p_cl)
     return parser
 
 
@@ -6045,6 +6066,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             from . import storyboard_pack as sb_mod
         return sb_mod.run_cli_args(args)
+
+    if args.command == "color-luts":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import color_lut_spec as cl_mod
+        else:
+            from . import color_lut_spec as cl_mod
+        return cl_mod.run_cli_args(args)
 
     return 2
 
