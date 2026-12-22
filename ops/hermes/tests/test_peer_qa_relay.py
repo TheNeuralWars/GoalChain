@@ -742,7 +742,7 @@ class TestSecretPatternRedaction(unittest.TestCase):
                 self.assertNotIn(leaked, combined)
 
             payload = json.loads(proc.stdout)
-            self.assertEqual(payload["schema_version"], "1.1.0")
+            self.assertEqual(payload["schema_version"], "1.2.0")
             self.assertEqual(payload["summary"]["blocked_count"], 1)
             self.assertFalse(payload["blocked"][0]["approval_allowed"])
             rule_ids = {f["rule_id"] for f in payload["blocked"][0]["findings"]}
@@ -922,6 +922,312 @@ class TestEmptyInboxAndBadPaths(unittest.TestCase):
             # --date malformed
             proc_date = _run_cli("--inbox", str(valid_inbox), "--date", "27-12-2026")
             self.assertEqual(proc_date.returncode, 2)
+
+
+class TestConsolidatedBundleGates(unittest.TestCase):
+    @staticmethod
+    def _passing_bundle_status_payload() -> dict:
+        return {
+            "bundles": {
+                "feat/agy-bundle-goalworld-site-20261222": {
+                    "author": "obra",
+                    "reviewer": "voz",
+                    "status": "PASS",
+                    "summary": (
+                        "GoalWorld Site Canon v7.1 locked (Neo-Citania, 15 chapters + epilogue, "
+                        "$0.99 launch week / $3.99 regular, 2027) with Spanish es/book & es/universe "
+                        "surfaces and strict literary brand separation."
+                    ),
+                    "gates": {
+                        "es/book": {"status": "PASS", "details": "182/182 tests passing"},
+                        "es/universe": {"status": "PASS", "details": "189/189 tests passing"},
+                        "living_canon_compiler.py --strict": "PASS",
+                        "studio_pulse_gate.py --strict": "PASS",
+                        "site_ci_runner.py --strict": "PASS",
+                    },
+                    "checks": {
+                        "canon_v71": True,
+                        "es_surfaces": True,
+                        "brand_separation": True,
+                    },
+                },
+                "feat/agy-bundle-film-pipeline-20261222": {
+                    "author": "director-neural",
+                    "reviewer": "voz",
+                    "status": "PASS",
+                    "summary": (
+                        "Visual-drift Pre-QC HTML board green; all clips labelled Made with AI "
+                        "with zero AI voices (captions-only / Nico voice)."
+                    ),
+                    "gates": {
+                        "preqc review-sheet": {"status": "PASS", "details": "109/109 tests passing"},
+                    },
+                    "checks": {
+                        "preqc_review_sheet": True,
+                        "made_with_ai": True,
+                        "zero_ai_voice": True,
+                    },
+                },
+                "feat/agy-bundle-goalchain-devnet-20261222": {
+                    "author": "hermes",
+                    "reviewer": "grokbot",
+                    "status": "PASS",
+                    "summary": (
+                        "GoalChain Play Solana Devnet sandbox arcade verified offline with "
+                        "zero investment, no presale, and no mainnet SOL."
+                    ),
+                    "gates": {
+                        "goalchain_arcade_e2e_smoke.mjs --strict": {
+                            "status": "PASS",
+                            "details": "229 assertions, 65/65 tests",
+                        },
+                    },
+                    "checks": {
+                        "devnet_only": True,
+                        "arcade_e2e_smoke": True,
+                        "zero_investment_language": True,
+                    },
+                },
+            }
+        }
+
+    def test_bundle_gate_registry_integrity(self) -> None:
+        """Verify all 3 consolidated PR bundles and all 7 strict gates are wired deterministically."""
+        self.assertEqual(relay.SCHEMA_VERSION, "1.2.0")
+        self.assertEqual(
+            relay.CONSOLIDATED_BUNDLE_ORDER,
+            ("goalworld-site", "film-pipeline", "goalchain-devnet"),
+        )
+        self.assertEqual(set(relay.CONSOLIDATED_BUNDLE_GATES.keys()), set(relay.CONSOLIDATED_BUNDLE_ORDER))
+
+        expected_branches = {
+            "goalworld-site": "feat/agy-bundle-goalworld-site-20261222",
+            "film-pipeline": "feat/agy-bundle-film-pipeline-20261222",
+            "goalchain-devnet": "feat/agy-bundle-goalchain-devnet-20261222",
+        }
+        expected_gates = {
+            "goalworld-site": [
+                "es/book",
+                "es/universe",
+                "living_canon_compiler.py --strict",
+                "studio_pulse_gate.py --strict",
+                "site_ci_runner.py --strict",
+            ],
+            "film-pipeline": ["preqc review-sheet"],
+            "goalchain-devnet": ["goalchain_arcade_e2e_smoke.mjs --strict"],
+        }
+
+        for bid, branch in expected_branches.items():
+            cfg = relay.CONSOLIDATED_BUNDLE_GATES[bid]
+            self.assertEqual(cfg["branch"], branch)
+            self.assertEqual(relay.resolve_bundle_id(bid), bid)
+            self.assertEqual(relay.resolve_bundle_id(branch), bid)
+            self.assertEqual([g["id"] for g in cfg["required_gates"]], expected_gates[bid])
+            self.assertTrue(cfg["policy_invariants"])
+
+        self.assertIsNone(relay.resolve_bundle_id("feat/nonexistent-bundle"))
+
+    def test_sunday_decision_packet_renders_all_three_bundles_gate_statuses(self) -> None:
+        """Verify JSON & Markdown Sunday Packet renders all 3 green bundles and rejects symlinks."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+            _write_md(
+                inbox,
+                "site_release_note.md",
+                """
+                ---
+                title: Approve GoalWorld Site Wave-2 ES Surface
+                domain: literary
+                bundle: feat/agy-bundle-goalworld-site-20261222
+                author: obra
+                reviewer: voz
+                review: pending
+                priority: P1
+                impact: 9
+                gates_passed: [es/book, es/universe, living_canon_compiler.py --strict, studio_pulse_gate.py --strict, site_ci_runner.py --strict]
+                option_a: Approve Wave-2 ES preview pack
+                option_b: Hold for extra copy polish
+                ---
+                Neo-Citania opens across 15 chapters + epilogue for 2027 ($0.99 launch week / $3.99 regular).
+                """,
+            )
+            bundle_file = root / "bundle_status.json"
+            bundle_file.write_text(
+                json.dumps(self._passing_bundle_status_payload(), indent=2),
+                encoding="utf-8",
+            )
+            out_md = root / "SUNDAY_PACKET.md"
+
+            proc = _run_cli(
+                "--inbox",
+                str(inbox),
+                "--bundle-status",
+                str(bundle_file),
+                "--out",
+                str(out_md),
+                "--date",
+                "2026-12-27",
+                "--strict",
+                "--json",
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["schema_version"], "1.2.0")
+            self.assertEqual(payload["status"], "PASS")
+            self.assertEqual(payload["summary"]["bundles_evaluated"], 3)
+            self.assertEqual(payload["summary"]["bundles_ready"], 3)
+            self.assertEqual(payload["summary"]["bundles_blocked"], 0)
+            self.assertEqual(payload["summary"]["bundle_escalations"], 0)
+            self.assertEqual(payload["bundle_readiness"]["status"], "READY")
+            self.assertEqual(payload["bundle_readiness"]["missing_bundles"], [])
+
+            packet_md = out_md.read_text(encoding="utf-8")
+            self.assertIn("## Consolidated PR Bundle Readiness (3 / 3 Ready)", packet_md)
+            self.assertIn("feat/agy-bundle-goalworld-site-20261222", packet_md)
+            self.assertIn("feat/agy-bundle-film-pipeline-20261222", packet_md)
+            self.assertIn("feat/agy-bundle-goalchain-devnet-20261222", packet_md)
+            self.assertIn("5/5 PASS", packet_md)
+            self.assertIn("1/1 PASS", packet_md)
+
+            # Symlink safety: --bundle-status symlink must fail closed with exit code 2
+            sym_bundle = root / "symlink_bundle.json"
+            sym_bundle.symlink_to(bundle_file)
+            proc_sym = _run_cli("--inbox", str(inbox), "--bundle-status", str(sym_bundle))
+            self.assertEqual(proc_sym.returncode, 2)
+            self.assertIn("symlink", proc_sym.stderr.lower())
+
+    def test_failing_bundle_gate_blocks_and_escalates_to_nico_decision_queue(self) -> None:
+        """Failing strict gates or domain breaches must block approval and escalate P0 to Nico."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+            bundle_data = self._passing_bundle_status_payload()
+
+            # Break 1: GoalChain strict smoke gate fails + investment language violation
+            gc = bundle_data["bundles"]["feat/agy-bundle-goalchain-devnet-20261222"]
+            gc["gates"]["goalchain_arcade_e2e_smoke.mjs --strict"] = {
+                "status": "FAIL",
+                "details": "Assertion 142 failed; presale yield banner leaked",
+            }
+            # Break 2: Film omits Made with AI & introduces AI voiceover
+            film = bundle_data["bundles"]["feat/agy-bundle-film-pipeline-20261222"]
+            film["summary"] = "Trailer cut with AI voiceover narration."
+            film["checks"]["made_with_ai"] = False
+
+            bundle_file = root / "failing_bundles.json"
+            bundle_file.write_text(json.dumps(bundle_data, indent=2), encoding="utf-8")
+            out_md = root / "ESCALATED_PACKET.md"
+
+            proc = _run_cli(
+                "--inbox",
+                str(inbox),
+                "--bundle-status",
+                str(bundle_file),
+                "--out",
+                str(out_md),
+                "--date",
+                "2026-12-27",
+                "--json",
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "FAIL")
+            self.assertEqual(payload["summary"]["bundles_ready"], 1)
+            self.assertEqual(payload["summary"]["bundles_blocked"], 2)
+            self.assertEqual(payload["summary"]["bundle_escalations"], 2)
+            self.assertEqual(payload["summary"]["decision_packet_count"], 2)
+            self.assertLessEqual(payload["summary"]["estimated_nico_minutes"], 15)
+
+            # Both failing bundles escalated to Nico's decision queue as P0 non-approvable blockers
+            escalated_ids = {item["bundle_id"] for item in payload["decision_packet"]}
+            self.assertEqual(escalated_ids, {"film-pipeline", "goalchain-devnet"})
+            for item in payload["decision_packet"]:
+                self.assertEqual(item["priority_label"], "P0")
+                self.assertFalse(item["approval_allowed"])
+                self.assertEqual(item["review_verdict"], "ESCALATED_BUNDLE_BLOCKER")
+                self.assertEqual(item["recommended_review_state"], "changes_requested")
+
+            bundles_by_id = {b["bundle_id"]: b for b in payload["bundle_readiness"]["bundles"]}
+            self.assertEqual(bundles_by_id["goalworld-site"]["status"], "READY")
+            self.assertEqual(bundles_by_id["film-pipeline"]["status"], "BLOCKED")
+            self.assertEqual(bundles_by_id["goalchain-devnet"]["status"], "BLOCKED")
+
+            gc_rules = {f["rule_id"] for f in bundles_by_id["goalchain-devnet"]["findings"]}
+            self.assertIn("BUNDLE-GATE-FAILED", gc_rules)
+            self.assertIn("GOALCHAIN-PLAY-PRESALE", gc_rules)
+            self.assertIn("GOALCHAIN-PLAY-YIELD", gc_rules)
+
+            film_rules = {f["rule_id"] for f in bundles_by_id["film-pipeline"]["findings"]}
+            self.assertIn("FILM-NO-AI-VOICES", film_rules)
+            self.assertIn("FILM-MISSING-MADE-WITH-AI", film_rules)
+            self.assertIn("BUNDLE-POLICY-MADE_WITH_AI", film_rules)
+
+            md_text = out_md.read_text(encoding="utf-8")
+            self.assertIn("## Consolidated PR Bundle Readiness (1 / 3 Ready)", md_text)
+            self.assertIn("### Bundle Gate Blockers", md_text)
+            self.assertIn("[BUNDLE BLOCKER]", md_text)
+            self.assertIn("BLOCKED (ESCALATED_BUNDLE_BLOCKER)", md_text)
+
+    def test_bundle_metadata_secret_redaction_preserved(self) -> None:
+        """Secrets in --bundle-status metadata must block, escalate, and never leak anywhere."""
+        fake_gh = "ghp_" + "BundleMetaSyntheticToken0123456789abcd"
+        fake_sk = "sk-proj-" + "BundleGateSecretKey9876543210abcdef"
+        fake_pg_pw = "BundleDbPass998877"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+            bundle_data = self._passing_bundle_status_payload()
+            site = bundle_data["bundles"]["feat/agy-bundle-goalworld-site-20261222"]
+            site["notes"] = f"CI trace leaked {fake_gh} and postgres://ci:{fake_pg_pw}@db.local/app"
+            site["gates"]["site_ci_runner.py --strict"] = {
+                "status": "PASS",
+                "details": f"runner env token={fake_sk}",
+            }
+
+            bundle_file = root / "leaky_bundle_status.json"
+            bundle_file.write_text(json.dumps(bundle_data, indent=2), encoding="utf-8")
+            out_md = root / "REDACTED_PACKET.md"
+
+            proc = _run_cli(
+                "--inbox",
+                str(inbox),
+                "--bundle-status",
+                str(bundle_file),
+                "--out",
+                str(out_md),
+                "--date",
+                "2026-12-27",
+                "--json",
+            )
+            self.assertEqual(proc.returncode, 1)
+
+            md_written = out_md.read_text(encoding="utf-8")
+            combined = proc.stdout + "\n" + md_written + "\n" + proc.stderr
+            for secret_val in (fake_gh, fake_sk, fake_pg_pw):
+                self.assertNotIn(secret_val, combined)
+
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "FAIL")
+            self.assertEqual(payload["summary"]["secrets_redacted"], 3)
+            self.assertEqual(payload["summary"]["bundles_blocked"], 1)
+            self.assertEqual(payload["summary"]["bundle_escalations"], 1)
+
+            site_eval = next(
+                b for b in payload["bundle_readiness"]["bundles"] if b["bundle_id"] == "goalworld-site"
+            )
+            self.assertEqual(site_eval["status"], "BLOCKED")
+            self.assertFalse(site_eval["approval_allowed"])
+            rule_ids = {f["rule_id"] for f in site_eval["findings"]}
+            self.assertIn("PREFLIGHT-SECRET-GITHUB_TOKEN", rule_ids)
+            self.assertIn("PREFLIGHT-SECRET-OPENAI_OR_API_SK", rule_ids)
+            self.assertIn("PREFLIGHT-SECRET-URL_CREDENTIALS", rule_ids)
+            self.assertIn("[REDACTED:GITHUB_TOKEN]", site_eval["notes"])
+            self.assertIn("Security Notice", md_written)
 
 
 if __name__ == "__main__":

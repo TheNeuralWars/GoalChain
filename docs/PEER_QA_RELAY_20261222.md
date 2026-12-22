@@ -42,10 +42,11 @@ python3 ops/hermes/peer_qa_relay.py \
   --json \
   --strict
 
-# Override Canon v7.1 JSON path or pin deterministic date / tighter cap (1..5)
+# Override Canon v7.1 JSON path, attach Consolidated PR Bundle status, or pin deterministic date / tighter cap (1..5)
 python3 ops/hermes/peer_qa_relay.py \
   --inbox /path/to/inbox \
   --canon canon/v7.1/canon_facts.json \
+  --bundle-status artifacts/weekly/bundle_status.json \
   --max-items 5 \
   --date 2026-12-27 \
   --strict
@@ -56,16 +57,17 @@ python3 ops/hermes/peer_qa_relay.py \
 | `--inbox <dir>` | Required directory of Markdown artifacts to scan for `review: pending` / `REVIEW: pending`. |
 | `--out <file>` | Optional output path for the rendered Markdown Decision Packet (creates parent directories as needed). |
 | `--canon <file>` | Optional override path to `canon/v7.1/canon_facts.json` (auto-discovered from repo root by default). |
+| `--bundle-status <file>` | Optional regular JSON file (rejects symlinks & `>1 MiB`) reporting Consolidated PR Bundle gate results for Sunday Decision Packet readiness & P0 blocker escalation. |
 | `--max-items <1..5>` | Cap on binary A/B items in Nico's packet (hard-capped at `5`, default `5`). |
 | `--date <YYYY-MM-DD>` | Optional deterministic date stamp for packet headers. |
-| `--json` | Emit full redacted machine-readable JSON report to stdout. |
-| `--strict` | Escalate advisory warnings (e.g., missing explicit Devnet framing) to blocking failures (exit `1`). |
+| `--json` | Emit full redacted machine-readable JSON report to stdout (schema `1.2.0`). |
+| `--strict` | Escalate advisory warnings (e.g., missing explicit Devnet framing or unreported registered bundles) to blocking failures (exit `1`). |
 
 | Exit Code | Meaning |
 |---|---|
-| `0` | **PASS** — 0 blocking failures (and 0 warnings under `--strict`), including graceful empty-inbox runs. |
-| `1` | **FAIL** — 1+ blocking routing/preflight failures (self-review, missing author, secret detected, Canon v7.1 drift, GoalChain policy breach), or 1+ warnings when `--strict` is set. |
-| `2` | **Usage / Path Error** — missing or non-directory `--inbox`, missing/corrupt `--canon`, directory `--out`, invalid `--max-items` (`<1` or `>5`), malformed `--date`, or invalid CLI flags. |
+| `0` | **PASS** — 0 blocking failures (and 0 warnings under `--strict`), including graceful empty-inbox runs and all-green `--bundle-status` runs. |
+| `1` | **FAIL** — 1+ blocking routing/preflight/bundle-gate failures (self-review, missing author, secret detected, Canon v7.1 drift, Film `Made with AI`/AI-voice breach, GoalChain policy breach, failed/missing strict bundle gate), or 1+ warnings when `--strict` is set. |
+| `2` | **Usage / Path Error** — missing or non-directory `--inbox`, missing/corrupt `--canon`, missing/symlink/oversized/corrupt `--bundle-status`, directory `--out`, invalid `--max-items` (`<1` or `>5`), malformed `--date`, or invalid CLI flags. |
 
 ---
 
@@ -116,3 +118,26 @@ An adversarial peer review of `ops/hermes/peer_qa_relay.py` (`+95/-9` lines, sch
 - **Command:** `python3 -m unittest discover -s ops/hermes/tests -v`
 - **Result:** `Ran 25 tests in 1.270s — OK` (**25/25 passing**, 0 failures, 0 errors: 20 baseline + 5 hardening regression tests).
 - **Verdict:** `REVIEW: approved`
+
+---
+
+## Consolidated Bundle Gate Matrix (`2026-12-22`, Schema `1.2.0`)
+
+`ops/hermes/peer_qa_relay.py` now wires the 3 consolidated PR bundles and their 7 strict gates into `CONSOLIDATED_BUNDLE_GATES`, supporting both optional `--bundle-status <file.json>` evaluation and bundle-tagged (`bundle:` / `branch:`) inbox Markdown artifacts, rendered into a dedicated **Consolidated PR Bundle Readiness** section in both JSON (`bundle_readiness`) and Markdown Sunday Decision Packets.
+
+| Bundle ID | Consolidated PR Branch | Domain | Required Strict Gates | Domain Policy Invariants |
+|---|---|---|---|---|
+| `goalworld-site` | `feat/agy-bundle-goalworld-site-20261222` | `literary` | `es/book`, `es/universe`, `living_canon_compiler.py --strict`, `studio_pulse_gate.py --strict`, `site_ci_runner.py --strict` | Canon v7.1 locked facts (`15 chapters + epilogue`, `$0.99`/`$3.99`, `2027`, `Neo-Citania`), verified Spanish surfaces (`es/book`, `es/universe`), strict literary/crypto brand separation |
+| `film-pipeline` | `feat/agy-bundle-film-pipeline-20261222` | `film` | `preqc review-sheet` | Visual-drift `preqc review-sheet` board verified, explicit `"Made with AI"` disclosure required, zero synthetic AI voices (Nico's voice or captions-only) |
+| `goalchain-devnet` | `feat/agy-bundle-goalchain-devnet-20261222` | `goalchain` | `goalchain_arcade_e2e_smoke.mjs --strict` | Solana Devnet / Localnet sandbox only (no mainnet RPC/deploy/SOL), offline Arcade E2E smoke green (`--strict`), zero investment / presale / revenue-share / yield / P2E language |
+
+### Enforcement & Escalation Behavior
+
+- **Fail-Closed Blocking & Nico Queue Escalation:** Any failed or missing strict gate (`BUNDLE-GATE-FAILED`, `BUNDLE-GATE-MISSING`), domain policy breach (`CANON-*`, `FILM-NO-AI-VOICES`, `FILM-MISSING-MADE-WITH-AI`, `GOALCHAIN-*`, `BUNDLE-POLICY-*`), or credential leak (`PREFLIGHT-SECRET-*`) marks the bundle `BLOCKED` (`approval_allowed: false`, `merge_ready: false`, exit code `1`) and escalates a P0 binary A/B blocker item (`ESCALATED_BUNDLE_BLOCKER`) into Nico's Sunday Decision Packet while respecting the strict `<= 5` item / `<= 15 min` cap.
+- **Symlink, Path & Secret Safety Preserved:** `--bundle-status` enforces `os.lstat` + `O_NOFOLLOW` symlink rejection, regular-file verification, and a `1 MiB` DoS cap (`exit 2` on violation). All bundle metadata fields (`summary`, `notes`, `evidence`, gate `details`, and keys) are recursively secret-scanned and redacted before any report or packet emission.
+- **Backward Compatibility:** Omitting `--bundle-status` preserves all existing inbox-only workflows (`bundle_readiness.provided: false`).
+
+### Schema `1.2.0` Verification
+
+- **Command:** `python3 -m unittest discover -s ops/hermes/tests -v`
+- **Result:** `Ran 29 tests — OK` (**29/29 passing**, 0 failures, 0 errors: 20 baseline + 5 hardening regression + 4 `TestConsolidatedBundleGates` tests covering registry integrity, 3-bundle Sunday Decision Packet rendering & symlink rejection, failing-gate blocking & P0 escalation to Nico's decision queue, and secret-redaction preservation on bundle metadata).

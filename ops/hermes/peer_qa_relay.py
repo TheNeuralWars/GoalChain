@@ -11,8 +11,11 @@ peer-review QA relay:
        - Secret/token pattern detection & redaction (all domains)
        - Canon v7.1 forbidden drift & brand-separation checks via
          ``canon/v7.1/canon_facts.json`` when ``domain=literary``
+       - Film Pipeline ``Made with AI`` & zero-AI-voice checks when ``domain=film``
        - Solana Devnet / no-investment / no-mainnet checks when ``domain=goalchain``
-     Blocks ``REVIEW: approved`` whenever preflight or peer-routing fails.
+       - Consolidated PR bundle strict gate catalog validation via
+         ``CONSOLIDATED_BUNDLE_GATES`` and optional ``--bundle-status`` JSON
+     Blocks ``REVIEW: approved`` whenever preflight, peer-routing, or bundle gates fail.
   4. Compiles a concise 1-page "Sunday 15-Minute Decision Packet" Markdown report
      strictly capped at <= 5 binary A/B items requiring Nico's human gate,
      sorted by priority & impact, with overflow explicitly queued.
@@ -45,13 +48,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 # Constants & Routing Policy
 # ---------------------------------------------------------------------------
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 MAX_DECISION_ITEMS_HARD_CAP = 5
 TIME_BUDGET_MINUTES = 15
 MINUTES_PER_ITEM = 3
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024  # 2 MiB DoS safety cap per Markdown artifact
 MAX_FRONTMATTER_PEEK_BYTES = 64 * 1024  # 64 KiB header peek for oversized non-pending skip
 MAX_CANON_BYTES = 5 * 1024 * 1024  # 5 MiB safety cap for canon JSON
+MAX_BUNDLE_STATUS_BYTES = 1 * 1024 * 1024  # 1 MiB safety cap for --bundle-status JSON
 GIT_TIMEOUT_SECONDS = 5
 MAX_GIT_OUTPUT_CHARS = 512
 
@@ -172,6 +176,120 @@ IMPACT_WORDS: Dict[str, int] = {
     "low": 3,
     "minimal": 1,
 }
+
+# ---------------------------------------------------------------------------
+# Consolidated PR Bundle Strict Gate Registry (2026-12-22 Wave)
+# ---------------------------------------------------------------------------
+
+CONSOLIDATED_BUNDLE_ORDER: Tuple[str, ...] = (
+    "goalworld-site",
+    "film-pipeline",
+    "goalchain-devnet",
+)
+
+CONSOLIDATED_BUNDLE_GATES: Dict[str, Dict[str, Any]] = {
+    "goalworld-site": {
+        "bundle_id": "goalworld-site",
+        "branch": "feat/agy-bundle-goalworld-site-20261222",
+        "label": "GoalWorld Site & Living Canon (EN/ES)",
+        "domain": "literary",
+        "owner_role": "obra",
+        "default_reviewer": "voz",
+        "priority": "P0",
+        "impact": 10,
+        "required_gates": (
+            {
+                "id": "es/book",
+                "command": "goalworld_site/src/pages/es-book.html",
+                "description": "Wave-2 Spanish /es/book surface with hreflang, WCAG 3.1.2 & Living Canon scan",
+            },
+            {
+                "id": "es/universe",
+                "command": "goalworld_site/src/pages/es-universe.html",
+                "description": "Wave-2 Spanish /es/universe Canon v7.1 Atlas with hreflang & WCAG 3.1.2",
+            },
+            {
+                "id": "living_canon_compiler.py --strict",
+                "command": "python3 goalworld_site/tools/living_canon_compiler.py --strict",
+                "description": "Canon v7.1 strict drift & literary/crypto brand-separation compiler",
+            },
+            {
+                "id": "studio_pulse_gate.py --strict",
+                "command": "python3 goalworld_site/tools/studio_pulse_gate.py --strict",
+                "description": "Strict Studio Pulse readiness & Canon disclosure gate",
+            },
+            {
+                "id": "site_ci_runner.py --strict",
+                "command": "python3 goalworld_site/tools/site_ci_runner.py --strict",
+                "description": "Unified GoalWorld site build & strict CI verification suite",
+            },
+        ),
+        "policy_invariants": (
+            "Canon v7.1 locked facts (15 chapters + epilogue, $0.99/$3.99, 2027, Neo-Citania)",
+            "ES surfaces verified (es/book, es/universe)",
+            "Strict literary/crypto brand separation (zero Solana/GoalChain on literary surfaces)",
+        ),
+        "required_policies": ("canon_v71", "es_surfaces", "brand_separation"),
+    },
+    "film-pipeline": {
+        "bundle_id": "film-pipeline",
+        "branch": "feat/agy-bundle-film-pipeline-20261222",
+        "label": "The Neural Wars Film Pipeline & Pre-QC",
+        "domain": "film",
+        "owner_role": "director-neural",
+        "default_reviewer": "voz",
+        "priority": "P0",
+        "impact": 10,
+        "required_gates": (
+            {
+                "id": "preqc review-sheet",
+                "command": "python3 tools/neural_wars_pipeline/visual_drift_preqc.py review-sheet",
+                "description": "Visual-drift Pre-QC HTML review board with palette swatches, lineage & XSS/symlink guards",
+            },
+        ),
+        "policy_invariants": (
+            "preqc review-sheet visual QC board verified",
+            "Explicit 'Made with AI' disclosure on all AI video artifacts",
+            "Zero synthetic AI voices (Nico's voice or captions-only)",
+        ),
+        "required_policies": ("preqc_review_sheet", "made_with_ai", "zero_ai_voice"),
+    },
+    "goalchain-devnet": {
+        "bundle_id": "goalchain-devnet",
+        "branch": "feat/agy-bundle-goalchain-devnet-20261222",
+        "label": "GoalChain Play Devnet Sandbox & Arcade",
+        "domain": "goalchain",
+        "owner_role": "hermes",
+        "default_reviewer": "grokbot",
+        "priority": "P0",
+        "impact": 10,
+        "required_gates": (
+            {
+                "id": "goalchain_arcade_e2e_smoke.mjs --strict",
+                "command": "node scripts/goalchain_arcade_e2e_smoke.mjs --strict",
+                "description": "Unified offline Devnet Arcade E2E smoke harness (--strict)",
+            },
+        ),
+        "policy_invariants": (
+            "Solana Devnet / Localnet sandbox only (zero mainnet RPC/deploy/SOL)",
+            "goalchain_arcade_e2e_smoke.mjs --strict passing",
+            "Zero investment, presale, revenue-share, yield, or P2E language",
+        ),
+        "required_policies": ("devnet_only", "arcade_e2e_smoke", "zero_investment_language"),
+    },
+}
+
+BUNDLE_BRANCH_TO_ID: Dict[str, str] = {}
+for _bid in CONSOLIDATED_BUNDLE_ORDER:
+    _bcfg = CONSOLIDATED_BUNDLE_GATES[_bid]
+    BUNDLE_BRANCH_TO_ID[_bid] = _bid
+    BUNDLE_BRANCH_TO_ID[_bcfg["branch"].lower()] = _bid
+
+_MADE_WITH_AI_RE = re.compile(r"\b(?:Made\s+with\s+AI|Hecho\s+con\s+IA)\b", re.IGNORECASE)
+_DEFAULT_AI_VOICE_PATTERN = (
+    r"\b(?:AI\s+voices?|AI\s+voiceover|synthetic\s+voices?|voice\s+clon(?:e|ing)|"
+    r"ElevenLabs|TTS\s+(?:narration|voice)|AI\s+narration)\b"
+)
 
 # ---------------------------------------------------------------------------
 # Secret Detection & Redaction Engine
@@ -417,7 +535,7 @@ class ArtifactEvaluation:
     author_normalized: str
     requested_reviewers: List[str]
     assigned_reviewer: Optional[str]
-    routing_status: str  # routed | auto_routed | rejected_self_review | rejected_missing_author
+    routing_status: str  # routed | auto_routed | rejected_self_review | rejected_missing_author | bundle_escalation
     preflight_passed: bool
     approval_allowed: bool
     review_verdict: str
@@ -433,6 +551,8 @@ class ArtifactEvaluation:
     recommended_option: str
     summary: str
     secrets_redacted_count: int = 0
+    bundle_id: Optional[str] = None
+    bundle_branch: Optional[str] = None
     findings: List[Finding] = field(default_factory=list)
 
     @property
@@ -538,8 +658,53 @@ def redact_structure(obj: Any) -> Any:
     if isinstance(obj, tuple):
         return [redact_structure(item) for item in obj]
     if isinstance(obj, dict):
-        return {k: redact_structure(v) for k, v in obj.items()}
+        return {redact_text_only(str(k)) if isinstance(k, str) else k: redact_structure(v) for k, v in obj.items()}
     return obj
+
+
+def redact_and_collect_secrets(obj: Any, field_path: str = "") -> Tuple[Any, List[Dict[str, Any]]]:
+    """Recursively redact secrets across arbitrary JSON structures while recording safe hit metadata."""
+    if isinstance(obj, str):
+        cleaned, hits = redact_secrets(obj)
+        for hit in hits:
+            if field_path:
+                hit["field"] = field_path
+        return cleaned, hits
+    if isinstance(obj, list):
+        out_list: List[Any] = []
+        all_hits: List[Dict[str, Any]] = []
+        for idx, item in enumerate(obj):
+            sub_path = f"{field_path}[{idx}]" if field_path else f"[{idx}]"
+            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path)
+            out_list.append(cleaned_item)
+            all_hits.extend(item_hits)
+        return out_list, all_hits
+    if isinstance(obj, tuple):
+        out_list_t: List[Any] = []
+        all_hits_t: List[Dict[str, Any]] = []
+        for idx, item in enumerate(obj):
+            sub_path = f"{field_path}[{idx}]" if field_path else f"[{idx}]"
+            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path)
+            out_list_t.append(cleaned_item)
+            all_hits_t.extend(item_hits)
+        return out_list_t, all_hits_t
+    if isinstance(obj, dict):
+        out_dict: Dict[Any, Any] = {}
+        all_hits_d: List[Dict[str, Any]] = []
+        for k, v in obj.items():
+            if isinstance(k, str):
+                cleaned_k, k_hits = redact_secrets(k)
+                for hit in k_hits:
+                    hit["field"] = f"{field_path}.<key>" if field_path else "<key>"
+                all_hits_d.extend(k_hits)
+            else:
+                cleaned_k = k
+            sub_path = f"{field_path}.{cleaned_k}" if field_path else str(cleaned_k)
+            cleaned_v, v_hits = redact_and_collect_secrets(v, sub_path)
+            out_dict[cleaned_k] = cleaned_v
+            all_hits_d.extend(v_hits)
+        return out_dict, all_hits_d
+    return obj, []
 
 
 # ---------------------------------------------------------------------------
@@ -1098,9 +1263,689 @@ def run_goalchain_preflight(
     return findings
 
 
+def run_film_preflight(
+    scannable_text: str,
+    fm: Dict[str, Any],
+    canon_facts: Optional[Dict[str, Any]],
+    require_made_with_ai: bool = True,
+) -> List[Finding]:
+    """Run deterministic Film Pipeline checks: 'Made with AI' disclosure & zero AI voice."""
+    findings: List[Finding] = []
+    negation_re = re.compile(_DEFAULT_GOALCHAIN_NEGATION, re.IGNORECASE)
+
+    ai_voice_pattern = _DEFAULT_AI_VOICE_PATTERN
+    if isinstance(canon_facts, dict):
+        disclosures = canon_facts.get("disclosures", {})
+        if isinstance(disclosures, dict) and disclosures.get("forbidden_ai_voice_pattern"):
+            canon_ai_pattern = str(disclosures["forbidden_ai_voice_pattern"])
+            ai_voice_pattern = f"(?:{canon_ai_pattern})|(?:{_DEFAULT_AI_VOICE_PATTERN})"
+
+    findings.extend(
+        _scan_regex_rules(
+            scannable_text,
+            [
+                {
+                    "id": "FILM-NO-AI-VOICES",
+                    "pattern": ai_voice_pattern,
+                    "reason": (
+                        "Synthetic AI voices / TTS are forbidden on Film Pipeline artifacts "
+                        "(Nico's voice or captions-only)"
+                    ),
+                }
+            ],
+            category="film",
+            negation_re=negation_re,
+        )
+    )
+
+    if require_made_with_ai:
+        explicit_flag = fm.get("made_with_ai")
+        has_disclosure = (explicit_flag is True) or (
+            explicit_flag is not False and bool(_MADE_WITH_AI_RE.search(scannable_text))
+        )
+        if not has_disclosure:
+            findings.append(
+                Finding(
+                    rule_id="FILM-MISSING-MADE-WITH-AI",
+                    severity="BLOCK",
+                    category="film",
+                    message=(
+                        "Film Pipeline artifact is missing required 'Made with AI' disclosure "
+                        "(all AI video artifacts must be labelled 'Made with AI')."
+                    ),
+                )
+            )
+
+    return findings
+
+
 # ---------------------------------------------------------------------------
-# Artifact Evaluation Pipeline
+# Consolidated PR Bundle Gate Registry & Readiness Evaluator
 # ---------------------------------------------------------------------------
+
+
+def resolve_bundle_id(raw: Any) -> Optional[str]:
+    """Resolve a consolidated bundle ID or branch name to its canonical registry ID."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    return BUNDLE_BRANCH_TO_ID.get(text.lower())
+
+
+def _normalize_gate_id(raw: Any) -> str:
+    return " ".join(str(raw or "").strip().split())
+
+
+def _normalize_gate_status(raw: Any) -> Tuple[str, str]:
+    """Normalize a gate entry into ``(status_token, safe_details)``."""
+    if isinstance(raw, bool):
+        return ("PASS" if raw else "FAIL"), ""
+    if isinstance(raw, dict):
+        details = str(raw.get("details") or raw.get("message") or raw.get("evidence") or "").strip()
+        if "status" in raw:
+            status_val, _ = _normalize_gate_status(raw["status"])
+            return status_val, details
+        if "result" in raw:
+            status_val, _ = _normalize_gate_status(raw["result"])
+            return status_val, details
+        if "passed" in raw and isinstance(raw["passed"], bool):
+            return ("PASS" if raw["passed"] else "FAIL"), details
+        return "UNKNOWN", details
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in ("pass", "passed", "ok", "green", "ready", "true"):
+            return "PASS", ""
+        if low in ("fail", "failed", "error", "blocked", "red", "false"):
+            return "FAIL", ""
+        if low in ("pending", "running", "queued", "in_progress"):
+            return "PENDING", ""
+        if low in ("skip", "skipped"):
+            return "SKIP", ""
+        return "UNKNOWN", ""
+    return "UNKNOWN", ""
+
+
+def load_bundle_status_file(bundle_status_path: Path) -> Dict[str, Any]:
+    """Safely load a ``--bundle-status`` JSON file (rejects symlinks, non-files & >1 MiB)."""
+    try:
+        lstat_res = os.lstat(bundle_status_path)
+    except OSError as exc:
+        raise ValueError(f"--bundle-status file does not exist or is unreadable: {bundle_status_path}") from exc
+
+    if stat.S_ISLNK(lstat_res.st_mode):
+        raise ValueError(f"Refusing symlink for --bundle-status: {bundle_status_path}")
+    if not stat.S_ISREG(lstat_res.st_mode):
+        raise ValueError(f"--bundle-status path must be a regular file: {bundle_status_path}")
+    if lstat_res.st_size > MAX_BUNDLE_STATUS_BYTES:
+        raise ValueError(
+            f"--bundle-status file exceeds {MAX_BUNDLE_STATUS_BYTES}-byte safety cap: {bundle_status_path}"
+        )
+
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(bundle_status_path), flags)
+    except OSError as exc:
+        raise ValueError(f"Failed to open --bundle-status safely: {bundle_status_path}") from exc
+
+    try:
+        fstat_res = os.fstat(fd)
+        if not stat.S_ISREG(fstat_res.st_mode):
+            raise ValueError(f"--bundle-status path is not a regular file: {bundle_status_path}")
+        if fstat_res.st_size > MAX_BUNDLE_STATUS_BYTES:
+            raise ValueError(
+                f"--bundle-status file exceeds {MAX_BUNDLE_STATUS_BYTES}-byte safety cap: {bundle_status_path}"
+            )
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            data = json.load(fh)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    if not isinstance(data, dict):
+        raise ValueError(f"--bundle-status file must be a JSON object: {bundle_status_path}")
+    return data
+
+
+def _extract_bundle_text_fields(entry: Dict[str, Any], gate_details: List[str]) -> str:
+    parts: List[str] = []
+    for key in ("summary", "notes", "evidence", "description", "title"):
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(val.strip())
+        elif isinstance(val, list):
+            parts.extend(str(item).strip() for item in val if str(item).strip())
+    parts.extend(d for d in gate_details if d)
+    return "\n".join(parts)
+
+
+def _build_bundle_escalation_item(
+    bundle_id: str,
+    branch: str,
+    label: str,
+    domain: str,
+    owner_role: str,
+    reviewer: str,
+    failed_gates: List[str],
+    missing_gates: List[str],
+    findings: List[Finding],
+    packet_date: str,
+    secrets_redacted_count: int,
+) -> ArtifactEvaluation:
+    """Create a P0 binary A/B escalation item for Nico's decision queue when a bundle fails."""
+    gate_issues = [f"`{g}` (FAIL)" for g in failed_gates] + [f"`{g}` (MISSING)" for g in missing_gates]
+    if gate_issues:
+        issue_summary = ", ".join(gate_issues)
+    else:
+        rule_codes = [f"`{f.rule_id}`" for f in findings if f.severity == "BLOCK"][:4]
+        issue_summary = ", ".join(rule_codes) if rule_codes else "strict domain policy breach"
+
+    decision_question = (
+        f"Consolidated PR bundle `{branch}` failed strict gate(s) ({issue_summary}). "
+        "Hold merge and return to owner or defer from Sunday wave?"
+    )
+    option_a = (
+        f"Hold merge (`REVIEW: approved` blocked) and return `{branch}` to `{owner_role}` "
+        f"to remediate {issue_summary}"
+    )
+    option_b = f"Defer `{branch}` out of this Sunday release wave"
+
+    return ArtifactEvaluation(
+        artifact_id=f"bundle-blocker-{bundle_id}",
+        path=f"bundle:{branch}",
+        title=f"[BUNDLE BLOCKER] {label} ({branch})",
+        domain=domain,
+        review_status="pending",
+        author=owner_role,
+        author_normalized=normalize_agent_id(owner_role) or "hermes",
+        requested_reviewers=[reviewer],
+        assigned_reviewer=normalize_agent_id(reviewer) or "grokbot",
+        routing_status="bundle_escalation",
+        preflight_passed=False,
+        approval_allowed=False,
+        review_verdict="ESCALATED_BUNDLE_BLOCKER",
+        recommended_review_state="changes_requested",
+        priority_label="P0",
+        priority_rank=0,
+        impact_score=10,
+        date=packet_date,
+        human_gate=True,
+        decision_question=redact_text_only(decision_question),
+        option_a=redact_text_only(option_a),
+        option_b=redact_text_only(option_b),
+        recommended_option="A",
+        summary=redact_text_only(
+            f"Strict gate failure on consolidated PR bundle {branch}: {issue_summary}."
+        ),
+        secrets_redacted_count=secrets_redacted_count,
+        bundle_id=bundle_id,
+        bundle_branch=branch,
+        findings=list(findings),
+    )
+
+
+def evaluate_bundle_statuses(
+    bundle_status_data: Dict[str, Any],
+    canon_facts: Optional[Dict[str, Any]],
+    strict: bool = False,
+    packet_date: str = "9999-99-99",
+    source_path: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], List[ArtifactEvaluation]]:
+    """Validate reported consolidated PR bundle statuses against ``CONSOLIDATED_BUNDLE_GATES``."""
+    raw_entries: List[Tuple[str, Any]] = []
+    top_level_secret_findings: List[Finding] = []
+    top_level_secrets_count = 0
+
+    meta_keys = {"schema_version", "generated_at", "generated_date", "date", "notes", "metadata"}
+    if "bundles" in bundle_status_data:
+        for mk, mv in bundle_status_data.items():
+            if mk == "bundles":
+                continue
+            _, mk_hits = redact_and_collect_secrets(mv, field_path=str(mk))
+            for hit in mk_hits:
+                top_level_secrets_count += 1
+                top_level_secret_findings.append(
+                    Finding(
+                        rule_id=f"PREFLIGHT-SECRET-{hit['kind']}",
+                        severity="BLOCK",
+                        category="secret",
+                        message=(
+                            f"Accidental secret/token pattern ({hit['kind']}) detected in bundle status "
+                            "metadata and redacted."
+                        ),
+                        snippet=hit["snippet"],
+                    )
+                )
+        bundles_container = bundle_status_data["bundles"]
+        if isinstance(bundles_container, dict):
+            raw_entries = list(bundles_container.items())
+        elif isinstance(bundles_container, list):
+            for idx, item in enumerate(bundles_container):
+                key_hint = (
+                    str(item.get("bundle_id") or item.get("branch") or f"entry-{idx}")
+                    if isinstance(item, dict)
+                    else f"entry-{idx}"
+                )
+                raw_entries.append((key_hint, item))
+        else:
+            raise ValueError("--bundle-status 'bundles' field must be an object or list")
+    else:
+        for k, v in bundle_status_data.items():
+            if k in meta_keys:
+                _, mk_hits = redact_and_collect_secrets(v, field_path=str(k))
+                for hit in mk_hits:
+                    top_level_secrets_count += 1
+                    top_level_secret_findings.append(
+                        Finding(
+                            rule_id=f"PREFLIGHT-SECRET-{hit['kind']}",
+                            severity="BLOCK",
+                            category="secret",
+                            message=(
+                                f"Accidental secret/token pattern ({hit['kind']}) detected in bundle status "
+                                "metadata and redacted."
+                            ),
+                            snippet=hit["snippet"],
+                        )
+                    )
+            else:
+                raw_entries.append((k, v))
+
+    evaluated_by_id: Dict[str, Dict[str, Any]] = {}
+    unknown_evaluated: List[Dict[str, Any]] = []
+    escalated_items: List[ArtifactEvaluation] = []
+    total_secrets_redacted = top_level_secrets_count
+    total_blocking_findings = len(top_level_secret_findings)
+    total_warning_findings = 0
+
+    for raw_key, raw_entry in raw_entries:
+        redacted_entry, secret_hits = redact_and_collect_secrets(raw_entry, field_path=str(raw_key))
+        clean_key, key_hits = redact_secrets(str(raw_key))
+        all_entry_secret_hits = key_hits + secret_hits
+        entry_secrets_count = len(all_entry_secret_hits)
+        total_secrets_redacted += entry_secrets_count
+
+        bundle_findings: List[Finding] = []
+        for hit in all_entry_secret_hits:
+            bundle_findings.append(
+                Finding(
+                    rule_id=f"PREFLIGHT-SECRET-{hit['kind']}",
+                    severity="BLOCK",
+                    category="secret",
+                    message=(
+                        f"Accidental secret/token pattern ({hit['kind']}) detected in bundle metadata "
+                        "and redacted; remove credential before approval."
+                    ),
+                    snippet=hit["snippet"],
+                )
+            )
+
+        if not isinstance(redacted_entry, dict):
+            bundle_findings.append(
+                Finding(
+                    rule_id="BUNDLE-INVALID-ENTRY",
+                    severity="BLOCK",
+                    category="bundle",
+                    message=f"Bundle status entry '{clean_key}' must be a JSON object.",
+                )
+            )
+            redacted_entry = {}
+
+        candidate_id = (
+            resolve_bundle_id(redacted_entry.get("bundle_id"))
+            or resolve_bundle_id(redacted_entry.get("branch"))
+            or resolve_bundle_id(clean_key)
+        )
+
+        if candidate_id is None:
+            bundle_findings.append(
+                Finding(
+                    rule_id="BUNDLE-UNKNOWN-ID",
+                    severity="BLOCK",
+                    category="bundle",
+                    message=(
+                        f"Unregistered consolidated bundle '{clean_key}'. Expected one of: "
+                        + ", ".join(
+                            CONSOLIDATED_BUNDLE_GATES[b]["branch"] for b in CONSOLIDATED_BUNDLE_ORDER
+                        )
+                    ),
+                )
+            )
+            total_blocking_findings += sum(1 for f in bundle_findings if f.severity == "BLOCK")
+            unknown_record = {
+                "bundle_id": clean_key,
+                "branch": redact_text_only(str(redacted_entry.get("branch") or clean_key)),
+                "label": f"Unregistered Bundle ({clean_key})",
+                "domain": "general",
+                "status": "BLOCKED",
+                "approval_allowed": False,
+                "merge_ready": False,
+                "escalated": True,
+                "required_gates_total": 0,
+                "gates_passed_count": 0,
+                "gates": {},
+                "failed_gates": [],
+                "missing_gates": [],
+                "policy_status": "FAIL",
+                "secrets_redacted_count": entry_secrets_count,
+                "findings": [asdict(f) for f in bundle_findings],
+            }
+            unknown_evaluated.append(unknown_record)
+            escalated_items.append(
+                _build_bundle_escalation_item(
+                    bundle_id=clean_key,
+                    branch=unknown_record["branch"],
+                    label=unknown_record["label"],
+                    domain="ops",
+                    owner_role="hermes",
+                    reviewer="grokbot",
+                    failed_gates=[],
+                    missing_gates=[],
+                    findings=bundle_findings,
+                    packet_date=packet_date,
+                    secrets_redacted_count=entry_secrets_count,
+                )
+            )
+            continue
+
+        cfg = CONSOLIDATED_BUNDLE_GATES[candidate_id]
+        branch_name = cfg["branch"]
+        domain = cfg["domain"]
+        owner_role = redact_text_only(str(redacted_entry.get("author") or cfg["owner_role"]).strip())
+        reviewer_raw = str(redacted_entry.get("reviewer") or cfg["default_reviewer"]).strip()
+
+        # Check explicit branch mismatch if both bundle_id and branch were supplied
+        supplied_branch = str(redacted_entry.get("branch") or "").strip()
+        if supplied_branch and supplied_branch.lower() != branch_name.lower():
+            bundle_findings.append(
+                Finding(
+                    rule_id="BUNDLE-BRANCH-MISMATCH",
+                    severity="BLOCK",
+                    category="bundle",
+                    message=(
+                        f"Bundle '{candidate_id}' reported branch '{supplied_branch}', "
+                        f"expected canonical consolidated branch '{branch_name}'."
+                    ),
+                )
+            )
+
+        # Enforce non-author peer review when both author & reviewer are specified
+        if redacted_entry.get("author") and redacted_entry.get("reviewer"):
+            if normalize_agent_id(owner_role) == normalize_agent_id(reviewer_raw):
+                bundle_findings.append(
+                    Finding(
+                        rule_id="PEER-SELF-REVIEW",
+                        severity="BLOCK",
+                        category="routing",
+                        message=(
+                            f"Self-review rejected on bundle '{branch_name}': author "
+                            f"'{normalize_agent_id(owner_role)}' cannot review own bundle."
+                        ),
+                    )
+                )
+
+        # Check explicit top-level bundle status
+        reported_status_raw = redacted_entry.get("status")
+        if reported_status_raw is not None:
+            norm_top, _ = _normalize_gate_status(reported_status_raw)
+            if norm_top == "FAIL":
+                bundle_findings.append(
+                    Finding(
+                        rule_id="BUNDLE-REPORTED-FAIL",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=f"Bundle '{branch_name}' explicitly reported status FAIL/BLOCKED.",
+                    )
+                )
+
+        # Normalize reported gates dictionary
+        raw_gates = redacted_entry.get("gates")
+        reported_gates: Dict[str, Tuple[str, str]] = {}
+        gate_details_list: List[str] = []
+        if isinstance(raw_gates, dict):
+            for gk, gv in raw_gates.items():
+                norm_gid = _normalize_gate_id(gk)
+                g_status, g_details = _normalize_gate_status(gv)
+                reported_gates[norm_gid] = (g_status, g_details)
+                if g_details:
+                    gate_details_list.append(g_details)
+        elif isinstance(raw_gates, list):
+            for item in raw_gates:
+                if isinstance(item, dict) and item.get("id"):
+                    norm_gid = _normalize_gate_id(item["id"])
+                    g_status, g_details = _normalize_gate_status(item)
+                    reported_gates[norm_gid] = (g_status, g_details)
+                    if g_details:
+                        gate_details_list.append(g_details)
+                elif isinstance(item, str) and item.strip():
+                    reported_gates[_normalize_gate_id(item)] = ("PASS", "")
+
+        gate_results: Dict[str, Dict[str, Any]] = {}
+        passed_gates: List[str] = []
+        failed_gates: List[str] = []
+        missing_gates: List[str] = []
+        required_gate_ids = [g["id"] for g in cfg["required_gates"]]
+
+        for gate_spec in cfg["required_gates"]:
+            gid = gate_spec["id"]
+            g_status, g_details = reported_gates.get(gid, ("MISSING", ""))
+            gate_results[gid] = {
+                "status": g_status,
+                "command": gate_spec["command"],
+                "details": redact_text_only(g_details),
+            }
+            if g_status == "PASS":
+                passed_gates.append(gid)
+            elif g_status == "FAIL":
+                failed_gates.append(gid)
+                bundle_findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-FAILED",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=f"Required strict gate '{gid}' FAILED on bundle '{branch_name}'.",
+                        snippet=redact_text_only(g_details),
+                    )
+                )
+            else:
+                missing_gates.append(gid)
+                bundle_findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-MISSING",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=(
+                            f"Required strict gate '{gid}' not passed (status: {g_status}) "
+                            f"on bundle '{branch_name}'."
+                        ),
+                    )
+                )
+
+        # Any additional gate explicitly reported as FAIL also blocks
+        for extra_gid, (extra_status, extra_details) in sorted(reported_gates.items()):
+            if extra_gid not in gate_results and extra_status == "FAIL":
+                failed_gates.append(extra_gid)
+                gate_results[extra_gid] = {
+                    "status": extra_status,
+                    "command": extra_gid,
+                    "details": redact_text_only(extra_details),
+                }
+                bundle_findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-FAILED",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=f"Reported gate '{extra_gid}' FAILED on bundle '{branch_name}'.",
+                        snippet=redact_text_only(extra_details),
+                    )
+                )
+
+        # Validate explicit policy check booleans if supplied
+        raw_checks = redacted_entry.get("checks")
+        checks_map: Dict[str, Any] = raw_checks if isinstance(raw_checks, dict) else {}
+        for policy_key in cfg["required_policies"]:
+            if policy_key in checks_map and checks_map[policy_key] is False:
+                bundle_findings.append(
+                    Finding(
+                        rule_id=f"BUNDLE-POLICY-{policy_key.upper()}",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=(
+                            f"Domain policy check '{policy_key}' reported FALSE on bundle '{branch_name}'."
+                        ),
+                    )
+                )
+
+        # Domain-specific deterministic content preflight on bundle metadata
+        bundle_text = _extract_bundle_text_fields(redacted_entry, gate_details_list)
+        if domain == "literary":
+            bundle_findings.extend(
+                run_literary_canon_preflight(bundle_text, fm={}, canon_facts=canon_facts)
+            )
+        elif domain == "film":
+            made_with_ai_flag = checks_map.get("made_with_ai")
+            bundle_findings.extend(
+                run_film_preflight(
+                    bundle_text,
+                    fm={"made_with_ai": made_with_ai_flag},
+                    canon_facts=canon_facts,
+                    require_made_with_ai=True,
+                )
+            )
+        elif domain == "goalchain":
+            gc_findings = run_goalchain_preflight(bundle_text, canon_facts=canon_facts)
+            devnet_attested = (checks_map.get("devnet_only") is True) or bool(
+                _DEVNET_EXPLICIT_RE.search(bundle_text)
+            )
+            has_devnet_finding = False
+            for gf in gc_findings:
+                if gf.rule_id == "GOALCHAIN-MISSING-DEVNET-FRAMING":
+                    has_devnet_finding = True
+                    if not devnet_attested:
+                        gf.severity = "BLOCK"
+                        bundle_findings.append(gf)
+                else:
+                    bundle_findings.append(gf)
+            if not devnet_attested and not has_devnet_finding:
+                bundle_findings.append(
+                    Finding(
+                        rule_id="GOALCHAIN-MISSING-DEVNET-FRAMING",
+                        severity="BLOCK",
+                        category="goalchain",
+                        message=(
+                            f"GoalChain bundle '{branch_name}' must explicitly attest Solana "
+                            "Devnet / Localnet sandbox scope (no mainnet)."
+                        ),
+                    )
+                )
+
+        blocking_cnt = sum(1 for f in bundle_findings if f.severity == "BLOCK")
+        warning_cnt = sum(1 for f in bundle_findings if f.severity == "WARN")
+        total_blocking_findings += blocking_cnt
+        total_warning_findings += warning_cnt
+
+        policy_findings = [
+            f
+            for f in bundle_findings
+            if f.severity == "BLOCK"
+            and f.rule_id not in ("BUNDLE-GATE-FAILED", "BUNDLE-GATE-MISSING")
+        ]
+        is_blocked = blocking_cnt > 0 or (strict and warning_cnt > 0)
+        bundle_status = "BLOCKED" if is_blocked else "READY"
+
+        record: Dict[str, Any] = {
+            "bundle_id": candidate_id,
+            "branch": branch_name,
+            "label": cfg["label"],
+            "domain": domain,
+            "owner_role": owner_role,
+            "reviewer": normalize_agent_id(reviewer_raw) or cfg["default_reviewer"],
+            "status": bundle_status,
+            "approval_allowed": not is_blocked,
+            "merge_ready": not is_blocked,
+            "escalated": is_blocked,
+            "required_gates_total": len(required_gate_ids),
+            "gates_passed_count": len(passed_gates),
+            "gates": gate_results,
+            "failed_gates": failed_gates,
+            "missing_gates": missing_gates,
+            "policy_invariants": list(cfg["policy_invariants"]),
+            "policy_status": "FAIL" if policy_findings else "PASS",
+            "summary": redact_text_only(str(redacted_entry.get("summary") or "").strip()),
+            "notes": redact_text_only(str(redacted_entry.get("notes") or "").strip()),
+            "secrets_redacted_count": entry_secrets_count,
+            "findings": [asdict(f) for f in bundle_findings],
+        }
+        evaluated_by_id[candidate_id] = record
+
+        if is_blocked:
+            escalated_items.append(
+                _build_bundle_escalation_item(
+                    bundle_id=candidate_id,
+                    branch=branch_name,
+                    label=cfg["label"],
+                    domain=domain,
+                    owner_role=owner_role,
+                    reviewer=record["reviewer"],
+                    failed_gates=failed_gates,
+                    missing_gates=missing_gates,
+                    findings=bundle_findings,
+                    packet_date=packet_date,
+                    secrets_redacted_count=entry_secrets_count,
+                )
+            )
+
+    # Order deterministically by CONSOLIDATED_BUNDLE_ORDER, then any unknown entries
+    ordered_bundles: List[Dict[str, Any]] = [
+        evaluated_by_id[bid] for bid in CONSOLIDATED_BUNDLE_ORDER if bid in evaluated_by_id
+    ] + unknown_evaluated
+
+    missing_bundles = [bid for bid in CONSOLIDATED_BUNDLE_ORDER if bid not in evaluated_by_id]
+    missing_bundle_findings: List[Finding] = []
+    for missing_bid in missing_bundles:
+        missing_branch = CONSOLIDATED_BUNDLE_GATES[missing_bid]["branch"]
+        sev = "BLOCK" if strict else "WARN"
+        missing_bundle_findings.append(
+            Finding(
+                rule_id="BUNDLE-NOT-REPORTED",
+                severity=sev,
+                category="bundle",
+                message=(
+                    f"Consolidated bundle '{missing_branch}' was not reported in --bundle-status."
+                ),
+            )
+        )
+        if sev == "BLOCK":
+            total_blocking_findings += 1
+        else:
+            total_warning_findings += 1
+
+    ready_count = sum(1 for b in ordered_bundles if b["status"] == "READY")
+    blocked_count = sum(1 for b in ordered_bundles if b["status"] == "BLOCKED")
+    overall_bundle_status = (
+        "BLOCKED"
+        if blocked_count > 0 or total_blocking_findings > 0 or (strict and total_warning_findings > 0)
+        else "READY"
+    )
+
+    bundle_readiness: Dict[str, Any] = {
+        "provided": True,
+        "source_path": str(source_path) if source_path else None,
+        "registered_bundles": list(CONSOLIDATED_BUNDLE_ORDER),
+        "status": overall_bundle_status,
+        "evaluated_count": len(ordered_bundles),
+        "ready_count": ready_count,
+        "blocked_count": blocked_count,
+        "escalated_count": len(escalated_items),
+        "missing_bundles": missing_bundles,
+        "blocking_findings_count": total_blocking_findings,
+        "warning_findings_count": total_warning_findings,
+        "secrets_redacted_count": total_secrets_redacted,
+        "global_findings": [asdict(f) for f in (top_level_secret_findings + missing_bundle_findings)],
+        "bundles": ordered_bundles,
+    }
+    return bundle_readiness, escalated_items
 
 
 def _extract_first_heading_or_stem(body: str, path: Path) -> str:
@@ -1250,10 +2095,130 @@ def evaluate_artifact(
     )
 
     # 4. Domain-specific deterministic preflight checks
-    if domain == "literary":
+    bundle_id: Optional[str] = None
+    bundle_branch: Optional[str] = None
+    raw_bundle_ref = fm.get("bundle")
+    raw_branch_ref = fm.get("branch")
+    if raw_bundle_ref is not None and str(raw_bundle_ref).strip():
+        resolved_bid = resolve_bundle_id(raw_bundle_ref)
+        if resolved_bid is None:
+            findings.append(
+                Finding(
+                    rule_id="BUNDLE-UNKNOWN-ID",
+                    severity="BLOCK",
+                    category="bundle",
+                    message=(
+                        f"Unknown consolidated bundle '{redact_text_only(str(raw_bundle_ref).strip())}' "
+                        "in artifact frontmatter."
+                    ),
+                )
+            )
+        else:
+            bundle_id = resolved_bid
+            bundle_branch = CONSOLIDATED_BUNDLE_GATES[resolved_bid]["branch"]
+    elif raw_branch_ref is not None and str(raw_branch_ref).strip():
+        resolved_bid = resolve_bundle_id(raw_branch_ref)
+        if resolved_bid is not None:
+            bundle_id = resolved_bid
+            bundle_branch = CONSOLIDATED_BUNDLE_GATES[resolved_bid]["branch"]
+
+    effective_domains = {domain}
+    if bundle_id is not None:
+        effective_domains.add(CONSOLIDATED_BUNDLE_GATES[bundle_id]["domain"])
+
+    if "literary" in effective_domains:
         findings.extend(run_literary_canon_preflight(scannable_text, fm, canon_facts))
-    elif domain == "goalchain":
-        findings.extend(run_goalchain_preflight(scannable_text, canon_facts))
+    if "film" in effective_domains:
+        findings.extend(
+            run_film_preflight(
+                scannable_text,
+                fm,
+                canon_facts,
+                require_made_with_ai=True,
+            )
+        )
+    if "goalchain" in effective_domains:
+        gc_findings = run_goalchain_preflight(scannable_text, canon_facts)
+        if bundle_id == "goalchain-devnet":
+            has_devnet_mention = bool(_DEVNET_EXPLICIT_RE.search(scannable_text))
+            has_devnet_finding = False
+            for gf in gc_findings:
+                if gf.rule_id == "GOALCHAIN-MISSING-DEVNET-FRAMING":
+                    has_devnet_finding = True
+                    gf.severity = "BLOCK"
+                findings.append(gf)
+            if not has_devnet_mention and not has_devnet_finding:
+                findings.append(
+                    Finding(
+                        rule_id="GOALCHAIN-MISSING-DEVNET-FRAMING",
+                        severity="BLOCK",
+                        category="goalchain",
+                        message=(
+                            "GoalChain consolidated bundle artifact must explicitly declare "
+                            "'Devnet', 'Localnet', or 'sandbox' scope."
+                        ),
+                    )
+                )
+        else:
+            findings.extend(gc_findings)
+
+    # 4b. Consolidated bundle strict gate attestation validation on bundle-tagged artifacts
+    if bundle_id is not None:
+        bcfg = CONSOLIDATED_BUNDLE_GATES[bundle_id]
+        raw_passed = fm.get("gates_passed") or fm.get("gates") or []
+        raw_failed = fm.get("gates_failed") or []
+        if isinstance(raw_passed, str):
+            passed_set = {
+                _normalize_gate_id(p) for p in re.split(r"[,|]", raw_passed) if p.strip()
+            }
+        elif isinstance(raw_passed, list):
+            passed_set = {_normalize_gate_id(p) for p in raw_passed if str(p).strip()}
+        else:
+            passed_set = set()
+
+        if isinstance(raw_failed, str):
+            failed_set = {
+                _normalize_gate_id(p) for p in re.split(r"[,|]", raw_failed) if p.strip()
+            }
+        elif isinstance(raw_failed, list):
+            failed_set = {_normalize_gate_id(p) for p in raw_failed if str(p).strip()}
+        else:
+            failed_set = set()
+
+        for gate_spec in bcfg["required_gates"]:
+            gid = gate_spec["id"]
+            if gid in failed_set:
+                findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-FAILED",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=f"Required strict gate '{gid}' failed for bundle '{bcfg['branch']}'.",
+                    )
+                )
+            elif gid not in passed_set:
+                findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-MISSING",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=(
+                            f"Required strict gate '{gid}' missing from `gates_passed` "
+                            f"for bundle '{bcfg['branch']}'."
+                        ),
+                    )
+                )
+
+        for extra_fail in sorted(failed_set):
+            if all(extra_fail != gs["id"] for gs in bcfg["required_gates"]):
+                findings.append(
+                    Finding(
+                        rule_id="BUNDLE-GATE-FAILED",
+                        severity="BLOCK",
+                        category="bundle",
+                        message=f"Reported gate '{extra_fail}' failed for bundle '{bcfg['branch']}'.",
+                    )
+                )
 
     # 5. Compute approval gate verdict
     priority_label, priority_rank = parse_priority(fm.get("priority"))
@@ -1318,6 +2283,8 @@ def evaluate_artifact(
         recommended_option=recommended_option,
         summary=summary,
         secrets_redacted_count=len(secret_hits),
+        bundle_id=bundle_id,
+        bundle_branch=bundle_branch,
         findings=findings,
     )
 
@@ -1338,8 +2305,10 @@ def run_relay(
     max_items: int = MAX_DECISION_ITEMS_HARD_CAP,
     strict: bool = False,
     packet_date: Optional[str] = None,
+    bundle_status_path: Optional[Path] = None,
+    bundle_status_data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Scan ``inbox_dir``, enforce peer QA + preflight, and compile packet."""
+    """Scan ``inbox_dir``, enforce peer QA + preflight + bundle gates, and compile packet."""
     if max_items < 1 or max_items > MAX_DECISION_ITEMS_HARD_CAP:
         raise ValueError(
             f"max_items must be between 1 and {MAX_DECISION_ITEMS_HARD_CAP}, got {max_items}"
@@ -1351,6 +2320,10 @@ def run_relay(
     )
     if resolved_canon is not None and resolved_canon.is_file():
         canon_facts = load_canon_facts(resolved_canon)
+
+    loaded_bundle_data: Optional[Dict[str, Any]] = bundle_status_data
+    if loaded_bundle_data is None and bundle_status_path is not None:
+        loaded_bundle_data = load_bundle_status_file(bundle_status_path)
 
     # Discover markdown files deterministically, skipping hidden dirs/files and symlinks
     inbox_resolved = inbox_dir.resolve()
@@ -1385,8 +2358,37 @@ def run_relay(
         else:
             evaluations.append(ev)
 
+    date_stamp = packet_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    bundle_escalations: List[ArtifactEvaluation] = []
+    if loaded_bundle_data is not None:
+        bundle_readiness, bundle_escalations = evaluate_bundle_statuses(
+            bundle_status_data=loaded_bundle_data,
+            canon_facts=canon_facts,
+            strict=strict,
+            packet_date=date_stamp,
+            source_path=bundle_status_path,
+        )
+    else:
+        bundle_readiness = {
+            "provided": False,
+            "source_path": None,
+            "registered_bundles": list(CONSOLIDATED_BUNDLE_ORDER),
+            "status": "NOT_PROVIDED",
+            "evaluated_count": 0,
+            "ready_count": 0,
+            "blocked_count": 0,
+            "escalated_count": 0,
+            "missing_bundles": [],
+            "blocking_findings_count": 0,
+            "warning_findings_count": 0,
+            "secrets_redacted_count": 0,
+            "global_findings": [],
+            "bundles": [],
+        }
+
     human_eligible = sorted(
-        [ev for ev in evaluations if ev.approval_allowed and ev.human_gate],
+        [ev for ev in evaluations if ev.approval_allowed and ev.human_gate] + bundle_escalations,
         key=_sort_key,
     )
     peer_only = sorted(
@@ -1401,12 +2403,18 @@ def run_relay(
     decision_items = human_eligible[:max_items]
     overflow_items = human_eligible[max_items:]
 
-    date_stamp = packet_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     est_minutes = min(TIME_BUDGET_MINUTES, len(decision_items) * MINUTES_PER_ITEM)
 
-    total_blocking = sum(ev.blocking_count for ev in evaluations)
-    total_warnings = sum(ev.warning_count for ev in evaluations)
-    total_secrets_redacted = sum(ev.secrets_redacted_count for ev in evaluations)
+    total_blocking = (
+        sum(ev.blocking_count for ev in evaluations) + bundle_readiness["blocking_findings_count"]
+    )
+    total_warnings = (
+        sum(ev.warning_count for ev in evaluations) + bundle_readiness["warning_findings_count"]
+    )
+    total_secrets_redacted = (
+        sum(ev.secrets_redacted_count for ev in evaluations)
+        + bundle_readiness["secrets_redacted_count"]
+    )
 
     if total_blocking > 0 or (strict and total_warnings > 0):
         overall_status = "FAIL"
@@ -1420,6 +2428,7 @@ def run_relay(
         "generated_date": date_stamp,
         "inbox": str(inbox_dir),
         "canon_path": str(resolved_canon) if resolved_canon else None,
+        "bundle_status_path": str(bundle_status_path) if bundle_status_path else None,
         "strict": strict,
         "max_items": max_items,
         "status": overall_status,
@@ -1435,9 +2444,14 @@ def run_relay(
             "blocking_findings": total_blocking,
             "warning_findings": total_warnings,
             "secrets_redacted": total_secrets_redacted,
+            "bundles_evaluated": bundle_readiness["evaluated_count"],
+            "bundles_ready": bundle_readiness["ready_count"],
+            "bundles_blocked": bundle_readiness["blocked_count"],
+            "bundle_escalations": bundle_readiness["escalated_count"],
             "estimated_nico_minutes": est_minutes,
             "time_budget_minutes": TIME_BUDGET_MINUTES,
         },
+        "bundle_readiness": bundle_readiness,
         "decision_packet": [asdict(ev) for ev in decision_items],
         "overflow_queue": [asdict(ev) for ev in overflow_items],
         "peer_only_approved": [asdict(ev) for ev in peer_only],
@@ -1459,13 +2473,23 @@ def render_decision_packet_markdown(report: Dict[str, Any]) -> str:
     s = report["summary"]
     date_stamp = report["generated_date"]
     cap = report["max_items"]
+    bundle_readiness: Dict[str, Any] = report.get("bundle_readiness") or {}
+    has_bundles = bool(bundle_readiness.get("provided"))
+
+    bundle_summary_tag = ""
+    if has_bundles:
+        total_reg = len(bundle_readiness.get("registered_bundles", CONSOLIDATED_BUNDLE_ORDER))
+        bundle_summary_tag = (
+            f" · **Bundles Ready:** `{bundle_readiness.get('ready_count', 0)}/{total_reg}`"
+        )
+
     lines: List[str] = [
         f"# Sunday 15-Minute Decision Packet — {date_stamp}",
         "",
         (
             f"> **Status:** `{report['status']}` · **Human Gate Items:** `{s['decision_packet_count']}/{cap}` "
             f"· **Overflow Queued:** `{s['overflow_queued_count']}` · **Blocked (Returned to Peers):** "
-            f"`{s['blocked_count']}` · **Est. Nico Time:** `<= {s['estimated_nico_minutes']} min` "
+            f"`{s['blocked_count']}`{bundle_summary_tag} · **Est. Nico Time:** `<= {s['estimated_nico_minutes']} min` "
             f"(budget `{s['time_budget_minutes']} min`)"
         ),
         "",
@@ -1476,46 +2500,98 @@ def render_decision_packet_markdown(report: Dict[str, Any]) -> str:
     peer_only: List[Dict[str, Any]] = report["peer_only_approved"]
     blocked: List[Dict[str, Any]] = report["blocked"]
 
-    if s["pending_found"] == 0:
+    if s["pending_found"] == 0 and not decision_items:
         lines.extend(
             [
-                "## Binary Decisions (0 / 5)",
+                f"## Binary Decisions (0 / {cap})",
                 "",
                 "Inbox clear — **0 pending artifacts** require Nico's human gate this Sunday (0 minutes required).",
                 "",
             ]
         )
-        return redact_text_only("\n".join(lines).rstrip() + "\n")
-
-    lines.append(f"## Binary Decisions ({len(decision_items)} / {cap} Cap)")
-    lines.append("")
-
-    if not decision_items:
-        lines.append(
-            "_No preflight-verified items ready for Nico's human gate (see Blocked / Peer-Only sections below)._"
-        )
-        lines.append("")
     else:
-        for idx, item in enumerate(decision_items, start=1):
-            rec = item["recommended_option"]
-            rec_a = " *(Recommended)*" if rec == "A" else ""
-            rec_b = " *(Recommended)*" if rec == "B" else ""
-            lines.extend(
-                [
-                    (
-                        f"### {idx}. [{item['priority_label']} · Impact {item['impact_score']}/10 · "
-                        f"`{item['domain']}`] {item['title']}"
-                    ),
-                    (
-                        f"- **Route:** `{item['author_normalized']}` -> peer `{item['assigned_reviewer']}` "
-                        f"(`{item['routing_status']}`) · **Preflight:** `PASS` · **Artifact:** `{item['path']}`"
-                    ),
-                    f"- **Decision:** {item['decision_question']}",
-                    f"- **[ ] Option A{rec_a}:** {item['option_a']}",
-                    f"- **[ ] Option B{rec_b}:** {item['option_b']}",
-                    "",
-                ]
+        lines.append(f"## Binary Decisions ({len(decision_items)} / {cap} Cap)")
+        lines.append("")
+
+        if not decision_items:
+            lines.append(
+                "_No preflight-verified items ready for Nico's human gate (see Blocked / Peer-Only sections below)._"
             )
+            lines.append("")
+        else:
+            for idx, item in enumerate(decision_items, start=1):
+                rec = item["recommended_option"]
+                rec_a = " *(Recommended)*" if rec == "A" else ""
+                rec_b = " *(Recommended)*" if rec == "B" else ""
+                preflight_label = (
+                    f"BLOCKED ({item['review_verdict']})"
+                    if not item.get("preflight_passed", True)
+                    else "PASS"
+                )
+                lines.extend(
+                    [
+                        (
+                            f"### {idx}. [{item['priority_label']} · Impact {item['impact_score']}/10 · "
+                            f"`{item['domain']}`] {item['title']}"
+                        ),
+                        (
+                            f"- **Route:** `{item['author_normalized']}` -> peer `{item['assigned_reviewer']}` "
+                            f"(`{item['routing_status']}`) · **Preflight:** `{preflight_label}` · **Artifact:** `{item['path']}`"
+                        ),
+                        f"- **Decision:** {item['decision_question']}",
+                        f"- **[ ] Option A{rec_a}:** {item['option_a']}",
+                        f"- **[ ] Option B{rec_b}:** {item['option_b']}",
+                        "",
+                    ]
+                )
+
+    if has_bundles:
+        total_reg = len(bundle_readiness.get("registered_bundles", CONSOLIDATED_BUNDLE_ORDER))
+        lines.extend(
+            [
+                (
+                    f"## Consolidated PR Bundle Readiness "
+                    f"({bundle_readiness.get('ready_count', 0)} / {total_reg} Ready)"
+                ),
+                "",
+                "| Bundle | Branch | Domain | Strict Gates | Policy | Status |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+        for b in bundle_readiness.get("bundles", []):
+            gate_cell = f"{b['gates_passed_count']}/{b['required_gates_total']} PASS"
+            issues = [f"`{g}`" for g in b.get("failed_gates", [])] + [
+                f"`{g}` (missing)" for g in b.get("missing_gates", [])
+            ]
+            if issues:
+                gate_cell += f" (failed/missing: {', '.join(issues)})"
+            status_cell = (
+                "`BLOCKED` (Escalated)" if b.get("escalated") else f"`{b['status']}`"
+            )
+            lines.append(
+                f"| {_md_escape_cell(b['label'])} | `{_md_escape_cell(b['branch'])}` | "
+                f"`{b['domain']}` | {_md_escape_cell(gate_cell)} | `{b['policy_status']}` | {status_cell} |"
+            )
+        for missing_bid in bundle_readiness.get("missing_bundles", []):
+            mcfg = CONSOLIDATED_BUNDLE_GATES[missing_bid]
+            lines.append(
+                f"| {_md_escape_cell(mcfg['label'])} | `{_md_escape_cell(mcfg['branch'])}` | "
+                f"`{mcfg['domain']}` | 0/{len(mcfg['required_gates'])} (not reported) | `PENDING` | `NOT_REPORTED` |"
+            )
+        lines.append("")
+
+        blocked_bundles = [b for b in bundle_readiness.get("bundles", []) if b["status"] == "BLOCKED"]
+        if blocked_bundles:
+            lines.append("### Bundle Gate Blockers")
+            lines.append("")
+            for b in blocked_bundles:
+                codes = ", ".join(
+                    f"`{f['rule_id']}`" for f in b.get("findings", []) if f.get("severity") == "BLOCK"
+                )
+                lines.append(
+                    f"- **`{b['branch']}`** (`REVIEW: approved` blocked): {codes or '`BUNDLE-BLOCKED`'}"
+                )
+            lines.append("")
 
     if overflow_items:
         lines.extend(
@@ -1609,6 +2685,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional path to Canon v7.1 canon_facts.json (auto-discovered by default).",
     )
     parser.add_argument(
+        "--bundle-status",
+        default=None,
+        help=(
+            "Optional path to consolidated PR bundle gate status JSON "
+            "(validates GoalWorld Site, Film Pipeline & GoalChain Devnet strict gates)."
+        ),
+    )
+    parser.add_argument(
         "--max-items",
         type=int,
         default=MAX_DECISION_ITEMS_HARD_CAP,
@@ -1672,6 +2756,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 2
 
+    bundle_status_path: Optional[Path] = None
+    loaded_bundle_data: Optional[Dict[str, Any]] = None
+    if args.bundle_status is not None:
+        bundle_status_path = Path(args.bundle_status)
+        try:
+            # Fail-closed validation (symlink/non-file/size/JSON check) before running relay
+            loaded_bundle_data = load_bundle_status_file(bundle_status_path)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            sys.stderr.write(redact_text_only(f"[peer_qa_relay] ERROR: {exc}\n"))
+            return 2
+
     out_path: Optional[Path] = Path(args.out) if args.out else None
     if out_path is not None and out_path.exists() and out_path.is_dir():
         sys.stderr.write(
@@ -1688,6 +2783,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             max_items=args.max_items,
             strict=args.strict,
             packet_date=args.date,
+            bundle_status_path=bundle_status_path,
+            bundle_status_data=loaded_bundle_data,
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         sys.stderr.write(redact_text_only(f"[peer_qa_relay] ERROR: {exc}\n"))
