@@ -2441,6 +2441,808 @@ function buildJsonLd(slug, canonical, meta, body) {
   return safeJsonForScript({ "@context": "https://schema.org", "@graph": graph });
 }
 
+// ---- Bilingual EN/ES Spoiler-Free 15-Chapter + Epilogue Companion Index (/book & /es/book) ----
+const CHAPTER_GUIDE_SECTION_KEYS = [
+  "kicker",
+  "badge",
+  "heading",
+  "lead",
+  "filterLabel",
+  "bookmarksOnlyLabel",
+  "clearBookmarksLabel",
+  "bookmarkAddLabel",
+  "bookmarkSavedLabel",
+  "bookmarkAriaAdd",
+  "bookmarkAriaRemove",
+  "countTemplate",
+  "countFilteredTemplate",
+  "countBookmarkedOnlyTemplate",
+  "emptyMessage",
+  "clearedMessage",
+  "craftDisclosure",
+];
+
+const CHAPTER_GUIDE_ENTRY_LANG_KEYS = [
+  "label",
+  "title",
+  "spoiler_free_hook",
+  "focus_tags",
+];
+
+const CHAPTER_GUIDE_EXTRA_SPOILER_RULES = [
+  { code: "spoiler-architect-ally", re: /Architect[^.!?\n]{0,80}(?:converted\s+ally|parasite\s+to\s+facilitator|quiet\s+bridge)/i },
+  { code: "spoiler-spire-petals", re: /emitter\s+petals\s+stood\s+wide\s+open/i },
+  { code: "spoiler-martin-cage", re: /Martin\s+Catalano[^.!?\n]{0,80}(?:cage|harness|spine)/i },
+];
+
+function assertExactChapterGuideKeys(obj, expectedKeys, pathLabel) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    throw new Error(`chapter-guide.json: ${pathLabel} must be a plain JSON object`);
+  }
+  const expectedSet = new Set(expectedKeys);
+  for (const key of Object.keys(obj)) {
+    if (isForbiddenGlossaryKey(key)) {
+      throw new Error(`chapter-guide.json: ${pathLabel} contains forbidden prototype key "${key}"`);
+    }
+    if (BOOK_FAQ_VOLATILE_KEYS.has(key)) {
+      throw new Error(`chapter-guide.json: ${pathLabel} contains forbidden volatile timestamp key "${key}"`);
+    }
+    if (!expectedSet.has(key)) {
+      throw new Error(`chapter-guide.json: ${pathLabel} contains stray/unknown field "${key}"`);
+    }
+  }
+  for (const reqKey of expectedKeys) {
+    if (!Object.prototype.hasOwnProperty.call(obj, reqKey)) {
+      throw new Error(`chapter-guide.json: ${pathLabel} missing required field "${reqKey}"`);
+    }
+  }
+}
+
+function assertSafeChapterGuideText(text, fieldPath) {
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error(`chapter-guide.json: ${fieldPath} must be a non-empty string`);
+  }
+  if (text !== text.trim()) {
+    throw new Error(`chapter-guide.json: ${fieldPath} has leading or trailing whitespace`);
+  }
+  if (/\s{2,}/.test(text)) {
+    throw new Error(`chapter-guide.json: ${fieldPath} contains consecutive whitespace`);
+  }
+  if (BOOK_FAQ_TEMPLATE_TOKEN_RE.test(text)) {
+    throw new Error(`chapter-guide.json: ${fieldPath} contains forbidden template placeholder syntax`);
+  }
+  if (BOOK_FAQ_FORBIDDEN_CHARS_RE.test(text)) {
+    throw new Error(
+      `chapter-guide.json: ${fieldPath} contains forbidden control, invisible, bidi, fullwidth, or homoglyph characters`
+    );
+  }
+  if (UNIVERSE_GLOSSARY_HTML_SYNTAX_RE.test(text)) {
+    throw new Error(`chapter-guide.json: ${fieldPath} contains forbidden script/HTML/event syntax`);
+  }
+}
+
+function assertChapterGuideTextClean(text, fieldPath) {
+  const folded = foldCanonPolicyText(text);
+  for (const { code, re } of BOOK_FAQ_FORBIDDEN_POLICY_RULES) {
+    const m = text.match(re) || folded.match(re);
+    if (m) {
+      throw new Error(`chapter-guide.json: ${fieldPath} violates Canon v7.1 policy [${code}] (${m[0]})`);
+    }
+  }
+  for (const { code, re } of UNIVERSE_GLOSSARY_EXTRA_FORBIDDEN_RULES) {
+    const m = text.match(re) || folded.match(re);
+    if (m) {
+      throw new Error(`chapter-guide.json: ${fieldPath} violates Canon v7.1 policy [${code}] (${m[0]})`);
+    }
+  }
+  for (const { code, re } of CHAPTER_GUIDE_EXTRA_SPOILER_RULES) {
+    const m = text.match(re) || folded.match(re);
+    if (m) {
+      throw new Error(`chapter-guide.json: ${fieldPath} violates spoiler-free policy [${code}] (${m[0]})`);
+    }
+  }
+  const strippedNegatedSynthetic = folded
+    .replace(/\b(?:zero|no|without)\s+synthetic\s+narrat(?:or|ion)\b/gi, "")
+    .replace(/\bsin\s+narracion\s+sintetica\b/gi, "");
+  const synthMatch = strippedNegatedSynthetic.match(/\bsynthetic\s+narrat(?:or|ion)\b|\bnarracion\s+sintetica\b/i);
+  if (synthMatch) {
+    throw new Error(
+      `chapter-guide.json: ${fieldPath} violates Canon v7.1 policy [policy-synthetic-narration] (${synthMatch[0]})`
+    );
+  }
+}
+
+function parseChapterGuideJsonSafe(rawText) {
+  if (typeof rawText !== "string" || !rawText.trim()) {
+    throw new Error("chapter-guide.json: source JSON must be a non-empty string");
+  }
+  return JSON.parse(rawText, (key, value) => {
+    if (key && isForbiddenGlossaryKey(key)) {
+      throw new Error(`chapter-guide.json: forbidden prototype key "${key}"`);
+    }
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const safeObj = Object.create(null);
+      for (const k of Object.keys(value)) {
+        if (isForbiddenGlossaryKey(k)) {
+          throw new Error(`chapter-guide.json: forbidden prototype key "${k}"`);
+        }
+        safeObj[k] = value[k];
+      }
+      return safeObj;
+    }
+    return value;
+  });
+}
+
+function assertChapterGuideCanonCompliance(data) {
+  const corpora = { en: [], es: [] };
+  for (const lang of ["en", "es"]) {
+    const sec = data.section[lang];
+    for (const key of CHAPTER_GUIDE_SECTION_KEYS) {
+      assertChapterGuideTextClean(sec[key], `section.${lang}.${key}`);
+      corpora[lang].push(sec[key]);
+    }
+  }
+  for (let i = 0; i < data.acts.length; i++) {
+    const act = data.acts[i];
+    assertChapterGuideTextClean(act.en, `acts[${i}].en`);
+    assertChapterGuideTextClean(act.es, `acts[${i}].es`);
+    corpora.en.push(act.en);
+    corpora.es.push(act.es);
+  }
+  for (let i = 0; i < data.entries.length; i++) {
+    const entry = data.entries[i];
+    for (const lang of ["en", "es"]) {
+      const blk = entry[lang];
+      for (const f of ["label", "title", "spoiler_free_hook"]) {
+        assertChapterGuideTextClean(blk[f], `entries[${i}].${lang}.${f}`);
+        corpora[lang].push(blk[f]);
+      }
+      for (let t = 0; t < blk.focus_tags.length; t++) {
+        assertChapterGuideTextClean(blk.focus_tags[t], `entries[${i}].${lang}.focus_tags[${t}]`);
+        corpora[lang].push(blk.focus_tags[t]);
+      }
+    }
+  }
+
+  const enBlob = corpora.en.join("\n");
+  const esBlob = corpora.es.join("\n");
+
+  const requiredEnMarkers = [
+    "15 chapters + epilogue",
+    "2027",
+    "$0.99",
+    "$3.99",
+    "Neo-Citania",
+    "Mileo Chen",
+    "Kora Vega",
+    "Sierra Catalano",
+    "Darius Thorne",
+    "Owen Roth",
+    "Emma Lockhart",
+    "Protocol 23-R",
+    "432 Hz",
+    "528 Hz",
+    "Made with AI",
+    "Nico Pez",
+  ];
+  for (const marker of requiredEnMarkers) {
+    if (!enBlob.includes(marker)) {
+      throw new Error(`chapter-guide.json: EN data missing required Canon v7.1 marker "${marker}"`);
+    }
+  }
+  if (
+    !/Kora\s+Vega(?!(?:[^.!?\n]{0,60}\b(?:not|never|no\s+longer)\b[^.!?\n]{0,30}\bpartner\b))[^.!?\n]{0,140}\bpartner\b|\bpartner\b[^.!?\n]{0,140}Kora\s+Vega/.test(
+      enBlob
+    )
+  ) {
+    throw new Error("chapter-guide.json: EN data must explicitly affirm Kora Vega as Mileo Chen's partner");
+  }
+  if (!/\b(?:zero|no)\s+synthetic\s+narration\b/i.test(enBlob)) {
+    throw new Error("chapter-guide.json: EN data must explicitly affirm zero synthetic narration");
+  }
+  if (!/\bcaptions(?:[-\s]only)?\b/i.test(enBlob) || !/\bhuman\s+voice\b/i.test(enBlob)) {
+    throw new Error("chapter-guide.json: EN data must explicitly affirm captions-only and Nico's human voice policy");
+  }
+
+  const requiredEsMarkers = [
+    "15 capítulos + epílogo",
+    "2027",
+    "$0.99",
+    "$3.99",
+    "Neo-Citania",
+    "Mileo Chen",
+    "Kora Vega",
+    "Sierra Catalano",
+    "Darius Thorne",
+    "Owen Roth",
+    "Emma Lockhart",
+    "Protocolo 23-R",
+    "432 Hz",
+    "528 Hz",
+    "Made with AI",
+    "Nico Pez",
+  ];
+  for (const marker of requiredEsMarkers) {
+    if (!esBlob.includes(marker)) {
+      throw new Error(`chapter-guide.json: ES data missing required Canon v7.1 marker "${marker}"`);
+    }
+  }
+  if (
+    !/Kora\s+Vega(?!(?:[^.!?\n]{0,60}\b(?:no\s+es|nunca)\b[^.!?\n]{0,30}\bpareja\b))[^.!?\n]{0,140}\bpareja\b|\bpareja\b[^.!?\n]{0,140}Kora\s+Vega/.test(
+      esBlob
+    )
+  ) {
+    throw new Error("chapter-guide.json: ES data must explicitly affirm Kora Vega as Mileo Chen's pareja");
+  }
+  if (!/\bsin\s+narraci[oó]n\s+sint[eé]tica\b/i.test(esBlob)) {
+    throw new Error("chapter-guide.json: ES data must explicitly affirm sin narración sintética");
+  }
+  if (!/\bsubt[ií]tulos\b/i.test(esBlob) || !/\bvoz\s+humana\b/i.test(esBlob)) {
+    throw new Error("chapter-guide.json: ES data must explicitly affirm subtítulos and voz humana policy");
+  }
+}
+
+function validateChapterGuideData(rawData) {
+  assertExactChapterGuideKeys(
+    rawData,
+    ["schemaVersion", "canonVersion", "edition", "structure", "section", "acts", "entries"],
+    "root"
+  );
+  if (rawData.schemaVersion !== "1.0.0") {
+    throw new Error(`chapter-guide.json: unsupported schemaVersion "${rawData.schemaVersion}" (expected "1.0.0")`);
+  }
+  if (typeof rawData.canonVersion !== "string" || rawData.canonVersion !== "7.1") {
+    throw new Error(`chapter-guide.json: expected string canonVersion "7.1"`);
+  }
+  if (rawData.edition !== "Official v7.1") {
+    throw new Error(`chapter-guide.json: expected edition "Official v7.1" (got "${rawData.edition}")`);
+  }
+
+  assertExactChapterGuideKeys(rawData.structure, ["chapters", "epilogue", "total_entries"], "structure");
+  if (
+    rawData.structure.chapters !== 15 ||
+    rawData.structure.epilogue !== true ||
+    rawData.structure.total_entries !== 16
+  ) {
+    throw new Error("chapter-guide.json: structure must be { chapters: 15, epilogue: true, total_entries: 16 }");
+  }
+
+  assertExactChapterGuideKeys(rawData.section, ["en", "es"], "section");
+  if (JSON.stringify(Object.keys(rawData.section.en)) !== JSON.stringify(Object.keys(rawData.section.es))) {
+    throw new Error("chapter-guide.json: section.en and section.es key order parity mismatch");
+  }
+  const normalizedSection = Object.create(null);
+  for (const lang of ["en", "es"]) {
+    const langSec = rawData.section[lang];
+    assertExactChapterGuideKeys(langSec, CHAPTER_GUIDE_SECTION_KEYS, `section.${lang}`);
+    const normSec = Object.create(null);
+    for (const key of CHAPTER_GUIDE_SECTION_KEYS) {
+      assertSafeChapterGuideText(langSec[key], `section.${lang}.${key}`);
+      normSec[key] = langSec[key];
+    }
+    if (
+      !normSec.countTemplate.includes("{visible}") ||
+      !normSec.countTemplate.includes("{total}") ||
+      !normSec.countTemplate.includes("{bookmarked}")
+    ) {
+      throw new Error(`chapter-guide.json: section.${lang}.countTemplate missing {visible}/{total}/{bookmarked}`);
+    }
+    if (
+      !normSec.countFilteredTemplate.includes("{visible}") ||
+      !normSec.countFilteredTemplate.includes("{total}") ||
+      !normSec.countFilteredTemplate.includes("{act}") ||
+      !normSec.countFilteredTemplate.includes("{bookmarked}")
+    ) {
+      throw new Error(
+        `chapter-guide.json: section.${lang}.countFilteredTemplate missing {visible}/{total}/{act}/{bookmarked}`
+      );
+    }
+    if (
+      !normSec.countBookmarkedOnlyTemplate.includes("{visible}") ||
+      !normSec.countBookmarkedOnlyTemplate.includes("{total}") ||
+      !normSec.countBookmarkedOnlyTemplate.includes("{act}") ||
+      !normSec.countBookmarkedOnlyTemplate.includes("{bookmarked}")
+    ) {
+      throw new Error(
+        `chapter-guide.json: section.${lang}.countBookmarkedOnlyTemplate missing {visible}/{total}/{act}/{bookmarked}`
+      );
+    }
+    for (const ariaKey of ["bookmarkAriaAdd", "bookmarkAriaRemove"]) {
+      if (!normSec[ariaKey].includes("{label}") || !normSec[ariaKey].includes("{title}")) {
+        throw new Error(`chapter-guide.json: section.${lang}.${ariaKey} missing {label} or {title}`);
+      }
+    }
+    normalizedSection[lang] = normSec;
+  }
+  for (const field of CHAPTER_GUIDE_SECTION_KEYS) {
+    if (normalizedSection.en[field] === normalizedSection.es[field]) {
+      throw new Error(
+        `chapter-guide.json: section.en.${field} and section.es.${field} must not be identical (untranslated drift)`
+      );
+    }
+  }
+
+  if (!Array.isArray(rawData.acts) || rawData.acts.length < 3) {
+    throw new Error("chapter-guide.json: acts must contain 'all', >= 1 story act, and 'epilogue'");
+  }
+  const seenActIds = new Set();
+  const normalizedActs = [];
+  const actOrderIndex = new Map();
+  for (let i = 0; i < rawData.acts.length; i++) {
+    const act = rawData.acts[i];
+    assertExactChapterGuideKeys(act, ["id", "en", "es"], `acts[${i}]`);
+    if (
+      typeof act.id !== "string" ||
+      !BOOK_FAQ_ID_RE.test(act.id) ||
+      isForbiddenGlossaryKey(act.id) ||
+      BOOK_FAQ_VOLATILE_KEYS.has(act.id)
+    ) {
+      throw new Error(`chapter-guide.json: acts[${i}].id invalid ("${act.id}")`);
+    }
+    if (seenActIds.has(act.id)) {
+      throw new Error(`chapter-guide.json: duplicate act id "${act.id}"`);
+    }
+    seenActIds.add(act.id);
+    assertSafeChapterGuideText(act.en, `acts[${i}].en`);
+    assertSafeChapterGuideText(act.es, `acts[${i}].es`);
+    if (act.en === act.es) {
+      throw new Error(`chapter-guide.json: acts[${i}] ("${act.id}") EN/ES labels must not be identical`);
+    }
+    normalizedActs.push(Object.assign(Object.create(null), { id: act.id, en: act.en, es: act.es }));
+    actOrderIndex.set(act.id, i);
+  }
+  if (normalizedActs[0].id !== "all") {
+    throw new Error('chapter-guide.json: acts[0].id must be "all"');
+  }
+  if (normalizedActs[normalizedActs.length - 1].id !== "epilogue") {
+    throw new Error('chapter-guide.json: final act id must be "epilogue"');
+  }
+
+  if (!Array.isArray(rawData.entries) || rawData.entries.length !== 16) {
+    throw new Error(
+      `chapter-guide.json: entries must contain EXACTLY 16 items (15 chapters + 1 epilogue; got ${Array.isArray(rawData.entries) ? rawData.entries.length : typeof rawData.entries})`
+    );
+  }
+
+  const seenEntryIds = new Set();
+  const seenTitlesEn = new Set();
+  const seenTitlesEs = new Set();
+  const usedActs = new Set();
+  const normalizedEntries = [];
+  let lastActPos = 0;
+
+  for (let i = 0; i < rawData.entries.length; i++) {
+    const entry = rawData.entries[i];
+    assertExactChapterGuideKeys(entry, ["id", "kind", "number", "act", "en", "es"], `entries[${i}]`);
+    const expectedNum = i + 1;
+    const isEpilogue = i === 15;
+    const expectedKind = isEpilogue ? "epilogue" : "chapter";
+    const expectedId = isEpilogue ? "epilogue" : `ch-${String(expectedNum).padStart(2, "0")}`;
+
+    if (entry.kind !== expectedKind) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}].kind must be "${expectedKind}" (got "${entry.kind}")`
+      );
+    }
+    if (!Number.isInteger(entry.number) || entry.number !== expectedNum) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}].number must be ${expectedNum} (got ${entry.number})`
+      );
+    }
+    if (
+      typeof entry.id !== "string" ||
+      entry.id !== expectedId ||
+      isForbiddenGlossaryKey(entry.id) ||
+      seenEntryIds.has(entry.id)
+    ) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}].id must be "${expectedId}" (got "${entry.id}")`
+      );
+    }
+    seenEntryIds.add(entry.id);
+
+    if (
+      typeof entry.act !== "string" ||
+      entry.act === "all" ||
+      isForbiddenGlossaryKey(entry.act) ||
+      !actOrderIndex.has(entry.act)
+    ) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") has invalid act "${entry.act}"`);
+    }
+    if (isEpilogue && entry.act !== "epilogue") {
+      throw new Error(`chapter-guide.json: epilogue entry must belong to act "epilogue" (got "${entry.act}")`);
+    }
+    if (!isEpilogue && entry.act === "epilogue") {
+      throw new Error(`chapter-guide.json: chapter entry "${entry.id}" must not belong to act "epilogue"`);
+    }
+    const actPos = actOrderIndex.get(entry.act);
+    if (actPos < lastActPos) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") act "${entry.act}" is out of story order`);
+    }
+    lastActPos = actPos;
+    usedActs.add(entry.act);
+
+    if (JSON.stringify(Object.keys(entry.en)) !== JSON.stringify(Object.keys(entry.es))) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") EN/ES field key order mismatch`);
+    }
+
+    const normEntry = Object.assign(Object.create(null), {
+      id: entry.id,
+      kind: entry.kind,
+      number: entry.number,
+      act: entry.act,
+    });
+    for (const lang of ["en", "es"]) {
+      const blk = entry[lang];
+      assertExactChapterGuideKeys(blk, CHAPTER_GUIDE_ENTRY_LANG_KEYS, `entries[${i}].${lang}`);
+      assertSafeChapterGuideText(blk.label, `entries[${i}].${lang}.label`);
+      assertSafeChapterGuideText(blk.title, `entries[${i}].${lang}.title`);
+      assertSafeChapterGuideText(blk.spoiler_free_hook, `entries[${i}].${lang}.spoiler_free_hook`);
+      if (!Array.isArray(blk.focus_tags) || blk.focus_tags.length < 2 || blk.focus_tags.length > 4) {
+        throw new Error(
+          `chapter-guide.json: entries[${i}].${lang}.focus_tags must contain 2-4 tags`
+        );
+      }
+      const seenTags = new Set();
+      const normTags = [];
+      for (let t = 0; t < blk.focus_tags.length; t++) {
+        const tag = blk.focus_tags[t];
+        assertSafeChapterGuideText(tag, `entries[${i}].${lang}.focus_tags[${t}]`);
+        const tagKey = tag.toLowerCase();
+        if (seenTags.has(tagKey)) {
+          throw new Error(`chapter-guide.json: duplicate focus_tag "${tag}" in entries[${i}].${lang}`);
+        }
+        seenTags.add(tagKey);
+        normTags.push(tag);
+      }
+      normEntry[lang] = Object.assign(Object.create(null), {
+        label: blk.label,
+        title: blk.title,
+        spoiler_free_hook: blk.spoiler_free_hook,
+        focus_tags: normTags,
+      });
+    }
+    if (normEntry.en.focus_tags.length !== normEntry.es.focus_tags.length) {
+      throw new Error(
+        `chapter-guide.json: entries[${i}] ("${entry.id}") EN/ES focus_tags length mismatch (${normEntry.en.focus_tags.length} vs ${normEntry.es.focus_tags.length})`
+      );
+    }
+    if (normEntry.en.label === normEntry.es.label) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") has identical EN/ES label`);
+    }
+    if (normEntry.en.title === normEntry.es.title) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") has identical EN/ES title`);
+    }
+    if (normEntry.en.spoiler_free_hook === normEntry.es.spoiler_free_hook) {
+      throw new Error(`chapter-guide.json: entries[${i}] ("${entry.id}") has identical EN/ES spoiler_free_hook`);
+    }
+
+    const enTitleKey = normEntry.en.title.toLowerCase();
+    const esTitleKey = normEntry.es.title.toLowerCase();
+    if (seenTitlesEn.has(enTitleKey) || seenTitlesEs.has(esTitleKey)) {
+      throw new Error(`chapter-guide.json: duplicate localized chapter title at "${entry.id}"`);
+    }
+    seenTitlesEn.add(enTitleKey);
+    seenTitlesEs.add(esTitleKey);
+    normalizedEntries.push(normEntry);
+  }
+
+  for (const act of normalizedActs) {
+    if (act.id !== "all" && !usedActs.has(act.id)) {
+      throw new Error(`chapter-guide.json: act "${act.id}" has zero matching entries`);
+    }
+  }
+
+  const normalized = Object.assign(Object.create(null), {
+    schemaVersion: rawData.schemaVersion,
+    canonVersion: rawData.canonVersion,
+    edition: rawData.edition,
+    structure: Object.assign(Object.create(null), {
+      chapters: rawData.structure.chapters,
+      epilogue: rawData.structure.epilogue,
+      total_entries: rawData.structure.total_entries,
+    }),
+    section: normalizedSection,
+    acts: normalizedActs,
+    entries: normalizedEntries,
+  });
+  assertChapterGuideCanonCompliance(normalized);
+  return normalized;
+}
+
+function loadAndValidateChapterGuide(filePath) {
+  if (!existsSync(filePath)) {
+    throw new Error(`missing required chapter guide data source: ${filePath}`);
+  }
+  const parsed = parseChapterGuideJsonSafe(readFileSync(filePath, "utf8"));
+  return validateChapterGuideData(parsed);
+}
+
+function renderBookChapterCompanionSection(data, lang) {
+  if (!BOOK_FAQ_ALLOWED_LANGS.has(lang)) {
+    throw new Error(`renderBookChapterCompanionSection: unsupported lang "${lang}"`);
+  }
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !data.section ||
+    !Object.prototype.hasOwnProperty.call(data.section, lang) ||
+    !Array.isArray(data.acts) ||
+    data.acts.length < 3 ||
+    !Array.isArray(data.entries) ||
+    data.entries.length !== 16
+  ) {
+    throw new Error(`renderBookChapterCompanionSection: malformed chapter-guide data for lang "${lang}"`);
+  }
+
+  const sec = data.section[lang];
+  for (const key of CHAPTER_GUIDE_SECTION_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(sec, key) || typeof sec[key] !== "string" || !sec[key].trim()) {
+      throw new Error(`renderBookChapterCompanionSection: missing/empty section.${lang}.${key}`);
+    }
+  }
+
+  const totalCount = data.entries.length;
+  const actLabelById = new Map();
+  const actCountById = new Map();
+  for (let i = 0; i < data.acts.length; i++) {
+    const act = data.acts[i];
+    if (
+      !act ||
+      typeof act !== "object" ||
+      typeof act.id !== "string" ||
+      !BOOK_FAQ_ID_RE.test(act.id) ||
+      isForbiddenGlossaryKey(act.id)
+    ) {
+      throw new Error(`renderBookChapterCompanionSection: invalid act id at index ${i}`);
+    }
+    if (actLabelById.has(act.id)) {
+      throw new Error(`renderBookChapterCompanionSection: duplicate act id "${act.id}"`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(act, lang) || typeof act[lang] !== "string" || !act[lang].trim()) {
+      throw new Error(`renderBookChapterCompanionSection: missing/empty label for act "${act.id}" (${lang})`);
+    }
+    actLabelById.set(act.id, act[lang]);
+    actCountById.set(act.id, 0);
+  }
+  if (data.acts[0].id !== "all") {
+    throw new Error('renderBookChapterCompanionSection: acts[0].id must be "all"');
+  }
+  actCountById.set("all", totalCount);
+
+  const seenEntryIds = new Set();
+  for (let i = 0; i < data.entries.length; i++) {
+    const entry = data.entries[i];
+    const expectedNum = i + 1;
+    const expectedKind = i === 15 ? "epilogue" : "chapter";
+    const expectedId = i === 15 ? "epilogue" : `ch-${String(expectedNum).padStart(2, "0")}`;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      entry.id !== expectedId ||
+      entry.kind !== expectedKind ||
+      entry.number !== expectedNum ||
+      isForbiddenGlossaryKey(entry.id) ||
+      seenEntryIds.has(entry.id)
+    ) {
+      throw new Error(`renderBookChapterCompanionSection: invalid canonical entry at index ${i}`);
+    }
+    seenEntryIds.add(entry.id);
+    if (
+      typeof entry.act !== "string" ||
+      entry.act === "all" ||
+      isForbiddenGlossaryKey(entry.act) ||
+      !actCountById.has(entry.act)
+    ) {
+      throw new Error(`renderBookChapterCompanionSection: invalid act "${entry.act}" on "${entry.id}"`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(entry, lang) || !entry[lang] || typeof entry[lang] !== "object") {
+      throw new Error(`renderBookChapterCompanionSection: missing "${lang}" block for "${entry.id}"`);
+    }
+    actCountById.set(entry.act, (actCountById.get(entry.act) || 0) + 1);
+  }
+
+  const actButtonsHtml = data.acts
+    .map((act, idx) => {
+      const escActId = escapeHtml(act.id);
+      const escActLabel = escapeHtml(act[lang]);
+      const isAll = idx === 0 && act.id === "all";
+      const activeCls = isAll ? " is-active" : "";
+      const pressed = isAll ? "true" : "false";
+      const tabIdx = isAll ? "0" : "-1";
+      const count = actCountById.get(act.id) || 0;
+      return [
+        `            <button type="button" class="chapter-act-btn${activeCls}" data-chapter-act="${escActId}" data-chapter-act-label="${escActLabel}" aria-pressed="${pressed}" aria-controls="chapter-companion-list" tabindex="${tabIdx}">`,
+        `              ${escActLabel} <span class="chapter-act-count" aria-hidden="true">${count}</span>`,
+        `            </button>`,
+      ].join("\n");
+    })
+    .join("\n");
+
+  const bookmarkGroupLabel =
+    lang === "es" ? "Controles de marcadores locales" : "Local reading bookmark controls";
+  const listAriaLabel =
+    lang === "es"
+      ? "Índice sin spoilers de los 15 capítulos y el epílogo de Código Fracturado"
+      : "Spoiler-free index of the 15 chapters and epilogue of Fractured Code";
+  const focusPrefix = lang === "es" ? "Foco de" : "Focus tags for";
+
+  const cardsHtml = data.entries
+    .map((entry) => {
+      const escId = escapeHtml(entry.id);
+      const escAct = escapeHtml(entry.act);
+      const escKind = escapeHtml(entry.kind);
+      const escNum = escapeHtml(String(entry.number));
+      const numBadge = entry.kind === "epilogue" ? "EP" : String(entry.number).padStart(2, "0");
+      const actLabel = actLabelById.get(entry.act) || entry.act;
+      const item = entry[lang];
+      const ariaBookmark = sec.bookmarkAriaAdd
+        .replace(/\{label\}/g, () => item.label)
+        .replace(/\{title\}/g, () => item.title);
+      const tagsHtml = item.focus_tags
+        .map((tag) => `            <li class="chapter-focus-tag">${escapeGlossaryHtml(tag, lang)}</li>`)
+        .join("\n");
+      return [
+        `      <li class="chapter-card" id="companion-${escId}" data-chapter-id="${escId}" data-chapter-act="${escAct}" data-chapter-kind="${escKind}" data-chapter-number="${escNum}">`,
+        `        <div class="chapter-card-top">`,
+        `          <div class="chapter-card-meta">`,
+        `            <span class="chapter-card-num" aria-hidden="true" data-chapter-index="${escapeHtml(numBadge)}"></span>`,
+        `            <span class="chapter-card-label">${escapeGlossaryHtml(item.label, lang)}</span>`,
+        `            <span class="chapter-card-act-badge" data-act-badge="${escAct}">${escapeHtml(actLabel)}</span>`,
+        `          </div>`,
+        `          <button type="button" class="chapter-bookmark-btn" data-chapter-bookmark="${escId}" data-chapter-label="${escapeHtml(item.label)}" data-chapter-title="${escapeHtml(item.title)}" aria-pressed="false" aria-label="${escapeHtml(ariaBookmark)}">`,
+        `            <span class="chapter-bookmark-icon" aria-hidden="true">&#9734;</span>`,
+        `            <span class="chapter-bookmark-text" data-bookmark-btn-label>${escapeHtml(sec.bookmarkAddLabel)}</span>`,
+        `          </button>`,
+        `        </div>`,
+        `        <h3 class="chapter-card-title">${escapeGlossaryHtml(item.title, lang)}</h3>`,
+        `        <p class="chapter-card-hook">${escapeGlossaryHtml(item.spoiler_free_hook, lang)}</p>`,
+        `        <ul class="chapter-focus-tags" aria-label="${escapeHtml(`${focusPrefix} ${item.label}`)}">`,
+        tagsHtml,
+        `        </ul>`,
+        `      </li>`,
+      ].join("\n");
+    })
+    .join("\n");
+
+  const initialStatusRaw = sec.countTemplate
+    .replace(/\{visible\}/g, () => String(totalCount))
+    .replace(/\{total\}/g, () => String(totalCount))
+    .replace(/\{bookmarked\}/g, () => "0");
+  const initialStatus = /\.$/.test(initialStatusRaw) ? initialStatusRaw : `${initialStatusRaw}.`;
+
+  return [
+    `<section class="section chapter-companion-section" id="chapter-companion" aria-labelledby="chapter-companion-heading" data-chapter-companion="v7.1" data-chapter-lang="${escapeHtml(lang)}" data-count-template="${escapeHtml(sec.countTemplate)}" data-count-filtered-template="${escapeHtml(sec.countFilteredTemplate)}" data-count-bookmarked-template="${escapeHtml(sec.countBookmarkedOnlyTemplate)}" data-empty-message="${escapeHtml(sec.emptyMessage)}" data-cleared-message="${escapeHtml(sec.clearedMessage)}" data-bookmark-add-label="${escapeHtml(sec.bookmarkAddLabel)}" data-bookmark-saved-label="${escapeHtml(sec.bookmarkSavedLabel)}" data-bookmark-aria-add="${escapeHtml(sec.bookmarkAriaAdd)}" data-bookmark-aria-remove="${escapeHtml(sec.bookmarkAriaRemove)}">`,
+    `  <div class="wrap">`,
+    `    <div class="chapter-companion-head">`,
+    `      <div class="chapter-companion-kicker-row">`,
+    `        <p class="kicker">${escapeGlossaryHtml(sec.kicker, lang)}</p>`,
+    `        <span class="chapter-spoiler-badge">${escapeGlossaryHtml(sec.badge, lang)}</span>`,
+    `      </div>`,
+    `      <h2 id="chapter-companion-heading">${escapeGlossaryHtml(sec.heading, lang)}</h2>`,
+    `      <p class="lead">${escapeGlossaryHtml(sec.lead, lang)}</p>`,
+    `    </div>`,
+    `    <div class="chapter-companion-controls">`,
+    `      <div class="chapter-filter-row">`,
+    `        <div class="chapter-act-group-wrap">`,
+    `          <span class="chapter-filter-label" id="chapter-companion-filter-label">${escapeHtml(sec.filterLabel)}</span>`,
+    `          <div class="chapter-act-filter-bar" role="group" aria-labelledby="chapter-companion-filter-label" data-chapter-act-bar>`,
+    actButtonsHtml,
+    `          </div>`,
+    `        </div>`,
+    `        <div class="chapter-bookmark-controls" role="group" aria-label="${escapeHtml(bookmarkGroupLabel)}">`,
+    `          <button type="button" class="chapter-bookmark-filter-btn" data-chapter-bookmarked-only aria-pressed="false" aria-controls="chapter-companion-list">`,
+    `            ${escapeHtml(sec.bookmarksOnlyLabel)} <span class="chapter-bookmark-count-pill" data-chapter-bookmark-count aria-hidden="true">0</span>`,
+    `          </button>`,
+    `          <button type="button" class="chapter-clear-bookmarks-btn" data-chapter-clear-bookmarks disabled>${escapeHtml(sec.clearBookmarksLabel)}</button>`,
+    `        </div>`,
+    `      </div>`,
+    `      <p class="chapter-companion-status" role="status" aria-live="polite" aria-atomic="true" data-chapter-status>${escapeHtml(initialStatus)}</p>`,
+    `    </div>`,
+    `    <ol class="chapter-companion-list" id="chapter-companion-list" aria-label="${escapeHtml(listAriaLabel)}" data-chapter-list>`,
+    cardsHtml,
+    `    </ol>`,
+    `    <p class="chapter-companion-empty card" data-chapter-empty hidden>${escapeHtml(sec.emptyMessage)}</p>`,
+    `    <div class="brand-sep-inline chapter-companion-craft-note">`,
+    `      <p style="margin:0">${escapeGlossaryHtml(sec.craftDisclosure, lang)}</p>`,
+    `    </div>`,
+    `  </div>`,
+    `</section>`,
+  ].join("\n");
+}
+
+function extractBookChapterCompanion(html) {
+  const secMatches = [
+    ...String(html).matchAll(/<section\b[^>]*\bid="chapter-companion"[^>]*>([\s\S]*?)<\/section>/g),
+  ];
+  if (secMatches.length !== 1) {
+    throw new Error(
+      `extractBookChapterCompanion: expected exactly 1 <section id="chapter-companion"> (found ${secMatches.length})`
+    );
+  }
+  const sectionHtml = secMatches[0][1];
+  if (/<script\b/i.test(sectionHtml)) {
+    throw new Error("extractBookChapterCompanion: inline <script> tag forbidden inside chapter companion section");
+  }
+  if (/\son[a-z]+\s*=/i.test(sectionHtml)) {
+    throw new Error("extractBookChapterCompanion: inline event handler attribute forbidden inside chapter companion section");
+  }
+
+  const actButtons = [];
+  const btnRe = /<button\b([^>]*data-chapter-act="([^"]+)"[^>]*)>([\s\S]*?)<\/button>/g;
+  let bm;
+  while ((bm = btnRe.exec(sectionHtml))) {
+    const attrs = bm[1];
+    const actId = bm[2];
+    const countMatch = bm[3].match(/<span\s+class="chapter-act-count"[^>]*>(\d+)<\/span>/);
+    if (!BOOK_FAQ_ID_RE.test(actId) || isForbiddenGlossaryKey(actId)) {
+      throw new Error(`extractBookChapterCompanion: invalid act button id "${actId}"`);
+    }
+    if (!/\btype="button"/.test(attrs) || !/\baria-controls="chapter-companion-list"/.test(attrs)) {
+      throw new Error(`extractBookChapterCompanion: act button "${actId}" missing type="button" or aria-controls`);
+    }
+    actButtons.push({
+      id: actId,
+      pressed: (attrs.match(/\baria-pressed="([^"]+)"/) || [])[1] || "",
+      count: countMatch ? Number(countMatch[1]) : -1,
+    });
+  }
+
+  const cards = [];
+  const cardRe = /<li\b([^>]*data-chapter-id="([^"]+)"[^>]*)>/g;
+  let cm;
+  while ((cm = cardRe.exec(sectionHtml))) {
+    const attrs = cm[1];
+    const cid = cm[2];
+    const domId = (attrs.match(/\bid="([^"]+)"/) || [])[1] || "";
+    const act = (attrs.match(/\bdata-chapter-act="([^"]+)"/) || [])[1] || "";
+    const kind = (attrs.match(/\bdata-chapter-kind="([^"]+)"/) || [])[1] || "";
+    const number = Number((attrs.match(/\bdata-chapter-number="([^"]+)"/) || [])[1] || "0");
+    if (!BOOK_FAQ_ID_RE.test(cid) || isForbiddenGlossaryKey(cid) || domId !== `companion-${cid}`) {
+      throw new Error(`extractBookChapterCompanion: card DOM id mismatch (id="${domId}", data-chapter-id="${cid}")`);
+    }
+    if (/\bhidden(?:\s|=|$)/i.test(attrs)) {
+      throw new Error(`extractBookChapterCompanion: card "${cid}" must not be hidden in static HTML`);
+    }
+    cards.push({ id: cid, act, kind, number });
+  }
+
+  const bookmarkButtons = [];
+  const bkRe = /<button\b([^>]*data-chapter-bookmark="([^"]+)"[^>]*)>/g;
+  let bkm;
+  while ((bkm = bkRe.exec(sectionHtml))) {
+    const attrs = bkm[1];
+    const cid = bkm[2];
+    const pressed = (attrs.match(/\baria-pressed="([^"]+)"/) || [])[1] || "";
+    if (!/\btype="button"/.test(attrs) || pressed !== "false") {
+      throw new Error(`extractBookChapterCompanion: bookmark button "${cid}" missing type="button" or aria-pressed="false"`);
+    }
+    bookmarkButtons.push(cid);
+  }
+
+  return {
+    actButtons,
+    cards,
+    bookmarkButtons,
+    plainText: plainText(sectionHtml),
+  };
+}
+
+function prerenderBookChapterCompanion(body, data, lang, slug) {
+  const token = lang === "es" ? "BOOK_CHAPTER_COMPANION_ES" : "BOOK_CHAPTER_COMPANION_EN";
+  const otherToken = lang === "es" ? "BOOK_CHAPTER_COMPANION_EN" : "BOOK_CHAPTER_COMPANION_ES";
+  const tokenCount = (body.match(new RegExp(`\\{\\{${token}\\}\\}`, "g")) || []).length;
+  const otherCount = (body.match(new RegExp(`\\{\\{${otherToken}\\}\\}`, "g")) || []).length;
+  if (tokenCount !== 1 || otherCount !== 0) {
+    throw new Error(
+      `${slug}: expected exactly 1 {{${token}}} and 0 {{${otherToken}}} placeholder (found ${tokenCount}, ${otherCount})`
+    );
+  }
+  const rendered = renderBookChapterCompanionSection(data, lang);
+  return fill(body, { [token]: rendered });
+}
+
 function build() {
   rmSync(DIST, { recursive: true, force: true });
   mkdirSync(DIST, { recursive: true });
@@ -2465,6 +3267,9 @@ function build() {
   const universeGlossaryPath = join(SRC, "data/universe-glossary.json");
   const universeGlossary = loadAndValidateUniverseGlossary(universeGlossaryPath);
 
+  const chapterGuidePath = join(SRC, "data/chapter-guide.json");
+  const chapterGuide = loadAndValidateChapterGuide(chapterGuidePath);
+
   const sitemap = [];
   const builtCanonicalFiles = [];
   for (const { meta, body } of pages) {
@@ -2483,6 +3288,7 @@ function build() {
       bodyOut = prerenderUniverseGlossaryTimeline(bodyOut, universeGlossary, pageLang, slug);
     }
     if (slug === "book" || slug === "es/book") {
+      bodyOut = prerenderBookChapterCompanion(bodyOut, chapterGuide, pageLang, slug);
       bodyOut = prerenderBookFaq(bodyOut, bookFaq, canonical, pageLang, slug);
     }
     const isLiterary = LITERARY_SLUGS.has(slug);
@@ -2712,6 +3518,14 @@ function build() {
       if (!/data-canon-quotes="v7\.1"/.test(html) || !/\/assets\/js\/book-quotes\.js/.test(html)) {
         throw new Error(`book.html missing Canon v7.1 quote deep-links markup or script`);
       }
+      if (!/data-chapter-companion="v7\.1"/.test(html) || !/\/assets\/js\/chapter-guide\.js/.test(html)) {
+        throw new Error(`book.html missing Canon v7.1 15-Chapter Companion markup or script`);
+      }
+      const enCompanion = extractBookChapterCompanion(html);
+      assertChapterGuideTextClean(enCompanion.plainText, "dist/book.html:#chapter-companion");
+      if (enCompanion.cards.length !== 16 || enCompanion.bookmarkButtons.length !== 16) {
+        throw new Error(`book.html expected 16 chapter companion cards & bookmark buttons`);
+      }
       if (!/data-launch-roadmap="v7\.1"/.test(html)) {
         throw new Error(`book.html missing 2027 Launch Roadmap markup`);
       }
@@ -2774,6 +3588,14 @@ function build() {
       }
       if (!/data-canon-quotes="v7\.1"/.test(html) || !/\/assets\/js\/book-quotes\.js/.test(html)) {
         throw new Error(`es/book.html missing Canon v7.1 quote deep-links markup or script`);
+      }
+      if (!/data-chapter-companion="v7\.1"/.test(html) || !/\/assets\/js\/chapter-guide\.js/.test(html)) {
+        throw new Error(`es/book.html missing Canon v7.1 15-Chapter Companion markup or script`);
+      }
+      const esCompanion = extractBookChapterCompanion(html);
+      assertChapterGuideTextClean(esCompanion.plainText, "dist/es/book.html:#chapter-companion");
+      if (esCompanion.cards.length !== 16 || esCompanion.bookmarkButtons.length !== 16) {
+        throw new Error(`es/book.html expected 16 chapter companion cards & bookmark buttons`);
       }
       if (!/data-launch-roadmap="v7\.1"/.test(html)) {
         throw new Error(`es/book.html missing 2027 Launch Roadmap markup`);
@@ -3015,6 +3837,37 @@ function build() {
         `Book FAQ ID parity drift: EN=${JSON.stringify(enFaqIds)} vs ES=${JSON.stringify(esFaqIds)} vs JSON=${JSON.stringify(srcFaqIds)}`
       );
     }
+    const enCompParsed = extractBookChapterCompanion(enBookHtml);
+    const esCompParsed = extractBookChapterCompanion(esBookHtml);
+    const srcActSig = chapterGuide.acts.map((a, idx) => ({
+      id: a.id,
+      pressed: idx === 0 ? "true" : "false",
+      count:
+        a.id === "all"
+          ? chapterGuide.entries.length
+          : chapterGuide.entries.filter((e) => e.act === a.id).length,
+    }));
+    const srcCardSig = chapterGuide.entries.map((e) => ({
+      id: e.id,
+      act: e.act,
+      kind: e.kind,
+      number: e.number,
+    }));
+    const srcBookmarkSig = chapterGuide.entries.map((e) => e.id);
+    if (
+      JSON.stringify(enCompParsed.actButtons) !== JSON.stringify(srcActSig) ||
+      JSON.stringify(esCompParsed.actButtons) !== JSON.stringify(srcActSig)
+    ) {
+      throw new Error("Book Chapter Companion act filter parity drift between EN, ES, and chapter-guide.json");
+    }
+    if (
+      JSON.stringify(enCompParsed.cards) !== JSON.stringify(srcCardSig) ||
+      JSON.stringify(esCompParsed.cards) !== JSON.stringify(srcCardSig) ||
+      JSON.stringify(enCompParsed.bookmarkButtons) !== JSON.stringify(srcBookmarkSig) ||
+      JSON.stringify(esCompParsed.bookmarkButtons) !== JSON.stringify(srcBookmarkSig)
+    ) {
+      throw new Error("Book Chapter Companion 16-entry parity drift between EN, ES, and chapter-guide.json");
+    }
   }
 
   // Bilingual Press-Pack JSON & Print-Dossier CSS sanity checks
@@ -3138,7 +3991,7 @@ function build() {
     return out;
   }
   const checkedFiles = walkTextFiles(DIST);
-  for (const jsRel of ["assets/js/canon-explorer.js", "assets/js/book-quotes.js", "assets/js/universe-glossary.js"]) {
+  for (const jsRel of ["assets/js/canon-explorer.js", "assets/js/book-quotes.js", "assets/js/universe-glossary.js", "assets/js/chapter-guide.js"]) {
     const jsDist = join(DIST, jsRel);
     if (existsSync(jsDist)) checkedFiles.push(jsDist);
   }
@@ -3181,6 +4034,7 @@ function build() {
     "assets/press-metadata.json",
     "assets/css/print-dossier.css",
     "data/book-faq.json",
+    "data/chapter-guide.json",
     "data/dossier-snippets.json",
     "data/intent-queue-2027.json",
     "data/intent-queue-es-2027.json",
@@ -3193,6 +4047,7 @@ function build() {
     "assets/js/canon-explorer.js",
     "assets/js/book-quotes.js",
     "assets/js/universe-glossary.js",
+    "assets/js/chapter-guide.js",
   ];
   for (const rel of brandCleanFiles) {
     const full = join(DIST, rel);

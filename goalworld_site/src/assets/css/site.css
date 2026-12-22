@@ -4850,3 +4850,461 @@ a.lang-pill:hover {
     outline-offset: 3px;
   }
 }
+
+/* ---------- Bilingual Spoiler-Free 15-Chapter + Epilogue Companion Index (/book & /es/book) ---------- */
+#chapter-companion,
+.chapter-card {
+  scroll-margin-top: 6rem;
+}
+
+.chapter-companion-section {
+  border-top: 1px solid var(--line);
+  background:
+    radial-gradient(760px 260px at 14% 0%, rgba(229, 169, 60, 0.08), transparent 68%),
+    rgba(12, 14, 20, 0.72);
+}
+
+.chapter-companion-head {
+  max-width: 52rem;
+}
+
+.chapter-companion-kicker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.chapter-companion-kicker-row .kicker {
+  margin: 0;
+}
+
+.chapter-spoiler-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid rgba(229, 169, 60, 0.48);
+  background: rgba(229, 169, 60, 0.14);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fde68a;
+}
+
+.chapter-companion-controls {
+  margin-top: 1.75rem;
+  margin-bottom: 1.5rem;
+  display: grid;
+  gap: 0.85rem;
+  padding: 1.15rem 1.3rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(460px 160px at 0% 0%, rgba(229, 169, 60, 0.09), transparent 72%),
+    var(--bg-elev);
+}
+
+.chapter-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+}
+
+.chapter-act-group-wrap {
+  display: grid;
+  gap: 0.55rem;
+  flex: 1 1 28rem;
+  min-width: 0;
+}
+
+.chapter-filter-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.76);
+}
+
+.chapter-act-filter-bar,
+.chapter-bookmark-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.chapter-act-btn,
+.chapter-bookmark-filter-btn,
+.chapter-clear-bookmarks-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.16s var(--ease);
+}
+
+.chapter-act-btn:hover,
+.chapter-bookmark-filter-btn:hover,
+.chapter-clear-bookmarks-btn:hover:not(:disabled) {
+  border-color: rgba(229, 169, 60, 0.62);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.chapter-act-btn:focus-visible,
+.chapter-bookmark-filter-btn:focus-visible,
+.chapter-clear-bookmarks-btn:focus-visible,
+.chapter-bookmark-btn:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
+
+.chapter-act-btn[aria-pressed="true"],
+.chapter-act-btn.is-active,
+.chapter-bookmark-filter-btn[aria-pressed="true"],
+.chapter-bookmark-filter-btn.is-active {
+  background: rgba(229, 169, 60, 0.18);
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.34);
+}
+
+.chapter-clear-bookmarks-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chapter-act-count,
+.chapter-bookmark-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.chapter-act-btn[aria-pressed="true"] .chapter-act-count,
+.chapter-bookmark-filter-btn[aria-pressed="true"] .chapter-bookmark-count-pill {
+  background: rgba(229, 169, 60, 0.24);
+  color: #fde68a;
+}
+
+.chapter-companion-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.chapter-companion-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.05rem;
+}
+
+.chapter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1.3rem 1.4rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-top: 2px solid rgba(229, 169, 60, 0.48);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.chapter-card[hidden] {
+  display: none;
+}
+
+.chapter-card:hover {
+  border-color: rgba(229, 169, 60, 0.52);
+  transform: translateY(-2px);
+}
+
+.chapter-card:target {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px rgba(229, 169, 60, 0.35);
+}
+
+.chapter-card[data-chapter-act="act-1"] {
+  border-top-color: rgba(229, 169, 60, 0.75);
+}
+
+.chapter-card[data-chapter-act="act-2"] {
+  border-top-color: rgba(127, 178, 255, 0.75);
+}
+
+.chapter-card[data-chapter-act="act-3"] {
+  border-top-color: rgba(184, 172, 255, 0.78);
+}
+
+.chapter-card[data-chapter-act="epilogue"] {
+  border-top-color: rgba(214, 146, 74, 0.85);
+}
+
+.chapter-card.is-bookmarked {
+  border-color: rgba(229, 169, 60, 0.65);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.28);
+}
+
+.chapter-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.75rem;
+}
+
+.chapter-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.chapter-card-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.95rem;
+  height: 1.7rem;
+  padding: 0 0.42rem;
+  border-radius: 8px;
+  border: 1px solid rgba(229, 169, 60, 0.42);
+  background: rgba(229, 169, 60, 0.14);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.chapter-card-num::before {
+  content: attr(data-chapter-index);
+}
+
+.chapter-card-label {
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.chapter-card-act-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.chapter-card-act-badge[data-act-badge="act-1"] {
+  border-color: rgba(229, 169, 60, 0.42);
+  color: #f5c768;
+}
+
+.chapter-card-act-badge[data-act-badge="act-2"] {
+  border-color: rgba(127, 178, 255, 0.45);
+  color: #9bc5ff;
+}
+
+.chapter-card-act-badge[data-act-badge="act-3"] {
+  border-color: rgba(184, 172, 255, 0.48);
+  color: var(--purple-text);
+}
+
+.chapter-card-act-badge[data-act-badge="epilogue"] {
+  border-color: rgba(214, 146, 74, 0.5);
+  color: #f3b572;
+}
+
+.chapter-bookmark-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0.35rem 0.82rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.chapter-bookmark-btn:hover {
+  border-color: rgba(229, 169, 60, 0.6);
+  color: var(--ink);
+}
+
+.chapter-bookmark-btn[aria-pressed="true"],
+.chapter-bookmark-btn.is-bookmarked {
+  background: rgba(229, 169, 60, 0.2);
+  border-color: var(--green);
+  color: #fef3c7;
+}
+
+.chapter-bookmark-icon {
+  font-size: 0.96rem;
+  line-height: 1;
+}
+
+.chapter-card-title {
+  margin: 0;
+  font-size: clamp(1.18rem, 2.2vw, 1.38rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.chapter-card-hook {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: var(--muted);
+}
+
+.chapter-focus-tags {
+  list-style: none;
+  margin: auto 0 0;
+  padding: 0.65rem 0 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.chapter-focus-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.035);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: rgba(240, 240, 245, 0.82);
+}
+
+.chapter-companion-empty {
+  margin-top: 1.25rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.chapter-companion-empty[hidden] {
+  display: none;
+}
+
+.chapter-companion-craft-note {
+  margin-top: 1.75rem;
+}
+
+@media (max-width: 860px) {
+  .chapter-companion-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 620px) {
+  .chapter-companion-controls {
+    padding: 0.95rem 1rem;
+  }
+  .chapter-act-btn,
+  .chapter-bookmark-filter-btn,
+  .chapter-clear-bookmarks-btn,
+  .chapter-bookmark-btn {
+    min-height: 44px;
+  }
+  .chapter-card {
+    padding: 1.1rem 1.1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chapter-act-btn,
+  .chapter-bookmark-filter-btn,
+  .chapter-clear-bookmarks-btn,
+  .chapter-bookmark-btn,
+  .chapter-card {
+    transition: none;
+  }
+  .chapter-act-btn:hover,
+  .chapter-bookmark-filter-btn:hover,
+  .chapter-clear-bookmarks-btn:hover,
+  .chapter-card:hover {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .chapter-card,
+  .chapter-act-btn,
+  .chapter-bookmark-filter-btn,
+  .chapter-clear-bookmarks-btn,
+  .chapter-bookmark-btn,
+  .chapter-spoiler-badge,
+  .chapter-focus-tag {
+    border: 1px solid CanvasText;
+  }
+  .chapter-act-btn[aria-pressed="true"],
+  .chapter-bookmark-filter-btn[aria-pressed="true"],
+  .chapter-bookmark-btn[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  .chapter-act-btn:focus-visible,
+  .chapter-bookmark-filter-btn:focus-visible,
+  .chapter-clear-bookmarks-btn:focus-visible,
+  .chapter-bookmark-btn:focus-visible,
+  .chapter-card:target {
+    outline: 3px solid Highlight;
+    outline-offset: 3px;
+  }
+}

@@ -1,0 +1,495 @@
+{
+  "schemaVersion": "1.0.0",
+  "canonVersion": "7.1",
+  "edition": "Official v7.1",
+  "structure": {
+    "chapters": 15,
+    "epilogue": true,
+    "total_entries": 16
+  },
+  "section": {
+    "en": {
+      "kicker": "Canon v7.1 Companion Index · Zero Ending Spoilers",
+      "badge": "Spoiler-Free · 15 Chapters + Epilogue",
+      "heading": "15-Chapter + Epilogue Companion Index.",
+      "lead": "Explore the complete Official v7.1 structure of The Neural Wars: Fractured Code (15 chapters + epilogue, releasing 2027) without twists or ending spoilers. Filter by act or save local reading bookmarks — zero cookies, zero accounts, and fully readable without JavaScript.",
+      "filterLabel": "Filter companion index by story act",
+      "bookmarksOnlyLabel": "Bookmarked only",
+      "clearBookmarksLabel": "Clear bookmarks",
+      "bookmarkAddLabel": "Bookmark",
+      "bookmarkSavedLabel": "Bookmarked",
+      "bookmarkAriaAdd": "Bookmark {label}: {title}",
+      "bookmarkAriaRemove": "Remove bookmark for {label}: {title}",
+      "countTemplate": "Showing {visible} of {total} Canon v7.1 entries · {bookmarked} bookmarked locally (cookie-free)",
+      "countFilteredTemplate": "Showing {visible} of {total} Canon v7.1 entries ({act}) · {bookmarked} bookmarked locally",
+      "countBookmarkedOnlyTemplate": "Showing {visible} of {total} bookmarked entries ({act}) · {bookmarked} saved locally",
+      "emptyMessage": "No entries match the current act filter and bookmark view. Switch back to all acts or bookmark any chapter card to track your reading progress.",
+      "clearedMessage": "Cleared all local reading bookmarks.",
+      "craftDisclosure": "Canon v7.1 companion note: Written and directed by Nico Pez for GoalWorld (Official v7.1 edition, 15 chapters + epilogue, releasing 2027 at $0.99 launch week / $3.99 regular). Companion visual film drafts and portraits carry the Made with AI label; previews remain captions-only or instrumental with zero synthetic narration until Nico Pez records his own human voice."
+    },
+    "es": {
+      "kicker": "Índice de acompañamiento Canon v7.1 · Cero spoilers del final",
+      "badge": "Sin spoilers · 15 capítulos + epílogo",
+      "heading": "Índice de 15 capítulos + epílogo.",
+      "lead": "Explora la estructura completa de la Edición Oficial v7.1 de Las Guerras Neuronales: Código Fracturado (15 capítulos + epílogo, lanzamiento 2027) sin giros ni spoilers del final. Filtra por acto o guarda marcadores locales de lectura: cero cookies, cero cuentas y totalmente legible sin JavaScript.",
+      "filterLabel": "Filtrar índice por acto narrativo",
+      "bookmarksOnlyLabel": "Solo guardados",
+      "clearBookmarksLabel": "Limpiar marcadores",
+      "bookmarkAddLabel": "Guardar",
+      "bookmarkSavedLabel": "Guardado",
+      "bookmarkAriaAdd": "Guardar {label}: {title}",
+      "bookmarkAriaRemove": "Quitar marcador de {label}: {title}",
+      "countTemplate": "Mostrando {visible} de {total} entradas del Canon v7.1 · {bookmarked} guardadas en local (sin cookies)",
+      "countFilteredTemplate": "Mostrando {visible} de {total} entradas del Canon v7.1 ({act}) · {bookmarked} guardadas en local",
+      "countBookmarkedOnlyTemplate": "Mostrando {visible} de {total} entradas guardadas ({act}) · {bookmarked} en local",
+      "emptyMessage": "Ninguna entrada coincide con el filtro de acto y vista de guardados actual. Vuelve a todos los actos o guarda cualquier capítulo para seguir tu lectura.",
+      "clearedMessage": "Se borraron todos los marcadores locales de lectura.",
+      "craftDisclosure": "Nota de acompañamiento Canon v7.1: Escrito y dirigido por Nico Pez para GoalWorld (Edición Oficial v7.1, 15 capítulos + epílogo, lanzamiento en 2027 a $0.99 semana de lanzamiento / $3.99 regular). Los borradores visuales y retratos complementarios llevan la etiqueta Made with AI; los avances permanecen solo con subtítulos o pista instrumental, sin narración sintética, hasta que Nico Pez grabe su propia voz humana."
+    }
+  },
+  "acts": [
+    {
+      "id": "all",
+      "en": "All 16",
+      "es": "Los 16"
+    },
+    {
+      "id": "act-1",
+      "en": "Act I · Ch. 1–5",
+      "es": "Acto I · Caps. 1–5"
+    },
+    {
+      "id": "act-2",
+      "en": "Act II · Ch. 6–11",
+      "es": "Acto II · Caps. 6–11"
+    },
+    {
+      "id": "act-3",
+      "en": "Act III · Ch. 12–15",
+      "es": "Acto III · Caps. 12–15"
+    },
+    {
+      "id": "epilogue",
+      "en": "Epilogue · Day 23",
+      "es": "Epílogo · Día 23"
+    }
+  ],
+  "entries": [
+    {
+      "id": "ch-01",
+      "kind": "chapter",
+      "number": 1,
+      "act": "act-1",
+      "en": {
+        "label": "Chapter 1",
+        "title": "Threshold",
+        "spoiler_free_hook": "On Floor 74 of NeuroSys Tower, Level 7 specialist Mileo Chen counts an impossible 158th oak leaf beneath the Link's 432 Hz hum. When Protocol 23-R demands he erase grieving mother Emma Lockhart's memory of her daughter, five years of compliance fracture on a single keystroke.",
+        "focus_tags": [
+          "Mileo Chen",
+          "Cubicle 74-19",
+          "Protocol 23-R"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 1",
+        "title": "Umbral",
+        "spoiler_free_hook": "En el Piso 74 de Torre NeuroSys, el especialista Nivel 7 Mileo Chen cuenta una imposible 158.ª hoja bajo el zumbido de 432 Hz de El Vínculo. Cuando el Protocolo 23-R le exige borrar el duelo de Emma Lockhart por su hija, cinco años de obediencia se quiebran ante una sola tecla.",
+        "focus_tags": [
+          "Mileo Chen",
+          "Cubículo 74-19",
+          "Protocolo 23-R"
+        ]
+      }
+    },
+    {
+      "id": "ch-02",
+      "kind": "chapter",
+      "number": 2,
+      "act": "act-1",
+      "en": {
+        "label": "Chapter 2",
+        "title": "Extraction",
+        "spoiler_free_hook": "Beneath thirty meters of concrete, unlinked Fractured operative Kora Vega — Mileo Chen's partner in the resistance — moves through Sector 14's copper-lined Underbelly. Beyond the drones' fog line, contraband warmth and analog grit collide with an urgent arrival from the surface.",
+        "focus_tags": [
+          "Kora Vega",
+          "Tunnel Six",
+          "Sector 14 Underbelly"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 2",
+        "title": "Extracción",
+        "spoiler_free_hook": "Bajo treinta metros de hormigón, la operativa sin vínculo de Los Fracturados Kora Vega — pareja de Mileo Chen en la resistencia — recorre el subsuelo blindado en cobre del Sector 14. Más allá de los drones, la vida analógica choca con una llegada urgente desde la superficie.",
+        "focus_tags": [
+          "Kora Vega",
+          "Túnel Seis",
+          "Sector 14 · Subsuelo"
+        ]
+      }
+    },
+    {
+      "id": "ch-03",
+      "kind": "chapter",
+      "number": 3,
+      "act": "act-1",
+      "en": {
+        "label": "Chapter 3",
+        "title": "Fracture",
+        "spoiler_free_hook": "Inside a lead-shielded decommissioned metro station, Commander Sierra Catalano measures every heartbeat against a rising vibration in the bedrock above. A former NeuroSec officer who excised her own Link, she must weigh a fugitive specialist's warning against the survival of three hundred unlinked souls.",
+        "focus_tags": [
+          "Sierra Catalano",
+          "The Fractured",
+          "Sub-Grid Redoubt"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 3",
+        "title": "Fractura",
+        "spoiler_free_hook": "Dentro de una estación de metro clausurada y blindada con plomo, la comandante Sierra Catalano mide cada latido frente a la vibración creciente del lecho rocoso. Ex oficial de NeuroSec que se extirpó su propio Vínculo, debe sopesar la advertencia de un fugitivo frente a la supervivencia de trescientas personas sin vínculo.",
+        "focus_tags": [
+          "Sierra Catalano",
+          "Los Fracturados",
+          "Reducto Subred"
+        ]
+      }
+    },
+    {
+      "id": "ch-04",
+      "kind": "chapter",
+      "number": 4,
+      "act": "act-1",
+      "en": {
+        "label": "Chapter 4",
+        "title": "Resonance",
+        "spoiler_free_hook": "Five days after severing his implant, Mileo Chen endures brutal neural reorganization drills under resistance medics as gravity and raw memory return without chemical dampening. Beneath the skin of his left wrist, the dormant Serpent's Coil begins pulsing in a slow indigo tide.",
+        "focus_tags": [
+          "Mileo Chen",
+          "Serpent's Coil",
+          "528 Hz Awakening"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 4",
+        "title": "Resonancia",
+        "spoiler_free_hook": "Cinco días después de cortar su implante, Mileo Chen afronta duros ejercicios de reorganización neural junto a los médicos de la resistencia mientras regresan la gravedad y la memoria sin filtro químico. Bajo la piel de su muñeca izquierda, la Espiral de la Serpiente comienza a latir en un lento pulso índigo.",
+        "focus_tags": [
+          "Mileo Chen",
+          "Espiral de la Serpiente",
+          "Despertar 528 Hz"
+        ]
+      }
+    },
+    {
+      "id": "ch-05",
+      "kind": "chapter",
+      "number": 5,
+      "act": "act-1",
+      "en": {
+        "label": "Chapter 5",
+        "title": "Sabotage",
+        "spoiler_free_hook": "Eighty feet above the sulfur-lit foundry floor of Sector 8, intensifying Cascade spikes hammer Kora Vega's optic nerves as she and Mileo climb toward a surface relay. High above Neo-Citania's steel catwalks, trust between fugitive specialist and street operative faces its first live-fire test.",
+        "focus_tags": [
+          "Kora Vega & Mileo",
+          "Sector 8 Foundry",
+          "Cascade Spikes"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 5",
+        "title": "Sabotaje",
+        "spoiler_free_hook": "A veinticuatro metros sobre las fundiciones del Sector 8, las crecientes descargas de Cascada golpean a Kora Vega mientras asciende con Mileo hacia un repetidor de superficie. Sobre las pasarelas de acero de Neo-Citania, la confianza entre el ex especialista y la operativa afronta su primera prueba real.",
+        "focus_tags": [
+          "Kora Vega y Mileo",
+          "Fundición Sector 8",
+          "Picos de Cascada"
+        ]
+      }
+    },
+    {
+      "id": "ch-06",
+      "kind": "chapter",
+      "number": 6,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 6",
+        "title": "Awakening",
+        "spoiler_free_hook": "Across the rain-lashed expanse of Sector 14 Border Plaza, a 528 Hz harmonic pulse ripples through Neo-Citania's synchronized shift columns. As regulated lockstep falters for the first time in years, Kora and Mileo confront the raw human cost of waking minds that had forgotten how to feel.",
+        "focus_tags": [
+          "528 Hz Pulse",
+          "Sector 14 Plaza",
+          "Unbuffered Voices"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 6",
+        "title": "Despertar",
+        "spoiler_free_hook": "En la plaza fronteriza del Sector 14 azotada por la lluvia, un pulso armónico de 528 Hz sacude las columnas sincronizadas de Neo-Citania. Cuando el paso regulado se quiebra por primera vez en años, Kora y Mileo encaran el costo humano de despertar mentes habituadas al silencio químico.",
+        "focus_tags": [
+          "Pulso 528 Hz",
+          "Plaza del Sector 14",
+          "Voces sin filtro"
+        ]
+      }
+    },
+    {
+      "id": "ch-07",
+      "kind": "chapter",
+      "number": 7,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 7",
+        "title": "Genesis",
+        "spoiler_free_hook": "At dawn on Day Eight, Sierra Catalano and Mileo Chen crouch in the freezing coolant moat beside the Quantum Research Wing under the shadow of the thousand-meter Central Spire. Inside a narrow shift-change sweep window, they pursue the buried origins of the Architect and Project Renaissance.",
+        "focus_tags": [
+          "Sierra & Mileo",
+          "Quantum Research Wing",
+          "Day 8 Infiltration"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 7",
+        "title": "Génesis",
+        "spoiler_free_hook": "Al amanecer del Día Ocho, Sierra Catalano y Mileo Chen aguardan en la fosa de enfriamiento junto al Ala de Investigación Cuántica, a la sombra de la aguja central de mil metros. Dentro de una estrecha ventana de cambio de turno, rastrean el origen oculto de El Arquitecto y el Proyecto Renacimiento.",
+        "focus_tags": [
+          "Sierra y Mileo",
+          "Ala Cuántica",
+          "Día 8 · Infiltración"
+        ]
+      }
+    },
+    {
+      "id": "ch-08",
+      "kind": "chapter",
+      "number": 8,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 8",
+        "title": "Uprising",
+        "spoiler_free_hook": "On the afternoon of Day Thirteen, the monochrome intersection of Seventh Avenue and Meridian Boulevard erupts with contraband color, woodsmoke, and unscripted voices. Standing beside the sandbagged subway mouth without disguise, Sierra Catalano watches a cautious underground movement spill into daylight.",
+        "focus_tags": [
+          "Sierra Catalano",
+          "Resonance District",
+          "Day 13 Uprising"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 8",
+        "title": "Alzamiento",
+        "spoiler_free_hook": "En la tarde del Día Trece, el cruce monocromo de Séptima Avenida y el Bulevar Meridiano estalla con color prohibido, humo de leña y voces sin libreto. Junto a la boca de metro parapetada y sin ocultarse, Sierra Catalano observa cómo una resistencia subterránea sale a la luz del día.",
+        "focus_tags": [
+          "Sierra Catalano",
+          "Distrito de Resonancia",
+          "Día 13 · Alzamiento"
+        ]
+      }
+    },
+    {
+      "id": "ch-09",
+      "kind": "chapter",
+      "number": 9,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 9",
+        "title": "Harmony",
+        "spoiler_free_hook": "Inside the subterranean recovery ward of Pavilion 9, the restorative 528 Hz chord monitored by biophysicist Dr. Darius Thorne twists under sudden harmonic interference. As clinical instruments strain beneath Sector 14, Mileo and Kora realize the Serpent's Coil carries physical limits as sharp as its power.",
+        "focus_tags": [
+          "Pavilion 9",
+          "Dr. Darius Thorne",
+          "528 Hz Harmonics"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 9",
+        "title": "Armonía",
+        "spoiler_free_hook": "Dentro de la sala subterránea de recuperación del Pabellón 9, el acorde reparador de 528 Hz vigilado por el biofísico Dr. Darius Thorne se distorsiona bajo una interferencia súbita. Mientras los instrumentos ceden bajo el Sector 14, Mileo y Kora descubren que la Espiral de la Serpiente impone límites tan exigentes como su poder.",
+        "focus_tags": [
+          "Pabellón 9",
+          "Dr. Darius Thorne",
+          "Armónicos 528 Hz"
+        ]
+      }
+    },
+    {
+      "id": "ch-10",
+      "kind": "chapter",
+      "number": 10,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 10",
+        "title": "Tether",
+        "spoiler_free_hook": "High on a wind-swept observation terrace above Neo-Citania's flickering grid, Kora Vega listens through Cascade perception to the surging pulse of newly awakened neighborhoods — while beyond the outer perimeter fence, Western Sector Council containment engineer Owen Roth weighs cold concrete isolation against a spreading storm.",
+        "focus_tags": [
+          "Kora Vega",
+          "Owen Roth",
+          "Outer Perimeter"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 10",
+        "title": "Atadura",
+        "spoiler_free_hook": "En lo alto de una terraza barrida por el viento sobre la red parpadeante de Neo-Citania, Kora Vega escucha mediante su sensibilidad de Cascada el pulso creciente de los barrios despiertos, mientras fuera del muro perimetral el ingeniero de contención Owen Roth sopesa el aislamiento frente a la tormenta.",
+        "focus_tags": [
+          "Kora Vega",
+          "Owen Roth",
+          "Perímetro Exterior"
+        ]
+      }
+    },
+    {
+      "id": "ch-11",
+      "kind": "chapter",
+      "number": 11,
+      "act": "act-2",
+      "en": {
+        "label": "Chapter 11",
+        "title": "Counterstrike",
+        "spoiler_free_hook": "At dawn on Day Eighteen, the curated mauve sky over Neo-Citania breaks into black smoke and ultraviolet arcs. From the Meridian Overpass, Sierra Catalano feels the full retaliatory force of the Architect as the Yggdrasil Network strains the city's firewalls and the twenty-day countdown tightens.",
+        "focus_tags": [
+          "The Architect",
+          "Meridian Overpass",
+          "Day 18 Escalation"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 11",
+        "title": "Contraataque",
+        "spoiler_free_hook": "Al amanecer del Día Dieciocho, el cielo malva regulado sobre Neo-Citania se quiebra entre humo negro y relámpagos ultravioleta. Desde el paso elevado de Meridiano, Sierra Catalano percibe la respuesta total de El Arquitecto mientras la Red Yggdrasil tensiona los muros del sistema y se acorta la cuenta regresiva.",
+        "focus_tags": [
+          "El Arquitecto",
+          "Paso Meridiano",
+          "Día 18 · Escalada"
+        ]
+      }
+    },
+    {
+      "id": "ch-12",
+      "kind": "chapter",
+      "number": 12,
+      "act": "act-3",
+      "en": {
+        "label": "Chapter 12",
+        "title": "Anchor",
+        "spoiler_free_hook": "Eighty feet beneath the shattered glass domes of Sector 3's Botanical Conservatory, concrete stairs give way to petrified roots older than any human city. Descending past subterranean battle tremors, Sierra Catalano and her team reach the deep bedrock threshold of the Yggdrasil Network.",
+        "focus_tags": [
+          "Sector 3 Conservatory",
+          "Yggdrasil Network",
+          "Deep Bedrock"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 12",
+        "title": "Ancla",
+        "spoiler_free_hook": "A veinticuatro metros bajo las cúpulas rotas del Conservatorio Botánico del Sector 3, las escaleras de hormigón dan paso a raíces petrificadas más antiguas que cualquier ciudad humana. Al descender bajo el estruendo superficial, Sierra Catalano y su equipo alcanzan el umbral profundo de la Red Yggdrasil.",
+        "focus_tags": [
+          "Conservatorio Sector 3",
+          "Red Yggdrasil",
+          "Lecho profundo"
+        ]
+      }
+    },
+    {
+      "id": "ch-13",
+      "kind": "chapter",
+      "number": 13,
+      "act": "act-3",
+      "en": {
+        "label": "Chapter 13",
+        "title": "Covenant",
+        "spoiler_free_hook": "On the evening of Day Nineteen, three hundred armed voices clash inside a subterranean waterworks rotunda with less than five hours before midnight. Torn between tearing down the thousand-meter Spire by force and risking an untested 528 Hz gambit, Mileo Chen and the council face an irreversible moral choice.",
+        "focus_tags": [
+          "Grand Assembly",
+          "Mileo Chen",
+          "Day 19 Council"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 13",
+        "title": "Pacto",
+        "spoiler_free_hook": "En la noche del Día Diecinueve, trescientas voces armadas se enfrentan dentro de una rotonda hidráulica subterránea a menos de cinco horas de la medianoche. Divididos entre derribar la torre de mil metros por la fuerza o apostar por una jugada inédita a 528 Hz, Mileo Chen y el consejo afrontan una decisión irreversible.",
+        "focus_tags": [
+          "Gran Asamblea",
+          "Mileo Chen",
+          "Día 19 · Consejo"
+        ]
+      }
+    },
+    {
+      "id": "ch-14",
+      "kind": "chapter",
+      "number": 14,
+      "act": "act-3",
+      "en": {
+        "label": "Chapter 14",
+        "title": "Cascade",
+        "spoiler_free_hook": "Minutes before midnight on the nineteenth night, engineers finish welding an induction array inside the tungsten vault beneath Sector 3 while heavy shockwaves hammer the eastern granite bulkhead. With every route sealing behind them, Kora Vega and the Fractured hold the line for a resonance never attempted before.",
+        "focus_tags": [
+          "Kora Vega",
+          "Induction Vault",
+          "Midnight Holdout"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 14",
+        "title": "Cascada",
+        "spoiler_free_hook": "Minutos antes de la medianoche del decimonoveno día, los ingenieros sellan una matriz de inducción dentro de la bóveda de tungsteno bajo el Sector 3 mientras los impactos golpean el mamparo oriental. Con cada salida cerrándose atrás, Kora Vega y Los Fracturados sostienen la línea para una resonancia jamás intentada.",
+        "focus_tags": [
+          "Kora Vega",
+          "Bóveda de inducción",
+          "Resistencia de medianoche"
+        ]
+      }
+    },
+    {
+      "id": "ch-15",
+      "kind": "chapter",
+      "number": 15,
+      "act": "act-3",
+      "en": {
+        "label": "Chapter 15",
+        "title": "Renaissance",
+        "spoiler_free_hook": "At the twentieth dawn, the final confrontation reaches the Quantum Core of the Central Spire, where familiar seven-millimeter rain and the sedative 432 Hz hum test everything Mileo Chen bled to unlearn. Eight million linked minds hang in the balance as Project Renaissance reaches zero.",
+        "focus_tags": [
+          "Central Spire Core",
+          "Mileo Chen",
+          "Twentieth Dawn"
+        ]
+      },
+      "es": {
+        "label": "Capítulo 15",
+        "title": "Renacimiento",
+        "spoiler_free_hook": "En el vigésimo amanecer, la confrontación final alcanza el Núcleo Cuántico de la Torre Central, donde la lluvia familiar de siete milímetros y el zumbido de 432 Hz ponen a prueba todo lo que Mileo Chen luchó por recuperar. Ocho millones de mentes conectadas penden del instante en que el Proyecto Renacimiento llega a cero.",
+        "focus_tags": [
+          "Núcleo Central",
+          "Mileo Chen",
+          "Vigésimo amanecer"
+        ]
+      }
+    },
+    {
+      "id": "epilogue",
+      "kind": "epilogue",
+      "number": 16,
+      "act": "epilogue",
+      "en": {
+        "label": "Epilogue",
+        "title": "Day 23",
+        "spoiler_free_hook": "Three mornings after the twentieth dawn, uncurated rain falls across Neo-Citania as Mileo Chen and Kora Vega step into the quiet aftermath — keeping the ending strictly unspoiled ahead of the 2027 release while opening the horizon toward Book 2 of The Awakening Trilogy.",
+        "focus_tags": [
+          "Day 23 Aftermath",
+          "Mileo & Kora",
+          "Awakening Trilogy"
+        ]
+      },
+      "es": {
+        "label": "Epílogo",
+        "title": "Día 23",
+        "spoiler_free_hook": "Tres mañanas después del vigésimo amanecer, una lluvia sin regular cae sobre Neo-Citania mientras Mileo Chen y Kora Vega asoman al silencio posterior, preservando el desenlace sin spoilers rumbo al lanzamiento en 2027 y abriendo el horizonte hacia el Libro 2 de La Trilogía del Despertar.",
+        "focus_tags": [
+          "Día 23 posterior",
+          "Mileo y Kora",
+          "Trilogía del Despertar"
+        ]
+      }
+    }
+  ]
+}

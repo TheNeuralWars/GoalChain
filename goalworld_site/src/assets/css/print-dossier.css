@@ -91,6 +91,16 @@
   [data-glossary-count],
   .glossary-empty,
   [data-glossary-empty],
+  .chapter-companion-controls,
+  .chapter-act-filter-bar,
+  [data-chapter-act-bar],
+  .chapter-bookmark-controls,
+  .chapter-bookmark-btn,
+  [data-chapter-bookmark],
+  .chapter-companion-status,
+  [data-chapter-status],
+  .chapter-companion-empty,
+  [data-chapter-empty],
   .canon-quotes-selector-row,
   .canon-quote-actions,
   .canon-quote-status,
@@ -191,6 +201,8 @@
   [data-glossary-category][hidden],
   .timeline-milestone[hidden],
   [data-timeline-id][hidden],
+  .chapter-card[hidden],
+  [data-chapter-id][hidden],
   .expand-panel,
   #sample-more {
     display: block !important;
@@ -359,6 +371,7 @@
   .glossary-timeline-layout,
   .glossary-list,
   .universe-timeline,
+  .chapter-companion-list,
   .trust-grid,
   .brand-sep-grid,
   .sample-meta-bar,
@@ -393,6 +406,8 @@
   .glossary-entry,
   .timeline-milestone,
   .glossary-craft-note,
+  .chapter-card,
+  .chapter-companion-craft-note,
   figure,
   table,
   tr,
@@ -413,6 +428,7 @@
   .book-faq-item,
   .glossary-entry,
   .timeline-milestone,
+  .chapter-card,
   .dl {
     border: 0.75pt solid #888888 !important;
     border-radius: 3pt !important;
@@ -433,9 +449,37 @@
   .glossary-panel-head,
   .timeline-panel-head,
   .glossary-term,
-  .timeline-milestone-meta {
+  .timeline-milestone-meta,
+  .chapter-companion-head,
+  .chapter-card-top {
     break-after: avoid;
     page-break-after: avoid;
+  }
+
+  .chapter-companion-list {
+    list-style: none !important;
+    padding: 0 !important;
+  }
+
+  .chapter-spoiler-badge,
+  .chapter-card-num,
+  .chapter-card-act-badge,
+  .chapter-focus-tag {
+    display: inline-block !important;
+    border: 0.5pt solid #000000 !important;
+    padding: 1pt 4pt !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+  }
+
+  .chapter-focus-tags {
+    list-style: none !important;
+    margin: 4pt 0 0 !important;
+    padding: 4pt 0 0 !important;
+    border-top: 0.5pt solid #cccccc !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 4pt !important;
   }
 
   .glossary-term {

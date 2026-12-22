@@ -246,6 +246,8 @@ class TestLivingCanonCompilerNegativeDrifts(WorkspaceFixtureMixin, unittest.Test
             book_p = os.path.join(paths["dist"], "book.html")
             book_mirror = os.path.join(paths["dist"], "book", "index.html")
             txt = _read_text(book_p).replace("15 chapters + epilogue", "12 chapters + epilogue")
+            txt = txt.replace("15 Chapters + Epilogue", "12 Chapters + Epilogue")
+            txt = txt.replace("15-Chapter + Epilogue", "12-Chapter + Epilogue")
             txt = txt.replace("fifteen chapters and an epilogue", "twelve chapters and an epilogue")
             txt = txt.replace("Fifteen chapters and an epilogue", "Twelve chapters and an epilogue")
             _write_text(book_p, txt)

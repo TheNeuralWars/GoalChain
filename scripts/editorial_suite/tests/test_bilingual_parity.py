@@ -311,6 +311,44 @@ class BilingualParityTests(unittest.TestCase):
                     self.assertEqual(rep["status"], "FAIL")
                     self.assertIn(expected_code, {f["code"] for f in rep["findings"]})
 
+    def test_chapter_guide_json_bilingual_canon_v7_1_parity(self):
+        chapter_guide_path = os.path.join(REPO_ROOT, "goalworld_site", "src", "data", "chapter-guide.json")
+        self.assertTrue(os.path.isfile(chapter_guide_path), "Missing goalworld_site/src/data/chapter-guide.json")
+        with open(chapter_guide_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+
+        self.assertEqual(data["edition"], "Official v7.1")
+        self.assertEqual(data["structure"], {"chapters": 15, "epilogue": True, "total_entries": 16})
+        entries = data["entries"]
+        self.assertEqual(len(entries), 16)
+        self.assertEqual([e["id"] for e in entries], [f"ch-{i:02d}" for i in range(1, 16)] + ["epilogue"])
+        for entry in entries:
+            self.assertEqual(list(entry["en"].keys()), list(entry["es"].keys()))
+            self.assertEqual(len(entry["en"]["focus_tags"]), len(entry["es"]["focus_tags"]))
+
+        glossary = bp.load_glossary(GLOSSARY_PATH)
+        en_blob = "\n---\n".join(
+            list(data["section"]["en"].values())
+            + [a["en"] for a in data["acts"]]
+            + [e["en"][k] for e in entries for k in ("label", "title", "spoiler_free_hook")]
+            + [t for e in entries for t in e["en"]["focus_tags"]]
+        )
+        es_blob = "\n---\n".join(
+            list(data["section"]["es"].values())
+            + [a["es"] for a in data["acts"]]
+            + [e["es"][k] for e in entries for k in ("label", "title", "spoiler_free_hook")]
+            + [t for e in entries for t in e["es"]["focus_tags"]]
+        )
+        self.assertEqual([], bp._check_forbidden_es_rules("chapter-guide.json(es)", es_blob, glossary))
+        checked, matched, gloss_hits = bp._check_glossary_compliance("chapter-guide.json", en_blob, es_blob, glossary)
+        self.assertGreaterEqual(checked, 14)
+        self.assertEqual(checked, matched, f"Glossary parity drift: {[h.to_dict() for h in gloss_hits]}")
+        self.assertEqual([], [h.to_dict() for h in gloss_hits])
+        self.assertEqual(
+            [],
+            bp._check_register_consistency("chapter-guide.json(es)", es_blob, glossary, target_register="neutral"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
