@@ -45,6 +45,7 @@ DEFAULT_DIST_DIR = os.path.join(DEFAULT_SITE_DIR, "dist")
 DEFAULT_TESTS_DIR = os.path.join(TOOLS_DIR, "tests")
 DEFAULT_TESTS_PATTERN = "test_*.py"
 DEFAULT_TIMEOUT_SECS = 180
+MAX_TIMEOUT_SECS = 86400
 
 CANONICAL_GATES: tuple[str, ...] = (
     "build",
@@ -147,7 +148,7 @@ def parse_only_gates(raw: str | None) -> list[str]:
             f"[{', '.join(CANONICAL_GATES)}]"
         )
 
-    unknown = [tok for tok in tokens if tok not in VALID_GATE_SET]
+    unknown = list(dict.fromkeys(tok for tok in tokens if tok not in VALID_GATE_SET))
     if unknown:
         raise UsageError(
             f"unknown gate name(s) in --only: {', '.join(unknown)}. "
@@ -156,6 +157,33 @@ def parse_only_gates(raw: str | None) -> list[str]:
 
     requested = set(tokens)
     return [g for g in CANONICAL_GATES if g in requested]
+
+
+def _require_nonneg_int(obj: Mapping[str, Any], key: str, *, default: int | None = None) -> int:
+    """Strictly extract a non-negative integer from a JSON mapping (rejects bool/float/str/<0)."""
+    if key not in obj:
+        if default is not None:
+            return default
+        raise KeyError(key)
+    val = obj[key]
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        raise ValueError(f"field {key!r} must be a non-negative integer (got {val!r})")
+    return val
+
+
+def _decode_stream(raw: str | bytes | None) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    return raw
+
+
+def _has_dedicated_reader_entry(dist_dir: str) -> tuple[bool, list[str]]:
+    """Return whether a dedicated reader entry exists on disk (incl. clean-URL mirror or broken link)."""
+    candidates = ("reader.html", "reader/index.html")
+    found = [rel for rel in candidates if os.path.lexists(os.path.join(dist_dir, rel))]
+    return bool(found), found
 
 
 def _list_html_files(dist_dir: str) -> list[str]:
@@ -192,8 +220,8 @@ def _run_subprocess(
     *,
     cwd: str,
     timeout_secs: int,
-) -> tuple[int | None, str, str, str | None]:
-    """Execute subprocess safely, returning (exit_code, stdout, stderr, exec_error)."""
+) -> tuple[int | None, str, str, str | None, bool]:
+    """Execute subprocess safely, returning (exit_code, stdout, stderr, exec_error, timed_out)."""
     try:
         proc = subprocess.run(
             list(cmd),
@@ -204,13 +232,13 @@ def _run_subprocess(
             timeout=timeout_secs,
             check=False,
         )
-        return proc.returncode, proc.stdout, proc.stderr, None
+        return proc.returncode, proc.stdout, proc.stderr, None, False
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout if isinstance(exc.stdout, str) else ""
-        err = exc.stderr if isinstance(exc.stderr, str) else ""
-        return None, out, err, f"subprocess timed out after {timeout_secs}s: {' '.join(cmd)}"
-    except OSError as exc:
-        return None, "", "", f"failed to execute subprocess ({exc}): {' '.join(cmd)}"
+        out = _decode_stream(exc.stdout)
+        err = _decode_stream(exc.stderr)
+        return None, out, err, f"subprocess timed out after {timeout_secs}s: {' '.join(cmd)}", True
+    except (OSError, OverflowError, ValueError) as exc:
+        return None, "", "", f"failed to execute subprocess ({exc}): {' '.join(cmd)}", False
 
 
 def _validate_paths(
@@ -222,9 +250,17 @@ def _validate_paths(
     run_build: bool,
     press_zip: str | None,
     timeout_secs: int,
+    tests_pattern: str = DEFAULT_TESTS_PATTERN,
 ) -> None:
-    if timeout_secs <= 0:
-        raise UsageError(f"--timeout must be a positive integer (got {timeout_secs})")
+    if (
+        isinstance(timeout_secs, bool)
+        or not isinstance(timeout_secs, int)
+        or timeout_secs <= 0
+        or timeout_secs > MAX_TIMEOUT_SECS
+    ):
+        raise UsageError(
+            f"--timeout must be an integer between 1 and {MAX_TIMEOUT_SECS} (got {timeout_secs!r})"
+        )
 
     if not os.path.isdir(site_abs):
         raise UsageError(f"site directory not found: {site_abs}")
@@ -247,6 +283,8 @@ def _validate_paths(
             raise UsageError(f"tests directory not found: {tests_abs}")
         if not os.path.isdir(tests_abs):
             raise UsageError(f"tests path is not a directory: {tests_abs}")
+        if not isinstance(tests_pattern, str) or not tests_pattern.strip():
+            raise UsageError("--tests-pattern must be a non-empty glob pattern")
 
     if press_zip is not None and not os.path.isfile(os.path.abspath(press_zip)):
         raise UsageError(f"--press-zip file not found: {press_zip}")
@@ -272,14 +310,35 @@ def run_gate_build(
 
     if run_build:
         build_script = build_script_override or os.path.join(site_dir, "build.mjs")
-        rc, out, err, exec_err = _run_subprocess(
+        rc, out, err, exec_err, timed_out = _run_subprocess(
             ["node", build_script],
             cwd=site_dir,
             timeout_secs=timeout_secs,
         )
         build_exit_code = rc
         if exec_err is not None:
-            findings.append(CIFinding("build", "build-exec-error", "error", build_script, exec_err))
+            err_code = "subprocess-timeout" if timed_out else "build-exec-error"
+            findings.append(CIFinding("build", err_code, "error", build_script, exec_err))
+            dur = int((time.monotonic() - t0) * 1000)
+            return CIGateResult(
+                id="build",
+                name=GATE_LABELS["build"],
+                status="FAIL",
+                exit_code=None,
+                duration_ms=dur,
+                summary=exec_err,
+                errors=1,
+                warnings=0,
+                metrics={
+                    "mode": mode,
+                    "build_executed": True,
+                    "build_exit_code": None,
+                    "timed_out": timed_out,
+                    "html_files": 0,
+                    "unresolved_placeholders": 0,
+                },
+                findings=findings,
+            )
         elif rc != 0:
             snippet = _tail_snippet(err or out) or "no output"
             findings.append(
@@ -307,6 +366,10 @@ def run_gate_build(
         if os.path.isdir(dist_dir) and not os.path.isfile(req_path):
             findings.append(
                 CIFinding("build", "build-missing-core-artifact", "error", req_rel, f"Missing required built artifact: {req_rel}")
+            )
+        elif os.path.isfile(req_path) and os.path.getsize(req_path) == 0:
+            findings.append(
+                CIFinding("build", "build-empty-core-artifact", "error", req_rel, f"Required built artifact is empty (0 bytes): {req_rel}")
             )
 
     unresolved_count = 0
@@ -400,12 +463,13 @@ def run_gate_launch_readiness(
     if press_zip is not None:
         cmd.extend(["--press-zip", os.path.abspath(press_zip)])
 
-    rc, out, err, exec_err = _run_subprocess(cmd, cwd=site_dir, timeout_secs=timeout_secs)
+    rc, out, err, exec_err, timed_out = _run_subprocess(cmd, cwd=site_dir, timeout_secs=timeout_secs)
     dur = int((time.monotonic() - t0) * 1000)
     findings: list[CIFinding] = []
 
     if exec_err is not None:
-        findings.append(CIFinding("launch_readiness", "subprocess-error", "error", script_path, exec_err))
+        err_code = "subprocess-timeout" if timed_out else "subprocess-error"
+        findings.append(CIFinding("launch_readiness", err_code, "error", script_path, exec_err))
         return CIGateResult(
             id="launch_readiness",
             name=GATE_LABELS["launch_readiness"],
@@ -414,6 +478,7 @@ def run_gate_launch_readiness(
             duration_ms=dur,
             summary=exec_err,
             errors=1,
+            metrics={"timed_out": timed_out},
             findings=findings,
         )
 
@@ -441,7 +506,13 @@ def run_gate_launch_readiness(
             findings=findings,
         )
 
-    if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict) or not isinstance(payload.get("gates"), list):
+    raw_findings = payload.get("findings", []) if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("summary"), dict)
+        or not isinstance(payload.get("gates"), list)
+        or not isinstance(raw_findings, list)
+    ):
         findings.append(
             CIFinding(
                 "launch_readiness",
@@ -466,12 +537,30 @@ def run_gate_launch_readiness(
     raw_gates = payload["gates"]
     passed_flag = payload.get("passed")
     try:
-        gates_total = int(s["gates_total"])
-        gates_passed = int(s["gates_passed"])
-        gates_warned = int(s.get("gates_warned", 0))
-        gates_failed = int(s["gates_failed"])
-        child_errors = int(s["errors"])
-        child_warnings = int(s["warnings"])
+        gates_total = _require_nonneg_int(s, "gates_total")
+        gates_passed = _require_nonneg_int(s, "gates_passed")
+        gates_warned = _require_nonneg_int(s, "gates_warned", default=0)
+        gates_failed = _require_nonneg_int(s, "gates_failed")
+        child_errors = _require_nonneg_int(s, "errors")
+        child_warnings = _require_nonneg_int(s, "warnings")
+        sub_gates: list[dict[str, Any]] = []
+        for g in raw_gates:
+            if not isinstance(g, dict):
+                raise ValueError(f"sub-gate entry must be a JSON object (got {type(g).__name__})")
+            g_id = g.get("id")
+            g_status = g.get("status")
+            if not isinstance(g_id, str) or not g_id.strip():
+                raise ValueError(f"sub-gate missing valid id: {g!r}")
+            if not isinstance(g_status, str) or g_status not in ("PASS", "WARN", "FAIL", "SKIPPED"):
+                raise ValueError(f"sub-gate '{g_id}' has invalid status: {g_status!r}")
+            sub_gates.append(
+                {
+                    "id": g_id,
+                    "status": g_status,
+                    "errors": _require_nonneg_int(g, "errors", default=0),
+                    "warnings": _require_nonneg_int(g, "warnings", default=0),
+                }
+            )
     except (KeyError, TypeError, ValueError) as exc:
         findings.append(
             CIFinding(
@@ -479,7 +568,7 @@ def run_gate_launch_readiness(
                 "invalid-summary-fields",
                 "error",
                 os.path.basename(script_path),
-                f"Missing/invalid summary counters in launch_readiness JSON: {exc}",
+                f"Missing/invalid summary or sub-gate fields in launch_readiness JSON: {exc}",
             )
         )
         return CIGateResult(
@@ -493,29 +582,66 @@ def run_gate_launch_readiness(
             findings=findings,
         )
 
-    if gates_total < 1 or len(raw_gates) != gates_total:
+    if gates_total < 1 or len(sub_gates) != gates_total:
         findings.append(
             CIFinding(
                 "launch_readiness",
                 "zero-or-mismatched-gates",
                 "error",
                 os.path.basename(script_path),
-                f"Launch readiness reported gates_total={gates_total}, len(gates)={len(raw_gates)} (fail-closed).",
+                f"Launch readiness reported gates_total={gates_total}, len(gates)={len(sub_gates)} (fail-closed).",
             )
         )
 
-    for raw_f in payload.get("findings", []):
-        if isinstance(raw_f, dict):
-            sev = "warning" if str(raw_f.get("severity", "")).lower().startswith("warn") else "error"
+    sub_passed = sum(1 for g in sub_gates if g["status"] == "PASS")
+    sub_warned = sum(1 for g in sub_gates if g["status"] == "WARN")
+    sub_failed = sum(1 for g in sub_gates if g["status"] == "FAIL")
+    sub_skipped = sum(1 for g in sub_gates if g["status"] == "SKIPPED")
+    sub_errors = sum(g["errors"] for g in sub_gates)
+    sub_warnings = sum(g["warnings"] for g in sub_gates)
+    if (
+        gates_passed + gates_warned + gates_failed != gates_total
+        or sub_passed != gates_passed
+        or sub_warned != gates_warned
+        or sub_failed != gates_failed
+        or sub_skipped > 0
+    ):
+        findings.append(
+            CIFinding(
+                "launch_readiness",
+                "inconsistent-subgates",
+                "error",
+                os.path.basename(script_path),
+                f"Contradictory sub-gate summary: summary=({gates_passed}P/{gates_warned}W/{gates_failed}F of {gates_total}) "
+                f"vs gates=({sub_passed}P/{sub_warned}W/{sub_failed}F/{sub_skipped}S).",
+            )
+        )
+
+    for raw_f in raw_findings:
+        if not isinstance(raw_f, dict):
             findings.append(
                 CIFinding(
-                    gate=f"launch_readiness:{raw_f.get('gate', 'unknown')}",
-                    code=str(raw_f.get("code", "finding")),
-                    severity=sev,
-                    target=str(raw_f.get("target", dist_dir)),
-                    message=str(raw_f.get("message", "")),
+                    "launch_readiness",
+                    "invalid-json-schema",
+                    "error",
+                    os.path.basename(script_path),
+                    f"Malformed finding entry in launch_readiness JSON (expected object, got {type(raw_f).__name__}).",
                 )
             )
+            continue
+        sev = "warning" if str(raw_f.get("severity", "")).lower().startswith("warn") else "error"
+        findings.append(
+            CIFinding(
+                gate=f"launch_readiness:{raw_f.get('gate', 'unknown')}",
+                code=str(raw_f.get("code", "finding")),
+                severity=sev,
+                target=str(raw_f.get("target", dist_dir)),
+                message=str(raw_f.get("message", "")),
+            )
+        )
+
+    effective_child_errors = max(child_errors, sub_errors)
+    effective_child_warnings = max(child_warnings, sub_warnings)
 
     if rc != 0 and not any(f.severity == "error" for f in findings):
         findings.append(
@@ -527,7 +653,14 @@ def run_gate_launch_readiness(
                 f"launch_readiness_gate.py exited with non-zero code {rc}.",
             )
         )
-    if rc == 0 and (passed_flag is not True or gates_failed > 0 or child_errors > 0 or (strict and child_warnings > 0)):
+    if rc == 0 and (
+        passed_flag is not True
+        or gates_failed > 0
+        or sub_failed > 0
+        or sub_skipped > 0
+        or effective_child_errors > 0
+        or (strict and (effective_child_warnings > 0 or gates_warned > 0))
+    ):
         findings.append(
             CIFinding(
                 "launch_readiness",
@@ -535,28 +668,26 @@ def run_gate_launch_readiness(
                 "error",
                 os.path.basename(script_path),
                 f"Contradictory result: rc=0 but passed={passed_flag}, gates_failed={gates_failed}, "
-                f"errors={child_errors}, warnings={child_warnings} (strict={strict}).",
+                f"errors={effective_child_errors}, warnings={effective_child_warnings}, "
+                f"gates_warned={gates_warned} (strict={strict}).",
             )
         )
 
-    errors = max(child_errors, sum(1 for f in findings if f.severity == "error"))
-    warnings = max(child_warnings, sum(1 for f in findings if f.severity == "warning"))
+    errors = max(effective_child_errors, sum(1 for f in findings if f.severity == "error"))
+    warnings = max(effective_child_warnings, sum(1 for f in findings if f.severity == "warning"))
 
     failed = (
         rc != 0
         or passed_flag is not True
         or gates_total < 1
-        or len(raw_gates) != gates_total
+        or len(sub_gates) != gates_total
         or gates_failed > 0
+        or sub_failed > 0
+        or sub_skipped > 0
         or errors > 0
-        or (strict and warnings > 0)
+        or (strict and (warnings > 0 or gates_warned > 0))
     )
-    status = "FAIL" if failed else ("WARN" if warnings > 0 else "PASS")
-    sub_gates = [
-        {"id": str(g.get("id", "")), "status": str(g.get("status", "")), "errors": int(g.get("errors", 0)), "warnings": int(g.get("warnings", 0))}
-        for g in raw_gates
-        if isinstance(g, dict)
-    ]
+    status = "FAIL" if failed else ("WARN" if (warnings > 0 or gates_warned > 0) else "PASS")
     summary = f"{gates_passed}/{gates_total} launch gates passed, {errors} errors, {warnings} warnings"
     return CIGateResult(
         id="launch_readiness",
@@ -589,9 +720,41 @@ def run_gate_reader_a11y_canon(
     *,
     strict: bool,
     timeout_secs: int,
+    run_build: bool = False,
     script_override: str | None = None,
+    build_script_override: str | None = None,
 ) -> CIGateResult:
     t0 = time.monotonic()
+    findings: list[CIFinding] = []
+
+    if run_build:
+        build_script = build_script_override or os.path.join(site_dir, "build.mjs")
+        b_rc, b_out, b_err, b_exec_err, b_timed_out = _run_subprocess(
+            ["node", build_script],
+            cwd=site_dir,
+            timeout_secs=timeout_secs,
+        )
+        if b_exec_err is not None or b_rc != 0:
+            dur = int((time.monotonic() - t0) * 1000)
+            if b_exec_err is not None:
+                err_code = "subprocess-timeout" if b_timed_out else "build-exec-error"
+                msg = b_exec_err
+            else:
+                err_code = "build-nonzero-exit"
+                msg = f"node build.mjs exited with code {b_rc}: {_tail_snippet(b_err or b_out) or 'no output'}"
+            findings.append(CIFinding("reader_a11y_canon", err_code, "error", build_script, msg))
+            return CIGateResult(
+                id="reader_a11y_canon",
+                name=GATE_LABELS["reader_a11y_canon"],
+                status="FAIL",
+                exit_code=b_rc,
+                duration_ms=dur,
+                summary=msg,
+                errors=1,
+                metrics={"build_executed": True, "build_exit_code": b_rc, "timed_out": b_timed_out},
+                findings=findings,
+            )
+
     script_path = script_override or os.path.join(TOOLS_DIR, "reader_a11y_canon_audit.py")
     if not os.path.isfile(script_path):
         dur = int((time.monotonic() - t0) * 1000)
@@ -612,12 +775,12 @@ def run_gate_reader_a11y_canon(
     if strict:
         cmd.append("--strict")
 
-    rc, out, err, exec_err = _run_subprocess(cmd, cwd=site_dir, timeout_secs=timeout_secs)
+    rc, out, err, exec_err, timed_out = _run_subprocess(cmd, cwd=site_dir, timeout_secs=timeout_secs)
     dur = int((time.monotonic() - t0) * 1000)
-    findings: list[CIFinding] = []
 
     if exec_err is not None:
-        findings.append(CIFinding("reader_a11y_canon", "subprocess-error", "error", script_path, exec_err))
+        err_code = "subprocess-timeout" if timed_out else "subprocess-error"
+        findings.append(CIFinding("reader_a11y_canon", err_code, "error", script_path, exec_err))
         return CIGateResult(
             id="reader_a11y_canon",
             name=GATE_LABELS["reader_a11y_canon"],
@@ -626,6 +789,7 @@ def run_gate_reader_a11y_canon(
             duration_ms=dur,
             summary=exec_err,
             errors=1,
+            metrics={"timed_out": timed_out},
             findings=findings,
         )
 
@@ -653,7 +817,13 @@ def run_gate_reader_a11y_canon(
             findings=findings,
         )
 
-    if not isinstance(payload, dict) or not isinstance(payload.get("summary"), dict) or not isinstance(payload.get("audited_pages"), list):
+    raw_findings = payload.get("findings", []) if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("summary"), dict)
+        or not isinstance(payload.get("audited_pages"), list)
+        or not isinstance(raw_findings, list)
+    ):
         err_msg = payload.get("error") if isinstance(payload, dict) and payload.get("error") else f"Unexpected JSON schema (rc={rc})"
         findings.append(
             CIFinding("reader_a11y_canon", "invalid-json-schema", "error", os.path.basename(script_path), str(err_msg))
@@ -670,15 +840,60 @@ def run_gate_reader_a11y_canon(
         )
 
     s = payload["summary"]
-    audited_pages = [str(p) for p in payload["audited_pages"]]
-    audit_mode = str(payload.get("audit_mode", "dedicated_reader"))
+    raw_pages = payload["audited_pages"]
+    audit_mode = payload.get("audit_mode")
+    if not isinstance(audit_mode, str) or audit_mode not in ("book_surface", "dedicated_reader"):
+        findings.append(
+            CIFinding(
+                "reader_a11y_canon",
+                "invalid-json-schema",
+                "error",
+                os.path.basename(script_path),
+                f"Invalid/missing audit_mode in reader_a11y_canon JSON: {audit_mode!r}",
+            )
+        )
+        return CIGateResult(
+            id="reader_a11y_canon",
+            name=GATE_LABELS["reader_a11y_canon"],
+            status="FAIL",
+            exit_code=rc,
+            duration_ms=dur,
+            summary=f"Invalid audit_mode ({audit_mode!r})",
+            errors=1,
+            findings=findings,
+        )
+
+    if any(not isinstance(p, str) or not p.strip() for p in raw_pages):
+        findings.append(
+            CIFinding(
+                "reader_a11y_canon",
+                "invalid-json-schema",
+                "error",
+                os.path.basename(script_path),
+                "audited_pages must contain only non-empty strings.",
+            )
+        )
+        return CIGateResult(
+            id="reader_a11y_canon",
+            name=GATE_LABELS["reader_a11y_canon"],
+            status="FAIL",
+            exit_code=rc,
+            duration_ms=dur,
+            summary="Invalid audited_pages list in JSON",
+            errors=1,
+            findings=findings,
+        )
+    audited_pages = list(raw_pages)
+
     try:
-        child_errors = int(s["errors"])
-        child_warnings = int(s["warnings"])
-        pairs_checked = int(s["contrast_pairs_checked"])
-        aa_passed = int(s["contrast_aa_passed"])
-        aaa_passed = int(s["contrast_aaa_passed"])
-        child_status = str(s["status"])
+        child_errors = _require_nonneg_int(s, "errors")
+        child_warnings = _require_nonneg_int(s, "warnings")
+        pairs_checked = _require_nonneg_int(s, "contrast_pairs_checked")
+        aa_passed = _require_nonneg_int(s, "contrast_aa_passed")
+        aaa_passed = _require_nonneg_int(s, "contrast_aaa_passed")
+        child_status = s["status"]
+        if not isinstance(child_status, str):
+            raise ValueError(f"summary.status must be a string (got {child_status!r})")
     except (KeyError, TypeError, ValueError) as exc:
         findings.append(
             CIFinding(
@@ -708,19 +923,72 @@ def run_gate_reader_a11y_canon(
         findings.append(
             CIFinding("reader_a11y_canon", "zero-contrast-pairs", "error", dist_dir, "Audit checked 0 WCAG contrast pairs (fail-closed).")
         )
+    if aa_passed > pairs_checked or aaa_passed > aa_passed:
+        findings.append(
+            CIFinding(
+                "reader_a11y_canon",
+                "invalid-contrast-counts",
+                "error",
+                os.path.basename(script_path),
+                f"Impossible contrast counts: checked={pairs_checked}, aa={aa_passed}, aaa={aaa_passed}.",
+            )
+        )
+    elif pairs_checked >= 1 and aa_passed < pairs_checked and child_errors == 0:
+        findings.append(
+            CIFinding(
+                "reader_a11y_canon",
+                "inconsistent-contrast-pass",
+                "error",
+                os.path.basename(script_path),
+                f"WCAG AA contrast mismatch ({aa_passed}/{pairs_checked} AA) with errors=0 (fail-closed).",
+            )
+        )
 
-    for raw_f in payload.get("findings", []):
-        if isinstance(raw_f, dict):
-            sev = "warning" if str(raw_f.get("severity", "")).lower().startswith("warn") else "error"
+    has_reader_on_disk, reader_entries = _has_dedicated_reader_entry(dist_dir)
+    if has_reader_on_disk:
+        if audit_mode != "dedicated_reader":
             findings.append(
                 CIFinding(
-                    gate=f"reader_a11y_canon:{raw_f.get('pillar', 'audit')}",
-                    code=str(raw_f.get("check_id", "finding")),
-                    severity=sev,
-                    target=str(raw_f.get("target", dist_dir)),
-                    message=str(raw_f.get("message", "")),
+                    "reader_a11y_canon",
+                    "reader-mode-downgrade",
+                    "error",
+                    dist_dir,
+                    f"Dedicated reader entry present ({', '.join(reader_entries)}) but audit downgraded to '{audit_mode}' (fail-closed).",
                 )
             )
+        elif not any(entry in audited_pages for entry in reader_entries) and child_errors == 0:
+            findings.append(
+                CIFinding(
+                    "reader_a11y_canon",
+                    "reader-page-unaudited",
+                    "error",
+                    dist_dir,
+                    f"Dedicated reader entry present ({', '.join(reader_entries)}) but missing from audited_pages={audited_pages}.",
+                )
+            )
+
+    for raw_f in raw_findings:
+        if not isinstance(raw_f, dict):
+            findings.append(
+                CIFinding(
+                    "reader_a11y_canon",
+                    "invalid-json-schema",
+                    "error",
+                    os.path.basename(script_path),
+                    f"Malformed finding entry in reader_a11y_canon JSON (expected object, got {type(raw_f).__name__}).",
+                )
+            )
+            continue
+        sev = "warning" if str(raw_f.get("severity", "")).lower().startswith("warn") else "error"
+        findings.append(
+            CIFinding(
+                gate=f"reader_a11y_canon:{raw_f.get('pillar', 'audit')}",
+                code=str(raw_f.get("check_id", "finding")),
+                severity=sev,
+                target=str(raw_f.get("target", dist_dir)),
+                message=str(raw_f.get("message", "")),
+            )
+        )
 
     if rc != 0 and not any(f.severity == "error" for f in findings):
         findings.append(
@@ -755,12 +1023,13 @@ def run_gate_reader_a11y_canon(
         rc != 0
         or len(audited_pages) < 1
         or pairs_checked < 1
+        or aa_passed < pairs_checked
         or errors > 0
         or (strict and warnings > 0)
         or (strict and child_status != "PASS")
         or child_status not in ("PASS", "WARN")
     )
-    status = "FAIL" if failed else ("WARN" if warnings > 0 else "PASS")
+    status = "FAIL" if failed else ("WARN" if (warnings > 0 or child_status == "WARN") else "PASS")
     summary = (
         f"mode={audit_mode}, {len(audited_pages)} pages, "
         f"{aa_passed}/{pairs_checked} AA ({aaa_passed} AAA), {errors} errors, {warnings} warnings"
@@ -796,14 +1065,16 @@ def _parse_unittest_output(stderr_text: str, stdout_text: str) -> dict[str, Any]
     ran_matches = list(UNITTEST_RAN_RE.finditer(combined))
     tests_run: int | None = None
     runner_seconds: float | None = None
+    tail = ""
     if ran_matches:
         last = ran_matches[-1]
         tests_run = int(last.group(1))
         runner_seconds = float(last.group(2))
+        tail = combined[last.end():]
 
     status_token: str | None = None
     detail_str = ""
-    for line in reversed(combined.splitlines()):
+    for line in reversed(tail.splitlines()):
         stripped = line.strip()
         if not stripped:
             continue
@@ -859,12 +1130,13 @@ def run_gate_unittests(
         else [sys.executable, "-m", "unittest", "discover", "-s", tests_dir, "-p", tests_pattern, "-v"]
     )
 
-    rc, out, err, exec_err = _run_subprocess(cmd, cwd=repo_root, timeout_secs=timeout_secs)
+    rc, out, err, exec_err, timed_out = _run_subprocess(cmd, cwd=repo_root, timeout_secs=timeout_secs)
     dur = int((time.monotonic() - t0) * 1000)
     findings: list[CIFinding] = []
 
     if exec_err is not None:
-        findings.append(CIFinding("unittests", "subprocess-error", "error", tests_dir, exec_err))
+        err_code = "subprocess-timeout" if timed_out else "subprocess-error"
+        findings.append(CIFinding("unittests", err_code, "error", tests_dir, exec_err))
         return CIGateResult(
             id="unittests",
             name=GATE_LABELS["unittests"],
@@ -873,6 +1145,7 @@ def run_gate_unittests(
             duration_ms=dur,
             summary=exec_err,
             errors=1,
+            metrics={"timed_out": timed_out},
             findings=findings,
         )
 
@@ -926,7 +1199,17 @@ def run_gate_unittests(
             )
         )
 
-    if skipped > 0:
+    if tests_run is not None and tests_run > 0 and skipped >= tests_run:
+        findings.append(
+            CIFinding(
+                "unittests",
+                "all-tests-skipped",
+                "error",
+                tests_dir,
+                f"All {tests_run} discovered test(s) were skipped (0 executed); fail-closed.",
+            )
+        )
+    elif skipped > 0:
         findings.append(
             CIFinding(
                 "unittests",
@@ -939,7 +1222,7 @@ def run_gate_unittests(
 
     errors = sum(1 for f in findings if f.severity == "error")
     warnings = sum(1 for f in findings if f.severity == "warning")
-    failed = errors > 0 or (strict and warnings > 0)
+    failed = errors > 0 or status_token != "OK" or (strict and warnings > 0)
     status = "FAIL" if failed else ("WARN" if warnings > 0 else "PASS")
 
     summary = (
@@ -996,9 +1279,11 @@ def run_ci(
 
     if only_gates is None:
         selected = list(CANONICAL_GATES)
+    elif isinstance(only_gates, str):
+        selected = parse_only_gates(only_gates)
     else:
         raw_list = list(only_gates)
-        unknown = [g for g in raw_list if g not in VALID_GATE_SET]
+        unknown = list(dict.fromkeys(str(g) for g in raw_list if not isinstance(g, str) or g not in VALID_GATE_SET))
         if unknown:
             raise UsageError(
                 f"unknown gate name(s): {', '.join(unknown)}. Valid gates: {', '.join(CANONICAL_GATES)}"
@@ -1017,6 +1302,7 @@ def run_ci(
         run_build=run_build,
         press_zip=press_zip,
         timeout_secs=timeout_secs,
+        tests_pattern=tests_pattern,
     )
 
     overrides = dict(tool_overrides or {})
@@ -1088,12 +1374,19 @@ def run_ci(
                 script_override=overrides.get("launch_readiness"),
             )
         elif gate_id == "reader_a11y_canon":
+            # If --build was requested and neither 'build' nor 'launch_readiness' ran it,
+            # execute build.mjs before auditing so --build never silently checks stale dist/.
+            delegate_reader_build = (
+                run_build and ("build" not in selected) and ("launch_readiness" not in selected)
+            )
             res = run_gate_reader_a11y_canon(
                 dist_abs,
                 site_abs,
                 strict=strict,
                 timeout_secs=timeout_secs,
+                run_build=delegate_reader_build,
                 script_override=overrides.get("reader_a11y_canon"),
+                build_script_override=overrides.get("build_mjs"),
             )
         elif gate_id == "unittests":
             res = run_gate_unittests(
@@ -1112,20 +1405,25 @@ def run_ci(
             failed_trigger = gate_id
 
     all_findings = extra_findings + [f for g in gates for f in g.findings]
-    total_errors = sum(1 for f in all_findings if f.severity == "error")
-    total_warnings = sum(1 for f in all_findings if f.severity == "warning")
+    extra_errors = sum(1 for f in extra_findings if f.severity == "error")
+    extra_warnings = sum(1 for f in extra_findings if f.severity == "warning")
+    total_errors = extra_errors + sum(g.errors for g in gates)
+    total_warnings = extra_warnings + sum(g.warnings for g in gates)
     gates_executed = sum(1 for g in gates if g.status != "SKIPPED")
     gates_passed = sum(1 for g in gates if g.status == "PASS")
     gates_warned = sum(1 for g in gates if g.status == "WARN")
     gates_failed = sum(1 for g in gates if g.status == "FAIL")
     gates_skipped = sum(1 for g in gates if g.status == "SKIPPED")
 
-    # Never false-green: require >= 1 executed gate, 0 failed gates, 0 errors, and 0 warnings in --strict
+    # Never false-green: require >= 1 executed gate, 0 skipped gates, 0 failed gates,
+    # 0 errors, and 0 warnings/warned gates in --strict
     passed = (
         gates_executed >= 1
+        and gates_skipped == 0
+        and gates_executed == len(gates)
         and gates_failed == 0
         and total_errors == 0
-        and (not strict or total_warnings == 0)
+        and (not strict or (total_warnings == 0 and gates_warned == 0))
     )
 
     return {

@@ -123,4 +123,33 @@ python3 -m unittest discover -s goalworld_site/tools/tests -v
 
 ---
 
+## Adversarial Peer Review & Hardening (`2026-12-22`)
+
+### Summary of Hardening Fixes (`git diff --stat` — code/tests)
+
+- `goalworld_site/tools/site_ci_runner.py` (`450` lines changed):
+  - **Timeout & CLI boundary hardening:** Added `MAX_TIMEOUT_SECS = 86400`, strict non-bool/integer range checks for `--timeout` and non-empty `--tests-pattern` (exit `2`), safe byte/text decoding on `TimeoutExpired`, distinct `subprocess-timeout` error codes + `timed_out` metric, immediate fail-closed returns on `build.mjs` exec/timeout errors, and 0-byte core artifact detection (`build-empty-core-artifact`).
+  - **Strict child JSON & counter reconciliation:** Added `_require_nonneg_int()` (rejects bool/float/str/negative values), strict `findings` list/object validation, `launch_readiness` per-sub-gate status/counter reconciliation (`inconsistent-subgates`) with summary counter propagation, and `reader_a11y_canon` `audit_mode` enum, `audited_pages` string, and WCAG AA/AAA count integrity checks (`invalid-contrast-counts`, `inconsistent-contrast-pass`).
+  - **Anti-downgrade & zero-work guards:** Added `_has_dedicated_reader_entry()` defense-in-depth (`reader-mode-downgrade`, `reader-page-unaudited`), runs `build.mjs` when `--build` is paired with `--only reader_a11y_canon`, scopes `unittest` status-token parsing strictly after the final `Ran N tests` line (preventing earlier `OK` spoofing), fails closed when 100% of discovered tests are skipped (`all-tests-skipped`, even without `--strict`), and requires `gates_skipped == 0` plus `gates_warned == 0` (under `--strict`) for overall `passed`.
+- `goalworld_site/tools/reader_a11y_canon_audit.py` (`54` lines changed):
+  - Enforces all `REQUIRED_READER_THEMES` (`sepia`, `terminal`) in `.reader-surface` CSS overrides (`contrast-theme-missing-<theme>`).
+  - Detects `reader.html`, clean-URL `reader/index.html`, and broken/non-regular entries (`os.path.lexists` → `reader-entry-invalid`) so dedicated reader mode never silently downgrades to `book_surface`.
+  - Strips query/hash strings from local script `src` attributes and requires `/assets/js/reader-ui.js` to be present and audited in dedicated reader mode (`a11y-reader-js-missing`).
+- `goalworld_site/tools/tests/test_site_ci_runner.py` (`263` lines changed):
+  - Added 4 adversarial regression tests (`14` → `18` tests) plus tail-scoping parser assertions and expanded `--timeout`/`--tests-pattern` exit-`2` validation covering timeouts + `--fail-fast` JSON schema stability, malformed/contradictory/boolean/negative child JSON, `--build --only reader_a11y_canon`, 100%-skipped test suites, `reader.html`/`reader/index.html`/broken-symlink anti-downgrade, and missing `sepia` reader theme.
+- **Code/test diff total:** `3 files changed, 682 insertions(+), 85 deletions(-)` (prior to appending this review section).
+
+### Post-Hardening Verification (`--strict`, Canon v7.1)
+
+Command: `python3 goalworld_site/tools/site_ci_runner.py --strict` → **Exit `0`** (`VERDICT: PASS — 4/4 gates passed, 0 errors, 0 warnings`)
+
+- **Gate counts (4/4 PASS):**
+  1. `build`: `PASS` — `mode=preflight`, `26` HTML files, `0` unresolved placeholders (`0` errors, `0` warnings)
+  2. `launch_readiness`: `PASS` — `7/7` launch sub-gates passed (`0` errors, `0` warnings)
+  3. `reader_a11y_canon`: `PASS` — `mode=book_surface`, `2` pages (`book.html`, `universe.html`), `8/8` WCAG AA (`7` AAA), `0` errors, `0` warnings
+  4. `unittests`: `PASS` — **`88` tests OK** (`0` failures, `0` errors, `0` skipped)
+- **Exact unit test breakdown (`88` tests across `6` modules):** `test_book_funnel.py` (`8`), `test_check_banned_strings.py` (`9`), `test_launch_readiness_gate.py` (`17`), `test_reader_a11y_canon_audit.py` (`23`), `test_site_ci_runner.py` (`18`), `test_universe_and_health.py` (`13`).
+
+---
+
 `REVIEW: approved`

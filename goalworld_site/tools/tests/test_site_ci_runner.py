@@ -100,6 +100,11 @@ class TestSiteCiRunnerParsing(unittest.TestCase):
         self.assertIsNone(bad["tests_run"])
         self.assertIsNone(bad["status_token"])
 
+        # Tail scoping: an earlier "OK" line before "Ran N tests" must NOT spoof status_token
+        spoofed = ci._parse_unittest_output("OK\nRan 4 tests in 0.010s\n<truncated crash>", "")
+        self.assertEqual(4, spoofed["tests_run"])
+        self.assertIsNone(spoofed["status_token"])
+
 
 class TestSiteCiRunnerEndToEnd(unittest.TestCase):
     @classmethod
@@ -497,14 +502,264 @@ class TestSiteCiRunnerEndToEnd(unittest.TestCase):
             self.assertEqual(2, code_zip)
             self.assertIn("--press-zip file not found", err_zip)
 
-        # 7. Invalid --timeout
-        code_to, _, err_to = run_cli_inproc(["--only", "build", "--timeout", "0"])
-        self.assertEqual(2, code_to)
-        self.assertIn("--timeout", err_to)
+        # 7. Invalid --timeout values (<=0, non-int, float, overflow) and empty --tests-pattern exit 2
+        for bad_to in ("0", "-5", "abc", "1.5", str(ci.MAX_TIMEOUT_SECS + 1)):
+            code_to, _, err_to = run_cli_inproc(["--only", "build", "--timeout", bad_to])
+            self.assertEqual(2, code_to, f"Expected exit 2 for --timeout {bad_to!r}")
+            self.assertTrue(err_to.strip(), f"Expected error message for --timeout {bad_to!r}")
+
+        with self.assertRaises(ci.UsageError):
+            ci.run_ci(DIST_DIR, only_gates=["build"], timeout_secs=True)  # type: ignore[arg-type]
+
+        code_pat, _, err_pat = run_cli_inproc(["--only", "unittests", "--tests-pattern", "   "])
+        self.assertEqual(2, code_pat)
+        self.assertIn("--tests-pattern", err_pat)
 
         # 8. Unknown CLI flag
         proc_flag = run_cli_subproc(["--nonexistent-flag-xyz"])
         self.assertEqual(2, proc_flag.returncode)
+
+    # ---- Adversarial Hardening Regression Tests (Timeouts, Schema, Fail-Fast, Mode Guard) ----
+
+    def test_adversarial_subprocess_timeout_fails_closed_with_stable_schema(self):
+        with tempfile.TemporaryDirectory() as td:
+            hang_py = self._write_temp_script(td, "hang.py", "import time\ntime.sleep(5)\n")
+            hang_js = self._write_temp_script(td, "hang.mjs", "setTimeout(() => {}, 5000);\n")
+
+            rep_build = ci.run_ci(
+                DIST_DIR,
+                run_build=True,
+                strict=True,
+                only_gates=["build"],
+                timeout_secs=1,
+                tool_overrides={"build_mjs": hang_js},
+            )
+            self.assertFalse(rep_build["passed"])
+            self.assertEqual("FAIL", rep_build["summary"]["status"])
+            self.assertEqual("FAIL", rep_build["gates"][0]["status"])
+            self.assertIsNone(rep_build["gates"][0]["exit_code"])
+            self.assertIn("subprocess-timeout", {f["code"] for f in rep_build["findings"]})
+
+            rep_child = ci.run_ci(
+                DIST_DIR,
+                strict=True,
+                only_gates=["launch_readiness", "reader_a11y_canon"],
+                fail_fast=True,
+                timeout_secs=1,
+                tool_overrides={"launch_readiness": hang_py, "reader_a11y_canon": hang_py},
+            )
+            self.assertFalse(rep_child["passed"])
+            self.assertEqual("FAIL", rep_child["summary"]["status"])
+            self.assertEqual(1, rep_child["summary"]["gates_executed"])
+            self.assertEqual(1, rep_child["summary"]["gates_failed"])
+            self.assertEqual(1, rep_child["summary"]["gates_skipped"])
+            self.assertEqual("FAIL", rep_child["gates"][0]["status"])
+            self.assertEqual("SKIPPED", rep_child["gates"][1]["status"])
+            self.assertNotEqual("PASS", rep_child["gates"][1]["status"])
+            self.assertIn("subprocess-timeout", {f["code"] for f in rep_child["findings"]})
+
+            # Verify JSON schema stability on timeout + fail-fast report
+            for key in ("version", "canon", "passed", "summary", "gates", "findings"):
+                self.assertIn(key, rep_child)
+            for gate in rep_child["gates"]:
+                self.assertEqual(
+                    {"id", "name", "status", "exit_code", "duration_ms", "summary", "errors", "warnings", "metrics", "findings"},
+                    set(gate.keys()),
+                )
+
+    def test_adversarial_malformed_and_contradictory_json_never_crashes_or_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Non-dict JSON ("null", "[]") and findings=null must fail closed cleanly (no TypeError)
+            null_findings_launch = self._write_temp_script(
+                td,
+                "null_findings.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'passed': True, 'summary': {'gates_total': 1, 'gates_passed': 1, "
+                    "'gates_warned': 0, 'gates_failed': 0, 'errors': 0, 'warnings': 0}, "
+                    "'gates': [{'id': 'build', 'status': 'PASS', 'errors': 0, 'warnings': 0}], 'findings': None}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            array_reader = self._write_temp_script(td, "array_reader.py", "import sys\nprint('[]')\nsys.exit(0)\n")
+            rep1 = ci.run_ci(
+                DIST_DIR,
+                strict=True,
+                only_gates=["launch_readiness", "reader_a11y_canon"],
+                tool_overrides={"launch_readiness": null_findings_launch, "reader_a11y_canon": array_reader},
+            )
+            self.assertFalse(rep1["passed"])
+            self.assertEqual(2, rep1["summary"]["gates_failed"])
+            self.assertEqual({"invalid-json-schema"}, {f["code"] for f in rep1["findings"]})
+
+            # 2. Sub-gate FAIL hidden inside passed=True summary & boolean/negative counters -> FAIL CLOSED
+            sneaky_launch = self._write_temp_script(
+                td,
+                "sneaky_launch.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'passed': True, 'summary': {'gates_total': 1, 'gates_passed': 1, "
+                    "'gates_warned': 0, 'gates_failed': 0, 'errors': 0, 'warnings': 0}, "
+                    "'gates': [{'id': 'build', 'status': 'FAIL', 'errors': 1, 'warnings': 0}], 'findings': []}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            bad_aa_reader = self._write_temp_script(
+                td,
+                "bad_aa_reader.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'audit_mode': 'book_surface', 'audited_pages': ['book.html'], "
+                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 8, "
+                    "'contrast_aa_passed': 7, 'contrast_aaa_passed': 6, 'status': 'PASS'}, 'findings': []}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            rep2 = ci.run_ci(
+                DIST_DIR,
+                strict=True,
+                only_gates=["launch_readiness", "reader_a11y_canon"],
+                tool_overrides={"launch_readiness": sneaky_launch, "reader_a11y_canon": bad_aa_reader},
+            )
+            self.assertFalse(rep2["passed"])
+            self.assertEqual(2, rep2["summary"]["gates_failed"])
+            codes2 = {f["code"] for f in rep2["findings"]}
+            self.assertIn("inconsistent-subgates", codes2)
+            self.assertIn("inconsistent-contrast-pass", codes2)
+
+            # 3. Negative/boolean counters -> invalid-summary-fields (fail closed)
+            bool_launch = self._write_temp_script(
+                td,
+                "bool_launch.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'passed': True, 'summary': {'gates_total': True, 'gates_passed': 1, "
+                    "'gates_warned': 0, 'gates_failed': -1, 'errors': 0, 'warnings': 0}, "
+                    "'gates': [{'id': 'build', 'status': 'PASS', 'errors': 0, 'warnings': 0}], 'findings': []}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            rep3 = ci.run_ci(
+                DIST_DIR,
+                strict=True,
+                only_gates=["launch_readiness"],
+                tool_overrides={"launch_readiness": bool_launch},
+            )
+            self.assertFalse(rep3["passed"])
+            self.assertIn("invalid-summary-fields", {f["code"] for f in rep3["findings"]})
+
+            # 4. Summary counter integrity: child warnings with empty findings must propagate to summary.warnings
+            warn_no_findings = self._write_temp_script(
+                td,
+                "warn_no_findings.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'passed': True, 'summary': {'gates_total': 1, 'gates_passed': 0, "
+                    "'gates_warned': 1, 'gates_failed': 0, 'errors': 0, 'warnings': 2}, "
+                    "'gates': [{'id': 'site_health', 'status': 'WARN', 'errors': 0, 'warnings': 2}], 'findings': []}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            rep_warn = ci.run_ci(
+                DIST_DIR,
+                strict=False,
+                only_gates=["launch_readiness"],
+                tool_overrides={"launch_readiness": warn_no_findings},
+            )
+            self.assertTrue(rep_warn["passed"])
+            self.assertEqual("WARN", rep_warn["gates"][0]["status"])
+            self.assertEqual(2, rep_warn["summary"]["warnings"])
+
+    def test_adversarial_build_only_reader_and_all_tests_skipped_fail_closed(self):
+        # 1. --build --only reader_a11y_canon must execute build.mjs (failing closed if build fails)
+        with tempfile.TemporaryDirectory() as td:
+            failing_build = self._write_temp_script(td, "fail_build.mjs", "process.exit(3);\n")
+            rep = ci.run_ci(
+                DIST_DIR,
+                run_build=True,
+                strict=True,
+                only_gates=["reader_a11y_canon"],
+                tool_overrides={"build_mjs": failing_build},
+            )
+            self.assertFalse(rep["passed"])
+            self.assertIn("build-nonzero-exit", {f["code"] for f in rep["findings"]})
+
+        # 2. 100% skipped unit tests (0 executed) must fail closed even in standard (non-strict) mode
+        all_skipped = (
+            "import unittest\n"
+            "class AllSkipped(unittest.TestCase):\n"
+            "    @unittest.skip('not run')\n"
+            "    def test_a(self): pass\n"
+            "    @unittest.skip('not run')\n"
+            "    def test_b(self): pass\n"
+        )
+        with self._make_temp_tests_dir(all_skipped) as td:
+            proc = run_cli_subproc(["--json", "--only", "unittests", "--tests-dir", td])
+            self.assertEqual(1, proc.returncode)
+            rep_sk = json.loads(proc.stdout)
+            self.assertFalse(rep_sk["passed"])
+            self.assertIn("all-tests-skipped", {f["code"] for f in rep_sk["findings"]})
+
+    def test_adversarial_reader_mode_never_downgrades_when_reader_present(self):
+        import reader_a11y_canon_audit as reader_audit
+
+        # 1. When reader.html IS present (even minimal/broken), audit_mode MUST be dedicated_reader (never book_surface)
+        with self._clone_full_dist() as td:
+            dist = os.path.join(td, "dist")
+            with open(os.path.join(dist, "reader.html"), "w", encoding="utf-8") as fh:
+                fh.write("<!doctype html><html lang='en'><head><title>Stub</title></head><body><main><h1>Stub</h1></main></body></html>")
+            status_hint, rep = reader_audit.run_audit(dist)
+            self.assertEqual(0, status_hint)
+            self.assertEqual("dedicated_reader", rep["audit_mode"])
+            self.assertIn("reader.html", rep["audited_pages"])
+            self.assertGreater(rep["summary"]["errors"], 0)
+
+            # 2. Defense-in-depth in site_ci_runner: child falsely claiming book_surface when reader.html exists -> FAIL CLOSED
+            fake_downgrade = self._write_temp_script(
+                td,
+                "fake_downgrade.py",
+                (
+                    "import json, sys\n"
+                    "print(json.dumps({'audit_mode': 'book_surface', 'audited_pages': ['book.html'], "
+                    "'summary': {'errors': 0, 'warnings': 0, 'contrast_pairs_checked': 8, "
+                    "'contrast_aa_passed': 8, 'contrast_aaa_passed': 7, 'status': 'PASS'}, 'findings': []}))\n"
+                    "sys.exit(0)\n"
+                ),
+            )
+            ci_rep = ci.run_ci(
+                dist,
+                strict=True,
+                only_gates=["reader_a11y_canon"],
+                tool_overrides={"reader_a11y_canon": fake_downgrade},
+            )
+            self.assertFalse(ci_rep["passed"])
+            self.assertIn("reader-mode-downgrade", {f["code"] for f in ci_rep["findings"]})
+
+        # 3. Clean-URL reader/index.html OR broken reader.html symlink MUST NOT downgrade to book_surface
+        with self._clone_full_dist() as td:
+            dist = os.path.join(td, "dist")
+            os.makedirs(os.path.join(dist, "reader"), exist_ok=True)
+            with open(os.path.join(dist, "reader", "index.html"), "w", encoding="utf-8") as fh:
+                fh.write("<!doctype html><html lang='en'><head><title>Mirror</title></head><body><main><h1>Mirror</h1></main></body></html>")
+            _, rep_mirror = reader_audit.run_audit(dist)
+            self.assertEqual("dedicated_reader", rep_mirror["audit_mode"])
+            self.assertIn("reader/index.html", rep_mirror["audited_pages"])
+
+        with self._clone_full_dist() as td:
+            dist = os.path.join(td, "dist")
+            os.symlink(os.path.join(td, "does_not_exist.html"), os.path.join(dist, "reader.html"))
+            _, rep_link = reader_audit.run_audit(dist)
+            self.assertEqual("dedicated_reader", rep_link["audit_mode"])
+            self.assertIn("reader-entry-invalid", {f["check_id"] for f in rep_link["findings"]})
+
+        # 4. Missing required reader theme (sepia) in CSS fails closed (REQUIRED_READER_THEMES enforced)
+        css_missing_sepia = """
+        :root { --bg: #0a0b0e; --ink: #f4f4f6; }
+        .reader-surface { --r-bg: #0f1117; --r-ink: #f4f4f6; --r-muted: #c2c5d3; --r-accent: #e5a93c; }
+        .reader-surface[data-theme="terminal"] { --r-bg: #110d07; --r-ink: #f7e6c4; }
+        """
+        c_findings, _ = reader_audit.audit_wcag_contrast("site.css", css_missing_sepia, require_reader_surface=True)
+        self.assertIn("contrast-theme-missing-sepia", {f.check_id for f in c_findings})
 
 
 if __name__ == "__main__":

@@ -1888,6 +1888,19 @@ def audit_wcag_contrast(
         merged.update(overrides)
         themes_to_check.append((tname, merged))
 
+    defined_themes = {tname for tname, _ in themes_to_check}
+    for req_theme in REQUIRED_READER_THEMES:
+        if req_theme not in defined_themes:
+            findings.append(
+                Finding(
+                    pillar,
+                    f"contrast-theme-missing-{req_theme}",
+                    "error",
+                    css_name,
+                    f"Required reader theme '{req_theme}' is missing from .reader-surface CSS overrides.",
+                )
+            )
+
     for tname, tvars in themes_to_check:
         scopes = [tvars, root_vars]
         r_bg_raw = tvars.get("--r-bg", "")
@@ -2147,14 +2160,33 @@ def run_audit(dist_dir: str) -> Tuple[int, Dict[str, Any]]:
     seen_scripts: set[str] = set()
     literary_visible_texts: List[str] = []
 
-    has_dedicated_reader = os.path.isfile(os.path.join(dist_dir, "reader.html"))
+    reader_html_path = os.path.join(dist_dir, "reader.html")
+    reader_index_path = os.path.join(dist_dir, "reader", "index.html")
+    reader_entry_rel: Optional[str] = None
+    reader_entry_invalid_reason: Optional[str] = None
+    if os.path.isfile(reader_html_path):
+        reader_entry_rel = "reader.html"
+    elif os.path.isfile(reader_index_path):
+        reader_entry_rel = "reader/index.html"
+    elif os.path.lexists(reader_html_path):
+        reader_entry_invalid_reason = f"Dedicated reader entry exists but is not a readable regular file: {reader_html_path}"
+    elif os.path.lexists(reader_index_path):
+        reader_entry_invalid_reason = f"Dedicated reader mirror exists but is not a readable regular file: {reader_index_path}"
+
+    has_dedicated_reader = reader_entry_rel is not None or reader_entry_invalid_reason is not None
     audit_mode = "dedicated_reader" if has_dedicated_reader else "book_surface"
+    if reader_entry_invalid_reason is not None:
+        findings.append(Finding("a11y", "reader-entry-invalid", "error", "reader.html", reader_entry_invalid_reason))
+
+    audited_reader_js = False
 
     def _audit_local_scripts(srcs: Sequence[str]) -> None:
+        nonlocal audited_reader_js
         for src in srcs:
-            if not src.startswith("/"):
+            clean_src = src.split("?", 1)[0].split("#", 1)[0].strip()
+            if not clean_src.startswith("/"):
                 continue
-            rel = src.lstrip("/")
+            rel = clean_src.lstrip("/")
             if rel in seen_scripts:
                 continue
             seen_scripts.add(rel)
@@ -2168,12 +2200,14 @@ def run_audit(dist_dir: str) -> Tuple[int, Dict[str, Any]]:
                     audit_script_brand_separation(rel, js_body, allow_site_404_router=allow_404_router)
                 )
                 if os.path.basename(rel) == "reader-ui.js":
+                    audited_reader_js = True
                     findings.extend(audit_reader_js_a11y(rel, js_body))
 
     # Determine pages present in dist
     reader_surfaces = ["book.html"]
+    if reader_entry_rel is not None:
+        reader_surfaces.append(reader_entry_rel)
     if has_dedicated_reader:
-        reader_surfaces.append("reader.html")
         companion_literary = [
             fn for fn in ("dossier.html", "press.html", "universe.html") if os.path.isfile(os.path.join(dist_dir, fn))
         ]
@@ -2264,8 +2298,18 @@ def run_audit(dist_dir: str) -> Tuple[int, Dict[str, Any]]:
                 )
             )
 
-    # Dedicated-reader mode checks site.webmanifest brand separation too
+    # Dedicated-reader mode checks reader-ui.js presence & site.webmanifest brand separation too
     if has_dedicated_reader:
+        if not audited_reader_js:
+            findings.append(
+                Finding(
+                    "a11y",
+                    "a11y-reader-js-missing",
+                    "error",
+                    reader_entry_rel or "reader.html",
+                    "Dedicated reader mode requires loading a present /assets/js/reader-ui.js script.",
+                )
+            )
         manifest_path = os.path.join(dist_dir, "site.webmanifest")
         if os.path.isfile(manifest_path):
             with open(manifest_path, encoding="utf-8", errors="replace") as mf:
