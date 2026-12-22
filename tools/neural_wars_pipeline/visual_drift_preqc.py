@@ -394,6 +394,14 @@ def load_world_tokens(path: Path) -> dict[str, Any]:
     return data
 
 
+DEFAULT_FALLBACK_PALETTE: Mapping[str, tuple[str, ...]] = {
+    "neo_citania": ("#708090", "#4682B4", "#C0C0C0"),
+    "copper_gold_accents": ("#B87333", "#FFD700"),
+    "cascade": ("#4B0082", "#0080FF"),
+    "atmosphere": ("#000000", "#301934"),
+}
+
+
 @dataclasses.dataclass(frozen=True)
 class PaletteModel:
     """Precomputed vectorized WORLD_TOKENS palette lookup structure."""
@@ -404,13 +412,26 @@ class PaletteModel:
     all_rgbs: np.ndarray  # shape (K_all, 3) float32 (deduplicated in bucket priority order)
     all_buckets: tuple[str, ...]  # length K_all, maps each row of all_rgbs to bucket name
     all_hexes: tuple[str, ...]  # length K_all
+    invalid_hex_entries: tuple[tuple[str, str], ...] = ()
+    used_fallback_palette: bool = False
 
 
-def build_palette_model(world_tokens: Mapping[str, Any]) -> PaletteModel:
-    """Compile WORLD_TOKENS.json palette hex buckets into numpy arrays."""
+def build_palette_model(
+    world_tokens: Mapping[str, Any],
+    *,
+    allow_malformed: bool = True,
+) -> PaletteModel:
+    """Compile WORLD_TOKENS.json palette hex buckets into numpy arrays.
+
+    When `allow_malformed=True` (default), malformed hex strings are recorded in
+    `invalid_hex_entries` and skipped without crashing; if zero valid hexes remain,
+    the canonical `DEFAULT_FALLBACK_PALETTE` is used with `used_fallback_palette=True`.
+    """
     raw_palette = world_tokens.get("palette")
     if not isinstance(raw_palette, Mapping) or not raw_palette:
-        raise ValueError("WORLD_TOKENS.json 'palette' must be a non-empty mapping.")
+        if not allow_malformed:
+            raise ValueError("WORLD_TOKENS.json 'palette' must be a non-empty mapping.")
+        raw_palette = {}
 
     bucket_names: list[str] = []
     bucket_hexes: dict[str, tuple[str, ...]] = {}
@@ -419,30 +440,53 @@ def build_palette_model(world_tokens: Mapping[str, Any]) -> PaletteModel:
     all_buckets: list[str] = []
     all_hexes: list[str] = []
     seen_hexes: set[str] = set()
+    invalid_hex_entries: list[tuple[str, str]] = []
+    used_fallback_palette = False
 
-    for bucket, hex_list in raw_palette.items():
-        if not isinstance(hex_list, Sequence) or isinstance(hex_list, (str, bytes)):
-            continue
-        parsed_hexes: list[str] = []
-        parsed_rgbs: list[tuple[int, int, int]] = []
-        for raw_hex in hex_list:
-            rgb = hex_to_rgb(str(raw_hex))
-            norm_hex = f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
-            parsed_hexes.append(norm_hex)
-            parsed_rgbs.append(rgb)
-            if norm_hex not in seen_hexes:
-                seen_hexes.add(norm_hex)
-                all_rgb_rows.append(rgb)
-                all_buckets.append(str(bucket))
-                all_hexes.append(norm_hex)
-        if parsed_rgbs:
+    def _ingest_palette(source_palette: Mapping[str, Any], *, record_invalid: bool) -> None:
+        for bucket, hex_list in source_palette.items():
             bname = str(bucket)
-            bucket_names.append(bname)
-            bucket_hexes[bname] = tuple(parsed_hexes)
-            bucket_rgbs[bname] = np.asarray(parsed_rgbs, dtype=np.float32)
+            if not isinstance(hex_list, Sequence) or isinstance(hex_list, (str, bytes)):
+                if record_invalid and hex_list is not None:
+                    invalid_hex_entries.append((bname, str(hex_list)))
+                continue
+            parsed_hexes: list[str] = []
+            parsed_rgbs: list[tuple[int, int, int]] = []
+            for raw_hex in hex_list:
+                if raw_hex is None or isinstance(raw_hex, (bool, dict, list)):
+                    if not allow_malformed:
+                        raise ValueError(f"Invalid hex color: {raw_hex!r}")
+                    if record_invalid:
+                        invalid_hex_entries.append((bname, str(raw_hex)))
+                    continue
+                try:
+                    rgb = hex_to_rgb(str(raw_hex))
+                except ValueError:
+                    if not allow_malformed:
+                        raise
+                    if record_invalid:
+                        invalid_hex_entries.append((bname, str(raw_hex)))
+                    continue
+                norm_hex = f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+                parsed_hexes.append(norm_hex)
+                parsed_rgbs.append(rgb)
+                if norm_hex not in seen_hexes:
+                    seen_hexes.add(norm_hex)
+                    all_rgb_rows.append(rgb)
+                    all_buckets.append(bname)
+                    all_hexes.append(norm_hex)
+            if parsed_rgbs:
+                bucket_names.append(bname)
+                bucket_hexes[bname] = tuple(parsed_hexes)
+                bucket_rgbs[bname] = np.asarray(parsed_rgbs, dtype=np.float32)
+
+    _ingest_palette(raw_palette, record_invalid=True)
 
     if not all_rgb_rows:
-        raise ValueError("WORLD_TOKENS.json 'palette' contains no valid hex colors.")
+        if not allow_malformed:
+            raise ValueError("WORLD_TOKENS.json 'palette' contains no valid hex colors.")
+        used_fallback_palette = True
+        _ingest_palette(DEFAULT_FALLBACK_PALETTE, record_invalid=False)
 
     return PaletteModel(
         bucket_names=tuple(bucket_names),
@@ -451,6 +495,8 @@ def build_palette_model(world_tokens: Mapping[str, Any]) -> PaletteModel:
         all_rgbs=np.asarray(all_rgb_rows, dtype=np.float32),
         all_buckets=tuple(all_buckets),
         all_hexes=tuple(all_hexes),
+        invalid_hex_entries=tuple(invalid_hex_entries),
+        used_fallback_palette=used_fallback_palette,
     )
 
 
@@ -1223,6 +1269,10 @@ def scan_film_directory(
         "scan_root": scan_root.as_posix(),
         "world_tokens": world_tokens_path.as_posix(),
         "palette_buckets": list(palette_model.bucket_names),
+        "used_fallback_palette": palette_model.used_fallback_palette,
+        "invalid_palette_hexes": [
+            {"bucket": b, "raw_value": v} for b, v in palette_model.invalid_hex_entries
+        ],
         "limit": limit,
         "summary": {
             "total_scanned": len(results),
@@ -1850,6 +1900,7 @@ def build_lineage_graph(
         # Check recipe copy for Canon v7.1 Kora Vega & chapter count invariants
         recipe_text_parts = [
             reel_id,
+            str(recipe.get("title") or ""),
             str(recipe.get("hook_title") or ""),
             str(recipe.get("hook_subtitle") or ""),
             str(recipe.get("end_card_title") or ""),
@@ -1932,8 +1983,10 @@ def build_lineage_graph(
             "orphan": is_orphan,
             "character_ids": reel_char_ids,
             "location_id": shot_node["location_id"] if shot_node else None,
+            "title": str(recipe.get("title") or ""),
             "hook_title": str(recipe.get("hook_title") or ""),
             "hook_subtitle": str(recipe.get("hook_subtitle") or ""),
+            "end_card_title": str(recipe.get("end_card_title") or ""),
             "shot_action": str(shot_node.get("action") or "") if shot_node else "",
             "shot_notes": str(shot_node.get("notes") or "") if shot_node else "",
             "recipe_notes": str(recipe.get("notes") or ""),
@@ -2230,9 +2283,17 @@ def _format_palette_bucket_label(bucket_name: str) -> str:
 
 
 def _badge_css_class(badge: str) -> str:
-    if badge in ("MISSING_MEDIA", "PROBE_ERROR", "BLACK_FRAME"):
+    if badge in ("MISSING_MEDIA", "MISSING_SHOT", "PROBE_ERROR", "BLACK_FRAME"):
         return "badge-crit"
-    if badge in ("ASPECT_DRIFT", "PALETTE_DRIFT", "FROZEN_FRAME", "AUDIO_DETECTED"):
+    if badge in (
+        "ASPECT_DRIFT",
+        "PALETTE_DRIFT",
+        "FROZEN_FRAME",
+        "AUDIO_DETECTED",
+        "PALETTE_TOKEN_FALLBACK",
+        "INVALID_HEX_FALLBACK",
+        "EMPTY_RENDERS",
+    ):
         return "badge-warn"
     if badge in ("PALETTE_OK", "MUTED_OK", "LUMA_OK", "MOTION_OK", "ASPECT_16_9", "ASPECT_9_16", "ASPECT_2_39"):
         return "badge-ok"
@@ -2382,8 +2443,37 @@ def build_review_sheet_data(
                     "palette_hex": list(lmeta.get("palette_hex") or []),
                 }
 
+    # Collect malformed hex color tokens across WORLD_TOKENS (palette, locations, characters)
+    invalid_palette_entries: list[dict[str, str]] = [
+        {"source": f"palette.{b}", "raw_value": v}
+        for b, v in palette_model.invalid_hex_entries
+    ]
+    for lid, lmeta in (world_tokens.get("locations") or {}).items():
+        if not isinstance(lmeta, Mapping):
+            continue
+        raw_loc_hexes = lmeta.get("palette_hex")
+        if isinstance(raw_loc_hexes, Sequence) and not isinstance(raw_loc_hexes, (str, bytes)):
+            for raw_h in raw_loc_hexes:
+                if raw_h is None or isinstance(raw_h, (bool, dict, list)) or _normalize_safe_hex(raw_h) is None:
+                    invalid_palette_entries.append({
+                        "source": f"locations.{lid}",
+                        "raw_value": str(raw_h),
+                    })
+    for cid, cmeta in (world_tokens.get("characters") or {}).items():
+        if not isinstance(cmeta, Mapping):
+            continue
+        raw_char_hexes = cmeta.get("hex_accents")
+        if isinstance(raw_char_hexes, Sequence) and not isinstance(raw_char_hexes, (str, bytes)):
+            for raw_h in raw_char_hexes:
+                if raw_h is None or isinstance(raw_h, (bool, dict, list)) or _normalize_safe_hex(raw_h) is None:
+                    invalid_palette_entries.append({
+                        "source": f"characters.{cid}",
+                        "raw_value": str(raw_h),
+                    })
+
     # Build enriched reel cards (all verified recipes FC-R01..FC-R12)
     reel_cards: list[dict[str, Any]] = []
+    missing_shot_count = 0
     if lineage_graph is not None:
         for rl in lineage_graph["nodes"].get("reels", []) or []:
             target_render = str(rl.get("target_render") or "")
@@ -2395,6 +2485,9 @@ def build_review_sheet_data(
                 or (scan_by_name.get(Path(target_render).name) if target_render else None)
                 or scan_by_shot_type.get((shot_id, media_type))
             )
+            shot_missing = (not shot_id) or (shot_id not in shots_by_id)
+            if shot_missing:
+                missing_shot_count += 1
             shot_node = shots_by_id.get(shot_id, {})
             scene_node = scenes_by_id.get(scene_id, {})
             ch_id = str(rl.get("chapter_id") or shot_node.get("chapter_id") or "UNLINKED")
@@ -2412,36 +2505,45 @@ def build_review_sheet_data(
 
             loc_id = rl.get("location_id") or shot_node.get("location_id")
             loc_meta = locs_by_id.get(str(loc_id), {}) if loc_id else {}
-            loc_palette = [
-                h for h in (_normalize_safe_hex(x) for x in (loc_meta.get("palette_hex") or []))
-                if h is not None
-            ]
+            raw_loc_palette = loc_meta.get("palette_hex") or []
+            loc_palette: list[str] = []
+            loc_palette_invalid = 0
+            for raw_h in raw_loc_palette:
+                safe_h = None if (raw_h is None or isinstance(raw_h, (bool, dict, list))) else _normalize_safe_hex(raw_h)
+                if safe_h is not None:
+                    loc_palette.append(safe_h)
+                else:
+                    loc_palette_invalid += 1
 
-            advisory_badges = (
-                list(matched_scan["advisory_badges"])
-                if matched_scan is not None
-                else (["MISSING_MEDIA"] if not rl.get("target_render_exists") else ["UNSCANNED_LIMIT"])
-            )
-            advisory_score = (
-                matched_scan["advisory_score"]
-                if matched_scan is not None
-                else (0 if not rl.get("target_render_exists") else None)
-            )
-            advisory_status = (
-                matched_scan["advisory_status"]
-                if matched_scan is not None
-                else ("MISSING" if not rl.get("target_render_exists") else "PENDING_LIMIT")
-            )
+            if matched_scan is not None:
+                advisory_badges = list(matched_scan["advisory_badges"])
+                advisory_score = matched_scan["advisory_score"]
+                advisory_status = matched_scan["advisory_status"]
+            elif shot_missing:
+                advisory_badges = ["MISSING_SHOT", "MISSING_MEDIA"]
+                advisory_score = 0
+                advisory_status = "MISSING"
+            elif not rl.get("target_render_exists"):
+                advisory_badges = ["MISSING_MEDIA"]
+                advisory_score = 0
+                advisory_status = "MISSING"
+            else:
+                advisory_badges = ["UNSCANNED_LIMIT"]
+                advisory_score = None
+                advisory_status = "PENDING_LIMIT"
+
             metrics = matched_scan.get("metrics") if matched_scan is not None else None
             human_qc = copy.deepcopy(matched_scan.get("human_qc")) if matched_scan and matched_scan.get("human_qc") else None
 
             reel_cards.append({
                 "reel_id": str(rl["id"]),
+                "recipe_title": str(rl.get("title") or ""),
                 "chapter_id": ch_id,
                 "chapter_title": str(ch_node.get("title") or ch_id),
                 "scene_id": scene_id,
                 "scene_title": str(scene_node.get("title") or scene_id),
                 "shot_id": shot_id,
+                "shot_missing": shot_missing,
                 "media_type": media_type,
                 "audio_mode": str(rl.get("audio_mode") or "muted"),
                 "target_render": target_render,
@@ -2450,8 +2552,10 @@ def build_review_sheet_data(
                 "character_locks": char_locks,
                 "location_id": loc_id,
                 "location_palette": loc_palette,
+                "location_palette_invalid_count": loc_palette_invalid,
                 "hook_title": str(rl.get("hook_title") or ""),
                 "hook_subtitle": str(rl.get("hook_subtitle") or ""),
+                "end_card_title": str(rl.get("end_card_title") or ""),
                 "shot_notes": _join_shot_notes(
                     rl.get("shot_notes"),
                     rl.get("shot_action"),
@@ -2530,12 +2634,29 @@ def build_review_sheet_data(
             "bucket": bname,
             "label": _format_palette_bucket_label(bname),
             "swatches": swatches,
+            "fallback": palette_model.used_fallback_palette,
         })
 
-    # Build ordered filter badge counts across scanned assets (plus core chips always present)
-    badge_counts: dict[str, int] = dict(scan_report["summary"].get("badge_counts") or {})
+    # Compile board-level resilience fallback badges
+    fallback_badges: list[str] = []
+    if not asset_cards:
+        fallback_badges.append("EMPTY_RENDERS")
+    if missing_shot_count > 0:
+        fallback_badges.append("MISSING_SHOT")
+    if any("MISSING_MEDIA" in (c.get("advisory_badges") or []) for c in reel_cards) or any(
+        "MISSING_MEDIA" in (c.get("advisory_badges") or []) for c in asset_cards
+    ):
+        fallback_badges.append("MISSING_MEDIA")
+    if invalid_palette_entries or palette_model.used_fallback_palette:
+        fallback_badges.append("PALETTE_TOKEN_FALLBACK")
+
+    # Build ordered filter badge counts across scanned assets + reel cards (core chips always present)
+    badge_counts: Counter[str] = Counter()
+    for card in (*asset_cards, *reel_cards):
+        for b in dict.fromkeys(str(x) for x in (card.get("advisory_badges") or [])):
+            badge_counts[b] += 1
     ordered_filter_badges: list[dict[str, Any]] = [
-        {"badge": "ALL", "count": len(asset_cards), "core": True}
+        {"badge": "ALL", "count": len(asset_cards) + len(reel_cards), "core": True}
     ]
     seen_filters = {"ALL"}
     for b in REVIEW_SHEET_CORE_FILTER_BADGES[1:]:
@@ -2585,6 +2706,13 @@ def build_review_sheet_data(
         "canon_checks": canon_checks,
         "lineage_violations": list(lineage_graph.get("violations") or []) if lineage_graph else [],
         "lineage_warnings": list(lineage_graph.get("warnings") or []) if lineage_graph else [],
+        "fallback_badges": fallback_badges,
+        "palette_fallbacks": {
+            "used_fallback_palette": palette_model.used_fallback_palette,
+            "invalid_hex_count": len(invalid_palette_entries),
+            "invalid_hex_entries": invalid_palette_entries,
+            "fallback_badge": "PALETTE_TOKEN_FALLBACK" if (invalid_palette_entries or palette_model.used_fallback_palette) else None,
+        },
         "palette_swatches": palette_swatches,
         "filter_badges": ordered_filter_badges,
         "reel_cards": reel_cards,
@@ -2662,7 +2790,7 @@ def _render_metrics_html(metrics: Mapping[str, Any] | None, *, media_type: str =
     bucket = pal.get("nearest_bucket") or "—"
     mean_hex = _normalize_safe_hex(pal.get("mean_hex"))
     hex_chip = (
-        f'<span class="mini-swatch" style="background:{mean_hex}" title="{mean_hex}"></span>'
+        f'<span class="mini-swatch" style="background:{mean_hex}" title="{mean_hex}" aria-hidden="true"></span>'
         f"<code>{mean_hex}</code>"
         if mean_hex
         else "<code>—</code>"
@@ -2689,24 +2817,38 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
     reel_cards = board_data.get("reel_cards") or []
     asset_cards = board_data.get("asset_cards") or []
     palette_swatches = board_data.get("palette_swatches") or []
+    palette_fallbacks = board_data.get("palette_fallbacks") or {}
+    fallback_badges = list(board_data.get("fallback_badges") or [])
     filter_badges = board_data.get("filter_badges") or []
 
-    # 1. Palette Swatches HTML
+    # 1. Palette Swatches HTML (with strict hex validation + malformed-hex fallback badges)
     swatch_groups_html: list[str] = []
+    rendered_invalid_swatches = 0
     for grp in palette_swatches:
         chips = []
         for sw in grp.get("swatches") or []:
-            safe_hex = _normalize_safe_hex(sw.get("hex"))
+            raw_hex_val = sw.get("hex")
+            safe_hex = None if (raw_hex_val is None or isinstance(raw_hex_val, (bool, dict, list))) else _normalize_safe_hex(raw_hex_val)
             if not safe_hex:
+                rendered_invalid_swatches += 1
+                chips.append(
+                    '<div class="swatch-chip swatch-chip-fallback">'
+                    '<span class="swatch-box swatch-box-fallback" aria-hidden="true">!</span>'
+                    f'<span class="sw-meta"><span class="badge badge-warn">INVALID_HEX_FALLBACK</span>'
+                    f'<code>{escape_html_text(raw_hex_val)}</code></span>'
+                    "</div>"
+                )
                 continue
             note = str(sw.get("note") or "")
             note_html = f'<span class="sw-note">{escape_html_text(note)}</span>' if note else ""
             chips.append(
                 f'<div class="swatch-chip">'
-                f'<span class="swatch-box" style="background:{safe_hex}"></span>'
+                f'<span class="swatch-box" style="background:{safe_hex}" aria-hidden="true"></span>'
                 f'<span class="sw-meta"><code>{safe_hex}</code>{note_html}</span>'
                 f"</div>"
             )
+        if not chips:
+            chips.append('<span class="badge badge-warn">PALETTE_TOKEN_FALLBACK</span>')
         swatch_groups_html.append(
             '<div class="palette-group">'
             f'<div class="palette-group-title">{escape_html_text(grp.get("label") or grp.get("bucket"))}</div>'
@@ -2714,7 +2856,48 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             "</div>"
         )
 
-    # 2. Filter Chips HTML
+    invalid_hex_entries = list(palette_fallbacks.get("invalid_hex_entries") or [])
+    has_palette_fallback = bool(
+        palette_fallbacks.get("used_fallback_palette")
+        or invalid_hex_entries
+        or rendered_invalid_swatches > 0
+        or not swatch_groups_html
+    )
+    palette_fallback_badge_html = (
+        ' <span class="badge badge-warn">PALETTE_TOKEN_FALLBACK</span>'
+        if has_palette_fallback
+        else ""
+    )
+    palette_fallback_notice_html = ""
+    if has_palette_fallback:
+        preview_items = ", ".join(
+            f"{escape_html_text(item.get('source'))}={escape_html_text(item.get('raw_value'))}"
+            for item in invalid_hex_entries[:6]
+        )
+        suffix_extra = (
+            f" (+{len(invalid_hex_entries) - 6} more)"
+            if len(invalid_hex_entries) > 6
+            else ""
+        )
+        detail = (
+            f"Skipped {len(invalid_hex_entries)} malformed hex token(s): <code>{preview_items}{escape_html_text(suffix_extra)}</code>."
+            if invalid_hex_entries
+            else "Applied canonical fallback palette swatches."
+        )
+        if palette_fallbacks.get("used_fallback_palette"):
+            detail = "Default Neural Wars fallback palette active. " + detail
+        palette_fallback_notice_html = (
+            '<div class="fallback-notice" role="status">'
+            '<span class="badge badge-warn">PALETTE_TOKEN_FALLBACK</span> '
+            f"<span>{detail}</span>"
+            "</div>"
+        )
+    if not swatch_groups_html:
+        swatch_groups_html.append(
+            '<div class="empty-state"><span class="badge badge-warn">PALETTE_TOKEN_FALLBACK</span> No valid palette swatches provided.</div>'
+        )
+
+    # 2. Filter Chips HTML (WCAG toolbar with roving tabindex + aria-pressed)
     filter_chips_html: list[str] = []
     for idx, fb in enumerate(filter_badges):
         badge_name = str(fb["badge"])
@@ -2724,6 +2907,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
         filter_chips_html.append(
             f'<button type="button" class="filter-chip{active_cls}{core_cls}" '
             f'data-filter-badge="{escape_html_text(badge_name)}" '
+            f'tabindex="{"0" if idx == 0 else "-1"}" '
             f'aria-pressed="{"true" if idx == 0 else "false"}">'
             f'{escape_html_text(badge_name)} <span class="chip-count">{cnt}</span>'
             "</button>"
@@ -2746,23 +2930,36 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             char_pills.append('<span class="lock-pill lock-none">Environment / Ensemble</span>')
 
         loc_id = rc.get("location_id")
-        loc_swatches = "".join(
-            f'<span class="mini-swatch" style="background:{h}" title="{h}"></span>'
-            for h in (rc.get("location_palette") or [])
-            if _normalize_safe_hex(h)
+        loc_swatch_parts: list[str] = []
+        loc_invalid_count = int(rc.get("location_palette_invalid_count") or 0)
+        for raw_h in (rc.get("location_palette") or []):
+            safe_h = None if (raw_h is None or isinstance(raw_h, (bool, dict, list))) else _normalize_safe_hex(raw_h)
+            if safe_h is not None:
+                loc_swatch_parts.append(
+                    f'<span class="mini-swatch" style="background:{safe_h}" title="{safe_h}" aria-hidden="true"></span>'
+                )
+            else:
+                loc_invalid_count += 1
+        loc_swatches = "".join(loc_swatch_parts)
+        loc_fallback_pill = (
+            ' <span class="badge badge-warn">PALETTE_TOKEN_FALLBACK</span>'
+            if loc_invalid_count > 0
+            else ""
         )
         loc_html = (
-            f'<span class="lock-pill lock-loc">{loc_swatches}{escape_html_text(loc_id)}</span>'
+            f'<span class="lock-pill lock-loc">{loc_swatches}{escape_html_text(loc_id)}</span>{loc_fallback_pill}'
             if loc_id
-            else '<span class="lock-pill lock-none">Unmapped Location</span>'
+            else f'<span class="lock-pill lock-none">Unmapped Location</span>{loc_fallback_pill}'
         )
 
         score = rc.get("advisory_score")
         score_text = f"{score}" if score is not None else "—"
+        recipe_title = str(rc.get("recipe_title") or rc.get("title") or "").strip()
         hook_line = _join_shot_notes(rc.get("hook_title"), rc.get("hook_subtitle"))
         shot_notes = str(rc.get("shot_notes") or "")
         search_blob = " ".join([
             str(rc.get("reel_id") or ""),
+            recipe_title,
             str(rc.get("chapter_id") or ""),
             str(rc.get("scene_id") or ""),
             str(rc.get("scene_title") or ""),
@@ -2770,6 +2967,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             str(loc_id or ""),
             " ".join(str(c.get("display_name") or "") for c in (rc.get("character_locks") or [])),
             hook_line,
+            str(rc.get("end_card_title") or ""),
             shot_notes,
             badge_attr,
         ]).lower()
@@ -2778,6 +2976,11 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             '<span class="badge badge-crit">ORPHAN_SHOT</span>'
             if rc.get("orphan")
             else '<span class="badge badge-ok">LINEAGE_OK</span>'
+        )
+        title_block = (
+            f'<div class="recipe-title">{escape_html_text(recipe_title)}</div>'
+            if recipe_title
+            else ""
         )
         notes_block = (
             f'<div class="shot-notes"><span class="m-k">Shot Notes:</span> {escape_html_text(shot_notes)}</div>'
@@ -2796,6 +2999,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             '<div class="card-head">'
             '<div class="card-id-wrap">'
             f'<div class="card-id">{escape_html_text(rc.get("reel_id"))}</div>'
+            f"{title_block}"
             f'<div class="lineage-crumb">'
             f'<span>{escape_html_text(rc.get("chapter_id"))}</span>'
             f' <span class="sep">→</span> '
@@ -2863,9 +3067,11 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
             str(ac.get("rel_path") or ""),
             str(ac.get("chapter_id") or ""),
             str(ac.get("scene_id") or ""),
+            str(ac.get("scene_title") or ""),
             str(ac.get("shot_id") or ""),
             str(ac.get("recipe_id") or ""),
             str(ac.get("location_id") or ""),
+            " ".join(str(c.get("display_name") or c.get("id") or "") for c in (ac.get("character_locks") or [])),
             shot_notes,
             str((ac.get("human_qc") or {}).get("notes") or ""),
             badge_attr,
@@ -2934,14 +3140,31 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
     lineage_kpi_cls = "kpi-ok" if lineage_status == "PASS" else "kpi-warn"
     safe_json_blob = escape_json_for_script(board_data)
 
+    total_scanned_count = int(scan_s.get("total_scanned", 0))
+    mean_score_display = (
+        escape_html_text(scan_s.get("mean_advisory_score", 100.0))
+        if total_scanned_count > 0
+        else "—"
+    )
+    mean_score_sub = "Scale 0–100" if total_scanned_count > 0 else "No renders scanned"
     reels_empty_note = (
-        f'<div class="empty-state">No reel recipes loaded ({escape_html_text(board_data.get("lineage_error") or "none")}).</div>'
+        f'<div class="empty-state"><span class="badge badge-warn">NO_REEL_RECIPES</span> '
+        f'No reel recipes loaded ({escape_html_text(board_data.get("lineage_error") or "none")}).</div>'
         if not reel_cards_html
         else ""
     )
     assets_empty_note = (
-        '<div class="empty-state">No media assets scanned.</div>'
+        '<div class="empty-state"><span class="badge badge-warn">EMPTY_RENDERS</span> '
+        "No media renders found under <code>FILM/renders/</code> (fallback empty state).</div>"
         if not asset_cards_html
+        else ""
+    )
+    fallback_badges_strip = (
+        "".join(
+            f'<span class="badge {_badge_css_class(fb)}">{escape_html_text(fb)}</span>'
+            for fb in fallback_badges
+        )
+        if fallback_badges
         else ""
     )
 
@@ -3047,6 +3270,21 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
   .swatch-box {{
     width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); flex-shrink: 0;
   }}
+  .swatch-box-fallback {{
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(245,158,11,0.2); border-color: rgba(245,158,11,0.6); color: #fde68a;
+    font-size: 0.7rem; font-weight: 800;
+  }}
+  .fallback-notice {{
+    margin-top: 0.65rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
+    background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.42);
+    border-radius: 8px; padding: 0.45rem 0.65rem; font-size: 0.76rem; color: #fde68a;
+  }}
+  .recipe-title {{ font-size: 0.84rem; font-weight: 600; color: var(--amber); margin-top: 0.12rem; word-break: break-word; }}
+  .sr-only {{
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }}
   .sw-meta {{ display: inline-flex; align-items: center; gap: 0.35rem; }}
   .sw-note {{ font-size: 0.7rem; color: var(--muted); }}
   .canon-strip {{ display: flex; flex-wrap: wrap; gap: 0.45rem; }}
@@ -3064,6 +3302,15 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
     background: linear-gradient(135deg, var(--indigo), #0055b8);
     border-color: var(--cyan); color: #fff;
   }}
+  .filter-chip:focus-visible,
+  .search-input:focus-visible,
+  button:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {{
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(0, 128, 255, 0.35);
+  }}
   .chip-count {{
     display: inline-block; margin-left: 0.25rem; padding: 0.04rem 0.36rem;
     border-radius: 999px; background: rgba(0,0,0,0.35); font-size: 0.72rem;
@@ -3073,7 +3320,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
     width: 100%; background: var(--bg-card); border: 1px solid var(--border-hi);
     color: var(--text); padding: 0.42rem 0.7rem; border-radius: 8px; font-size: 0.84rem;
   }}
-  .search-input:focus {{ outline: none; border-color: var(--cyan); }}
+  .search-input:focus {{ border-color: var(--cyan); }}
   .section-head {{
     display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem;
     margin: 1.45rem 0 0.75rem;
@@ -3223,8 +3470,8 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
     </div>
     <div class="kpi-card kpi-accent">
       <div class="kpi-label">Mean Advisory Score</div>
-      <div class="kpi-value">{escape_html_text(scan_s.get("mean_advisory_score", 100.0))}</div>
-      <div class="kpi-sub">Scale 0–100</div>
+      <div class="kpi-value">{mean_score_display}</div>
+      <div class="kpi-sub">{escape_html_text(mean_score_sub)}</div>
     </div>
     <div class="kpi-card {lineage_kpi_cls}">
       <div class="kpi-label">Verified Reel Recipes</div>
@@ -3240,10 +3487,11 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
 
   <section class="panel" aria-label="WORLD_TOKENS Palette Swatches">
     <div class="panel-title">
-      <span>WORLD_TOKENS.json Hex Palette Swatches</span>
+      <span>WORLD_TOKENS.json Hex Palette Swatches{palette_fallback_badge_html}</span>
       <code>{escape_html_text(board_data.get("world_tokens"))}</code>
     </div>
     <div class="palette-grid">{"".join(swatch_groups_html)}</div>
+    {palette_fallback_notice_html}
   </section>
 
   <section class="panel" aria-label="Canon v7.1 Lineage Integrity">
@@ -3251,15 +3499,16 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
       <span>Canon v7.1 Lineage &amp; Lock Integrity</span>
       <span>{int(lin_s.get("shots_rendered", 0))}/{int(lin_s.get("shots_total", 0))} shots rendered · {int(lin_s.get("scenes_total", 0))} scenes</span>
     </div>
-    <div class="canon-strip">{canon_strip_html}</div>
+    <div class="canon-strip">{canon_strip_html}{fallback_badges_strip}</div>
     {violations_html}
   </section>
 
   <section class="panel" aria-label="Badge Filters">
-    <div class="panel-title"><span>Filter by Advisory Badge</span><span id="filter-status">Showing all items</span></div>
+    <div class="panel-title"><span>Filter by Advisory Badge</span><span id="filter-status" role="status" aria-live="polite" aria-atomic="true">Showing all items</span></div>
     <div class="filter-bar">
-      <div class="chip-bar" id="badge-chip-bar">{"".join(filter_chips_html)}</div>
+      <div class="chip-bar" id="badge-chip-bar" role="toolbar" aria-label="Filter by advisory badge">{"".join(filter_chips_html)}</div>
       <div class="search-wrap">
+        <label for="board-search" class="sr-only">Search review board</label>
         <input id="board-search" class="search-input" type="search" placeholder="Filter by reel, shot, scene, character, note..." aria-label="Search review board" />
       </div>
     </div>
@@ -3268,7 +3517,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
   <section aria-label="Verified Reel Recipes Board">
     <div class="section-head">
       <h2>Verified Reel Recipes (FC-R01..FC-R12) — Lineage &amp; Pre-QC Badges</h2>
-      <span class="section-count" id="reels-visible-count">{len(reel_cards)} / {len(reel_cards)} shown</span>
+      <span class="section-count" id="reels-visible-count" aria-live="polite" aria-atomic="true">{len(reel_cards)} / {len(reel_cards)} shown</span>
     </div>
     {reels_empty_note}
     <div class="card-grid" id="reels-grid">{"".join(reel_cards_html)}</div>
@@ -3277,7 +3526,7 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
   <section aria-label="Scanned Media Assets Board">
     <div class="section-head">
       <h2>Scanned Media Renders — Deterministic Visual-Drift Pre-QC</h2>
-      <span class="section-count" id="assets-visible-count">{len(asset_cards)} / {len(asset_cards)} shown</span>
+      <span class="section-count" id="assets-visible-count" aria-live="polite" aria-atomic="true">{len(asset_cards)} / {len(asset_cards)} shown</span>
     </div>
     {assets_empty_note}
     <div class="card-grid" id="assets-grid">{"".join(asset_cards_html)}</div>
@@ -3338,17 +3587,47 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
   }}
 
   if (chipBar) {{
-    chipBar.addEventListener("click", function (ev) {{
-      var btn = ev.target.closest ? ev.target.closest(".filter-chip") : null;
-      if (!btn) return;
+    var chips = Array.prototype.slice.call(chipBar.querySelectorAll(".filter-chip"));
+    function setRovingFocus(targetBtn) {{
+      chips.forEach(function (c) {{
+        c.setAttribute("tabindex", c === targetBtn ? "0" : "-1");
+      }});
+      if (targetBtn && targetBtn.focus) targetBtn.focus();
+    }}
+    function activateChip(btn) {{
       activeBadge = btn.getAttribute("data-filter-badge") || "ALL";
-      var chips = chipBar.querySelectorAll(".filter-chip");
-      Array.prototype.forEach.call(chips, function (c) {{
+      chips.forEach(function (c) {{
         var isAct = c === btn;
         c.classList.toggle("active", isAct);
         c.setAttribute("aria-pressed", isAct ? "true" : "false");
+        c.setAttribute("tabindex", isAct ? "0" : "-1");
       }});
       applyFilters();
+    }}
+    chipBar.addEventListener("click", function (ev) {{
+      var btn = ev.target.closest ? ev.target.closest(".filter-chip") : null;
+      if (!btn) return;
+      activateChip(btn);
+    }});
+    chipBar.addEventListener("keydown", function (ev) {{
+      var btn = ev.target.closest ? ev.target.closest(".filter-chip") : null;
+      if (!btn || !chips.length) return;
+      var idx = chips.indexOf(btn);
+      if (idx === -1) return;
+      var nextIdx = -1;
+      if (ev.key === "ArrowRight") {{
+        nextIdx = (idx + 1) % chips.length;
+      }} else if (ev.key === "ArrowLeft") {{
+        nextIdx = (idx - 1 + chips.length) % chips.length;
+      }} else if (ev.key === "Home") {{
+        nextIdx = 0;
+      }} else if (ev.key === "End") {{
+        nextIdx = chips.length - 1;
+      }} else {{
+        return;
+      }}
+      ev.preventDefault();
+      setRovingFocus(chips[nextIdx]);
     }});
   }}
   if (searchInput) {{

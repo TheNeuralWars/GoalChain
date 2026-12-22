@@ -186,3 +186,11 @@ Command: `python3 -m unittest discover -s tools/neural_wars_pipeline -v`
   - Hardened escaping across HTML DOM & embedded JSON `<script>` (`<`, `>`, `&`, `"`, `'`, `\u2028`, `\u2029`) + `O_NOFOLLOW` symlink refusal on `--out-html` + strict non-mutation of human QC verdicts.
 - **Real Smoke Check (`--limit 6`):** `[preqc:review-sheet] scanned=6 ok=3 advisory_warnings=3 missing=0 errors=0 mean_score=92.5 reels=12 lineage=PASS out_html=/tmp/preqc_review_board.html` (exit `0`).
 - **Updated Test Count:** Added 5 unit tests in `tests/test_visual_drift_preqc.py` (`TestReviewSheetBoard`, bringing `test_visual_drift_preqc.py` to **28** tests) -> **`106 / 106 PASS (OK)`** across `python3 -m unittest discover -s tools/neural_wars_pipeline -v`.
+
+---
+
+## 8. Cross-Account Peer-Review Hardening — `review-sheet` (2026-12-22)
+- **Status:** `REVIEW: approved`
+- **WCAG / ARIA Accessibility:** Added `role="toolbar"`, roving `tabindex`, `aria-pressed`, keyboard `ArrowLeft`/`ArrowRight`/`Home`/`End` navigation, visible `:focus-visible` outlines, and `aria-live="polite"` count status across `<header>`/`<main>`/`<section>` landmarks.
+- **Resilience & Escaping:** Hardened `build_palette_model`, `build_review_sheet_data`, and `render_review_sheet_html` against empty `FILM/renders/` (`EMPTY_RENDERS`), missing recipe shots (`MISSING_SHOT`/`MISSING_MEDIA`), and malformed `WORLD_TOKENS.json` hexes (`PALETTE_TOKEN_FALLBACK`/`INVALID_HEX_FALLBACK`, normalized `style="background:..."`), with strict HTML/JSON escaping (`<`, `>`, `&`, quotes, `\u2028`, `\u2029`) across recipe titles, scene IDs, and character names.
+- **Verification:** Added 3 regression tests (`test_review_sheet_wcag_aria_toolbar_and_landmarks`, `test_review_sheet_resilience_empty_renders_missing_shot_and_bad_hex`, `test_review_sheet_xss_escaping_recipe_titles_scene_ids_and_characters`); `python3 -m unittest discover -s tools/neural_wars_pipeline -v` -> **109 / 109 PASS (`OK`)** and `review-sheet --limit 6` -> `/tmp/preqc_review_board.html` (`exit 0`).

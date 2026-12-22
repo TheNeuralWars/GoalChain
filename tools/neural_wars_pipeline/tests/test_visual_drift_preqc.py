@@ -1125,6 +1125,199 @@ class TestReviewSheetBoard(unittest.TestCase):
             self.assertEqual(rc_strict_ok, 0)
             self.assertTrue(out_clean.is_file())
 
+    def test_review_sheet_wcag_aria_toolbar_and_landmarks(self) -> None:
+        board_data = preqc.build_review_sheet_data(
+            REAL_FILM_DIR,
+            world_tokens_path=REAL_WORLD_TOKENS,
+            limit=2,
+        )
+        html_doc = preqc.render_review_sheet_html(board_data)
+
+        # Semantic landmarks
+        self.assertIn('<header class="topbar">', html_doc)
+        self.assertIn('<main class="container">', html_doc)
+        self.assertIn('<section class="panel" aria-label="Badge Filters">', html_doc)
+        self.assertIn("<footer>", html_doc)
+
+        # Filter chip toolbar ARIA & roving tabindex
+        self.assertIn(
+            '<div class="chip-bar" id="badge-chip-bar" role="toolbar" aria-label="Filter by advisory badge">',
+            html_doc,
+        )
+        self.assertIn('data-filter-badge="ALL" tabindex="0" aria-pressed="true"', html_doc)
+        self.assertIn('data-filter-badge="PALETTE_OK" tabindex="-1" aria-pressed="false"', html_doc)
+
+        # Live-region polite count status
+        self.assertIn('id="filter-status" role="status" aria-live="polite" aria-atomic="true"', html_doc)
+        self.assertIn('id="reels-visible-count" aria-live="polite" aria-atomic="true"', html_doc)
+        self.assertIn('id="assets-visible-count" aria-live="polite" aria-atomic="true"', html_doc)
+
+        # Visible focus-visible outlines & keyboard toolbar navigation
+        self.assertIn(".filter-chip:focus-visible", html_doc)
+        self.assertIn(".search-input:focus-visible", html_doc)
+        self.assertIn("outline: 2px solid var(--gold);", html_doc)
+        self.assertNotIn(".search-input:focus { outline: none;", html_doc)
+        for key_name in ('"ArrowRight"', '"ArrowLeft"', '"Home"', '"End"'):
+            self.assertIn(key_name, html_doc)
+        self.assertIn('addEventListener("keydown"', html_doc)
+
+    def test_review_sheet_resilience_empty_renders_missing_shot_and_bad_hex(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_resil_") as tmp:
+            root = Path(tmp)
+            film = root / "FILM"
+            (film / "plans").mkdir(parents=True)
+            (film / "scenes").mkdir(parents=True)
+            (film / "renders").mkdir(parents=True)  # intentionally empty
+            (film / "locks" / "locations").mkdir(parents=True)
+
+            bad_tokens = {
+                "version": 1,
+                "palette": {
+                    "neo_citania": ["#ZZZZZZ", "not-a-hex", 'red;background:url(x)" onclick="alert(1)'],
+                    "cascade": ["#12345", None],
+                },
+                "characters": {
+                    "mileo_chen": {
+                        "id": "mileo_chen",
+                        "display_name": "Mileo Chen",
+                        "hex_accents": ["#GGGGGG"],
+                        "reference_images": [],
+                    },
+                    "kora_vega": {
+                        "id": "kora_vega",
+                        "display_name": "Kora Vega",
+                        "reference_images": [],
+                    },
+                },
+                "locations": {
+                    "underbelly_alley": {
+                        "id": "underbelly_alley",
+                        "palette_hex": ["bad-color", "#708090"],
+                        "aliases": ["Sector 17 alley"],
+                    },
+                },
+            }
+            (film / "WORLD_TOKENS.json").write_text(json.dumps(bad_tokens), encoding="utf-8")
+            recipes = {
+                "schema_version": "1.0.0",
+                "canon_version": "v7.1",
+                "book_summary": "Fractured Code — 15 chapters + epilogue.",
+                "recipes": [
+                    {
+                        "reel_id": "FC-R99-missing-shot",
+                        "title": "Missing Shot Fallback Reel",
+                        "scene": "FC-S99",
+                        "shot": "FC-S99-99",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "beats": [],
+                    },
+                ],
+            }
+            (film / "plans/REEL_RECIPES_Q1_2027.json").write_text(
+                json.dumps(recipes), encoding="utf-8"
+            )
+
+            out_html = root / "resilient_board.html"
+            rc = preqc.main(["review-sheet", "--film-dir", str(film), "--out-html", str(out_html)])
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_html.is_file())
+
+            board_data = preqc.build_review_sheet_data(film)
+            self.assertEqual(board_data["scan_summary"]["total_scanned"], 0)
+            self.assertTrue(board_data["palette_fallbacks"]["used_fallback_palette"])
+            self.assertGreaterEqual(board_data["palette_fallbacks"]["invalid_hex_count"], 5)
+            for fb in ("EMPTY_RENDERS", "MISSING_SHOT", "MISSING_MEDIA", "PALETTE_TOKEN_FALLBACK"):
+                self.assertIn(fb, board_data["fallback_badges"])
+            self.assertEqual(board_data["reel_cards"][0]["advisory_badges"], ["MISSING_SHOT", "MISSING_MEDIA"])
+
+            html_doc = out_html.read_text(encoding="utf-8")
+            for badge in ("EMPTY_RENDERS", "MISSING_SHOT", "MISSING_MEDIA", "PALETTE_TOKEN_FALLBACK"):
+                self.assertIn(badge, html_doc)
+            self.assertNotIn("style=\"background:red", html_doc)
+            self.assertNotIn('onclick="alert(1)', html_doc)
+
+            # Direct render_review_sheet_html resilience when swatch payload itself carries bad hex
+            injected = copy.deepcopy(board_data)
+            injected["palette_swatches"].append({
+                "bucket": "bad_bucket",
+                "label": "Broken Bucket",
+                "swatches": [{"hex": 'not-hex"><script>alert(1)</script>', "note": "bad"}],
+            })
+            html_direct = preqc.render_review_sheet_html(injected)
+            self.assertIn("INVALID_HEX_FALLBACK", html_direct)
+            self.assertEqual(html_direct.count("</script>"), 2)
+
+    def test_review_sheet_xss_escaping_recipe_titles_scene_ids_and_characters(self) -> None:
+        title_xss = '</script><script>alert("title")</script> & \'T\'\u2028line\u2029para'
+        scene_xss = 'FC-S01<img src=x onerror="scene()">&\'S\'\u2028\u2029'
+        char_xss = 'Kora <svg/onload="char()"> & "Vega" \'P\'\u2028\u2029'
+
+        with tempfile.TemporaryDirectory(prefix="preqc_xss_fields_") as tmp:
+            root = Path(tmp)
+            film = self._build_review_fixture(root)
+
+            # Inject XSS payloads into WORLD_TOKENS character display_name
+            wt_path = film / "WORLD_TOKENS.json"
+            wt = json.loads(wt_path.read_text(encoding="utf-8"))
+            wt["characters"]["kora_vega"]["display_name"] = char_xss
+            wt_path.write_text(json.dumps(wt), encoding="utf-8")
+
+            # Inject XSS payloads into storyboard scene_id & title (using explicit character_ids)
+            sc_path = film / "scenes/FC-S01.json"
+            sc = json.loads(sc_path.read_text(encoding="utf-8"))
+            sc["scene_id"] = scene_xss
+            sc["title"] = f"Title {scene_xss}"
+            sc["shots"][0]["character_ids"] = ["mileo_chen", "kora_vega"]
+            sc_path.write_text(json.dumps(sc), encoding="utf-8")
+
+            # Inject XSS payloads into recipe title, hook_title, and scene
+            rec_path = film / "plans/REEL_RECIPES_Q1_2027.json"
+            rec = json.loads(rec_path.read_text(encoding="utf-8"))
+            rec["recipes"][0]["title"] = title_xss
+            rec["recipes"][0]["hook_title"] = title_xss
+            rec["recipes"][0]["scene"] = scene_xss
+            rec_path.write_text(json.dumps(rec), encoding="utf-8")
+
+            board_data = preqc.build_review_sheet_data(film)
+            html_doc = preqc.render_review_sheet_html(board_data)
+
+        # Never breaks out of HTML or <script>, zero raw U+2028/U+2029
+        self.assertEqual(html_doc.count("</script>"), 2)
+        self.assertNotIn('<script>alert("title")</script>', html_doc)
+        self.assertNotIn('<img src=x onerror="scene()">', html_doc)
+        self.assertNotIn('<svg/onload="char()">', html_doc)
+        self.assertNotIn("\u2028", html_doc)
+        self.assertNotIn("\u2029", html_doc)
+
+        # Strict HTML entity escaping present for recipe title, scene ID, and character name
+        self.assertIn(preqc.escape_html_text(title_xss), html_doc)
+        self.assertIn(preqc.escape_html_text(scene_xss.upper()), html_doc)
+        self.assertIn(preqc.escape_html_text(char_xss), html_doc)
+
+        # Strict JSON <script> escaping + lossless round-trip
+        m = re.search(
+            r'<script id="preqc-review-data" type="application/json">(.*?)</script>',
+            html_doc,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m)
+        raw_json = m.group(1)
+        for forbidden in ("<", ">", "&", "'", "\u2028", "\u2029"):
+            self.assertNotIn(forbidden, raw_json)
+        self.assertIn("\\u003c", raw_json)
+        self.assertIn("\\u2028", raw_json)
+        self.assertIn("\\u2029", raw_json)
+        parsed = json.loads(raw_json)
+        self.assertEqual(parsed["reel_cards"][0]["recipe_title"], title_xss)
+        self.assertEqual(parsed["reel_cards"][0]["scene_id"], scene_xss.upper())
+        kora_locks = [
+            c["display_name"]
+            for c in parsed["reel_cards"][0]["character_locks"]
+            if c["id"] == "kora_vega"
+        ]
+        self.assertEqual(kora_locks, [char_xss])
+
 
 if __name__ == "__main__":
     unittest.main()
