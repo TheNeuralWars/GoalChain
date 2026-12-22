@@ -1,15 +1,103 @@
 {
-  "updated": "2026-11-03",
+  "schema_version": "2.0.0",
+  "updated": "2026-12-22",
+  "domains": ["literary", "cinema", "sandbox"],
   "items": [
-    {"id":"vultr-blast-radius","title":"Blast Radius (Vultr Agent Rush)","status":"shipped","kind":"hackathon","url":"https://goalworld.fun/blast-radius/","deadline":null,"updated":"2026-11-03","blurb":"Containerized agent sandbox with strictly enforced policy and path jail. Live demo (mock inference mode labelled).","provisional":false},
-    {"id":"fractured-code-g2","title":"Fractured Code — G2 Signed Manuscript","status":"wip","kind":"book","url":"/book.html","deadline":null,"updated":"2026-11-03","blurb":"Gate 2 signed off on the complete 74k-word definitive manuscript. Release preparation underway; Book 2 in production.","provisional":false},
-    {"id":"pixlight-2026","title":"PixLight 2026 — Fractured Code Screenplay","status":"submitted","kind":"hackathon","url":"https://app.pixverse.ai/challenge/pixlight","deadline":null,"updated":"2026-11-03","blurb":"51-page feature screenplay and pitch video submitted to PixLight Script Track (Worlds Beyond).","provisional":false},
-    {"id":"gpu-world-story","title":"GPU World — One Each","status":"submitted","kind":"hackathon","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Original 1,777-word short story 'One Each' submitted to Paradigm's GPU World competition.","provisional":false},
-    {"id":"nebius-hermes","title":"Hermes Personal AI (Nebius × NVIDIA)","status":"submitted","kind":"hackathon","url":"https://goalworld.fun/hermes-demo/","deadline":null,"updated":"2026-11-03","blurb":"Personal AI demo running on NVIDIA Nemotron via Nebius Token Factory. Demo live at goalworld.fun/hermes-demo/.","provisional":false},
-    {"id":"matchday-devnet","title":"GoalChain Matchday","status":"shipped","kind":"product","url":"https://play.goalworld.fun/","deadline":null,"updated":"2026-11-03","blurb":"Tactical football simulation running on Solana Devnet. Sandbox mode — free to play, no real money.","provisional":false},
-    {"id":"neural-wars-trailer","title":"The Neural Wars — trailer & film drafts","status":"shipped","kind":"film","url":"/cinema.html","deadline":null,"updated":"2026-11-03","blurb":"Official cinematic trailer plus AI film-draft clips adapted from Fractured Code against a locked canon.","provisional":false},
-    {"id":"qloo-canon-compass","title":"Canon Compass (Qloo hackathon)","status":"submitted","kind":"hackathon","url":"https://canon-compass.vercel.app","deadline":null,"updated":"2026-11-03","blurb":"Taste-graph compass that maps what you love to stories in the GoalWorld canon. Submitted for judging.","provisional":true},
-    {"id":"matchmind","title":"MatchMind","status":"submitted","kind":"hackathon","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Football match intelligence agent. Submitted, awaiting judging.","provisional":true},
-    {"id":"android-bridge","title":"Android Bridge","status":"wip","kind":"ops","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Phase 1 live on the studio server; device pairing and remote telemetry in progress.","provisional":true}
+    {
+      "id": "fractured-code-2027",
+      "title": "Fractured Code — Book 1 (2027 Edition)",
+      "domain": "literary",
+      "status": "wip",
+      "kind": "book",
+      "url": "/book.html",
+      "deadline": null,
+      "updated": "2026-12-22",
+      "blurb": "Book 1 of The Neural Wars (15 chapters + epilogue) in editorial preparation for 2027 in eBook ($0.99 launch week / $3.99 regular) and 6x9 print. Free Chapter 1 sample live.",
+      "provisional": false
+    },
+    {
+      "id": "codigo-fracturado-es",
+      "title": "Código Fracturado — Bilingual Spanish Edition",
+      "domain": "literary",
+      "status": "wip",
+      "kind": "book",
+      "url": "/book.html#sample",
+      "deadline": null,
+      "updated": "2026-12-22",
+      "blurb": "Glossary-locked Spanish Wave-2 translation of Fractured Code aligned to Canon v7.1 for the 2027 window.",
+      "provisional": false
+    },
+    {
+      "id": "neural-wars-universe-atlas",
+      "title": "The Neural Wars — Interactive Universe Atlas",
+      "domain": "literary",
+      "status": "shipped",
+      "kind": "book",
+      "url": "/universe.html",
+      "deadline": null,
+      "updated": "2026-12-20",
+      "blurb": "Spoiler-free 2148 Neo-Citania atlas, character dossiers (Mileo Chen, Kora Vega as partner, Sierra Catalano), and 432 Hz / 528 Hz canon frequency guide.",
+      "provisional": false
+    },
+    {
+      "id": "neural-wars-trailer",
+      "title": "The Neural Wars — Trailer & Film Drafts",
+      "domain": "cinema",
+      "status": "shipped",
+      "kind": "film",
+      "url": "/cinema.html",
+      "deadline": null,
+      "updated": "2026-12-19",
+      "blurb": "Official teaser trailer and canon-locked film-draft clips adapted from Fractured Code (Made with AI, directed by Nico Pez).",
+      "provisional": false
+    },
+    {
+      "id": "earths-new-song-book-2",
+      "title": "Earth's New Song — Book 2",
+      "domain": "literary",
+      "status": "wip",
+      "kind": "book",
+      "url": "/roadmap.html",
+      "deadline": null,
+      "updated": "2026-12-18",
+      "blurb": "Second volume of The Awakening Trilogy in active drafting against the locked Canon v7.1 continuity bible.",
+      "provisional": false
+    },
+    {
+      "id": "fractured-code-screenplay",
+      "title": "Fractured Code — Feature Screenplay & Animatics",
+      "domain": "cinema",
+      "status": "wip",
+      "kind": "film",
+      "url": "/cinema.html",
+      "deadline": null,
+      "updated": "2026-12-15",
+      "blurb": "Feature screenplay development and Neo-Citania visual lookbook clips (Made with AI) expanding Book 1 scenes for screen.",
+      "provisional": false
+    },
+    {
+      "id": "matchday-devnet",
+      "title": "GoalChain Matchday — Sandbox Demo",
+      "domain": "sandbox",
+      "status": "shipped",
+      "kind": "product",
+      "url": "https://play.goalworld.fun/",
+      "deadline": null,
+      "updated": "2026-12-10",
+      "blurb": "Tactical football simulation running on Solana Devnet. Sandbox mode — free to play, no real money.",
+      "provisional": false
+    },
+    {
+      "id": "studio-ops-sandbox",
+      "title": "GoalWorld Ops & Sandbox Prototypes",
+      "domain": "sandbox",
+      "status": "wip",
+      "kind": "ops",
+      "url": "/studio.html",
+      "deadline": null,
+      "updated": "2026-12-05",
+      "blurb": "Internal studio automation, containerized policy sandbox experiments, and tooling kept strictly partitioned from literary surfaces.",
+      "provisional": true
+    }
   ]
 }
