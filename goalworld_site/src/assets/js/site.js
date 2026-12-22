@@ -148,6 +148,97 @@
   }
 })();
 
+/* 2026-12 Zero-Cookie Attribution Helper (Intent-Tap -> Kit form 10366763).
+   Reads ?ref= (fallback to ?utm_source= only when ?ref= is absent), sanitizes
+   strictly to ^[a-z0-9][a-z0-9_-]{0,47}$, and formats fields[source] as
+   <page_slug>:<ref>. Stateless: zero cookies, zero browser storage, zero PII. */
+(function (root) {
+  var REF_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+  var EMAIL_LIKE_RE = /[^\s@]+@[^\s@]+\.[^\s@]{2,}/;
+
+  function sanitizeRef(raw) {
+    if (typeof raw !== "string") return "";
+    var trimmed = raw.trim();
+    if (!trimmed || EMAIL_LIKE_RE.test(trimmed)) return "";
+    var clean = trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "")
+      .replace(/^[^a-z0-9]+/, "")
+      .slice(0, 48);
+    return REF_RE.test(clean) ? clean : "";
+  }
+
+  function readQueryParam(search, key) {
+    if (typeof search !== "string" || !search) return { present: false, value: "" };
+    if (typeof URLSearchParams === "function") {
+      try {
+        var params = new URLSearchParams(search);
+        if (params.has(key)) {
+          return { present: true, value: params.get(key) || "" };
+        }
+        return { present: false, value: "" };
+      } catch (_) {
+        // fall through to manual parser
+      }
+    }
+    var q = search.charAt(0) === "?" ? search.slice(1) : search;
+    var parts = q.split("&");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      var eq = parts[i].indexOf("=");
+      var rawK = eq >= 0 ? parts[i].slice(0, eq) : parts[i];
+      var rawV = eq >= 0 ? parts[i].slice(eq + 1) : "";
+      var k;
+      try { k = decodeURIComponent(rawK.replace(/\+/g, " ")); } catch (_) { k = rawK; }
+      if (k === key) {
+        var v;
+        try { v = decodeURIComponent(rawV.replace(/\+/g, " ")); } catch (_) { v = rawV; }
+        return { present: true, value: v };
+      }
+    }
+    return { present: false, value: "" };
+  }
+
+  function extractRef(search) {
+    var refParam = readQueryParam(search, "ref");
+    if (refParam.present) return sanitizeRef(refParam.value);
+    var utmParam = readQueryParam(search, "utm_source");
+    if (utmParam.present) return sanitizeRef(utmParam.value);
+    return "";
+  }
+
+  function resolvePageSlug(pathname, explicitSlug) {
+    var explicit = sanitizeRef(explicitSlug || "");
+    if (explicit) return explicit;
+    if (typeof pathname !== "string" || !pathname) return "home";
+    var cleanPath = pathname.split("?")[0].split("#")[0];
+    cleanPath = cleanPath.replace(/\/index\.html?$/i, "").replace(/\/+$/, "");
+    if (!cleanPath || cleanPath === "/") return "home";
+    var parts = cleanPath.split("/");
+    var seg = parts[parts.length - 1].replace(/\.html?$/i, "");
+    var slug = sanitizeRef(seg);
+    return slug || "home";
+  }
+
+  function resolveSource(search, pathname, defaultSource, explicitSlug) {
+    var fallback = (typeof defaultSource === "string" && defaultSource.trim()) ? defaultSource.trim() : "book-page";
+    var ref = extractRef(search);
+    if (!ref) return fallback;
+    var page = resolvePageSlug(pathname, explicitSlug);
+    return page + ":" + ref;
+  }
+
+  var api = {
+    REF_RE: REF_RE,
+    sanitizeRef: sanitizeRef,
+    extractRef: extractRef,
+    resolvePageSlug: resolvePageSlug,
+    resolveSource: resolveSource
+  };
+
+  if (root) root.GWAttribution = api;
+})(typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));
+
 /* 2026-12 P0 Book Funnel: Chapter 1 reading progress bar, ARC pre-selection,
    and honest Kit-Free-ready waitlist form handler. */
 (function () {
@@ -285,9 +376,25 @@
       submitBtn.textContent = "Submitting…";
     }
 
+    var defaultSource = (form.getAttribute("data-default-source") || "book-page").trim() || "book-page";
+    var explicitSlug = form.getAttribute("data-page-slug") || "";
+    var attr = window.GWAttribution;
+    var resolvedSource = attr
+      ? attr.resolveSource(
+          window.location ? window.location.search : "",
+          window.location ? window.location.pathname : "",
+          defaultSource,
+          explicitSlug
+        )
+      : defaultSource;
+
     var body = new FormData();
     body.append("email_address", email);
-    body.append("fields[source]", "book-page");
+    if (resolvedSource === "book-page") {
+      body.append("fields[source]", "book-page");
+    } else {
+      body.append("fields[source]", resolvedSource);
+    }
     body.append("fields[funnel]", "fc-v71-2027");
     body.append("fields[lang]", "en");
     body.append("fields[arc_interest]", wantsArc ? "yes" : "no");
