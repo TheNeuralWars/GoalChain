@@ -33,7 +33,7 @@ EXPECTED_FOUR_BRANCHES = [
 
 
 class TestPrBundleManifest(unittest.TestCase):
-    """6 focused unit tests covering determinism, branch coverage, symlink safety, compliance & CLI --strict."""
+    """9 focused unit tests covering determinism, branch coverage, symlink safety, Unicode/entry hardening & CLI --strict."""
 
     def test_deterministic_manifest_sha256_and_payload_integrity(self) -> None:
         """Repeated runs must yield byte-identical payloads, Markdown, and verified SHA-256 digests."""
@@ -89,10 +89,16 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 447)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 471)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
+        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "c0a1387f")
+        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "5c27d58f")
+        self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "470a1f5a")
+        self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
+        for sha in ("c0a1387f", "5c27d58f", "470a1f5a"):
+            self.assertIn(sha, markdown)
         for bid, gate_cfg in peer_qa_relay.CONSOLIDATED_BUNDLE_GATES.items():
             self.assertIn(bid, pr_by_id)
             self.assertEqual(pr_by_id[bid]["branch"], gate_cfg["branch"])
@@ -282,6 +288,122 @@ class TestPrBundleManifest(unittest.TestCase):
                 "### Merge Order",
             ):
                 self.assertIn(heading, md_text)
+
+    def test_parent_dir_symlink_escape_refused_on_out_md_and_out_json(self) -> None:
+        """Ancestor-directory symlink escapes (existing, nested nonexistent, dangling, '..') must fail closed (exit 2)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            outside_dir = tmp_dir / "outside_target"
+            outside_dir.mkdir()
+            existing_sub = outside_dir / "existing_sub"
+            existing_sub.mkdir()
+
+            sandbox = tmp_dir / "sandbox"
+            sandbox.mkdir()
+            escape_link = sandbox / "escape_dir"
+            os.symlink(outside_dir, escape_link)
+
+            dangling_dir_link = sandbox / "dangling_dir"
+            os.symlink(tmp_dir / "nonexistent_outside_root", dangling_dir_link)
+
+            cases = [
+                (["--out-md", str(escape_link / "existing_sub" / "out.md")], "ancestor symlink existing nested --out-md"),
+                (["--out-json", str(escape_link / "existing_sub" / "out.json")], "ancestor symlink existing nested --out-json"),
+                (["--out-md", str(escape_link / "new_a" / "new_b" / "out.md")], "ancestor symlink nonexistent nested --out-md"),
+                (["--out-json", str(escape_link / "new_a" / "new_b" / "out.json")], "ancestor symlink nonexistent nested --out-json"),
+                (["--out-md", str(escape_link / ".." / "escaped.md")], "dotdot traversal via symlinked ancestor"),
+                (["--out-md", str(dangling_dir_link / "nested" / "out.md")], "dangling ancestor symlink --out-md"),
+            ]
+
+            for extra_args, label in cases:
+                with self.subTest(case=label):
+                    proc = subprocess.run(
+                        [sys.executable, str(CLI_SCRIPT), "--strict", *extra_args],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 2, msg=f"{label}: stderr={proc.stderr}")
+                    self.assertIn("symlink", proc.stderr.lower())
+
+            # Outside directory must remain completely untouched (no files or nested subdirs created).
+            self.assertEqual(list(existing_sub.iterdir()), [])
+            self.assertFalse((outside_dir / "new_a").exists())
+            self.assertFalse((tmp_dir / "escaped.md").exists())
+            self.assertFalse((tmp_dir / "nonexistent_outside_root").exists())
+
+    def test_unicode_nfd_and_zero_width_bypass_blocked_by_scanners(self) -> None:
+        """NFKC/NFD diacritic decomposition & zero-width/BiDi splitters must not bypass secret or forbidden-term scanners."""
+        canon_facts = peer_qa_relay.load_canon_facts(CANON_PATH)
+        zw_gh_token = "ghp_\u200b" + "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56"
+        nfd_gh_token = "ghp\u0301_" + "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56"
+
+        evasion_samples = [
+            ("zw_store", "Line 1\nComing to Ama\u200bzon K\u200cD\u200dP in 2027.", "STORE", 2),
+            ("nfd_store", "Line 1\nAvailable via A\u0301mazon in 2027.", "STORE", 2),
+            ("nfd_date", "Launching Fe\u0301b 8, 2027 worldwide.", "DATE", 1),
+            ("nfkc_shy_preorder", "\uff30\uff52\uff45\u00ad\uff4f\uff52\uff44\uff45\uff52 opens soon.", "PREORDER", 1),
+            ("nfd_canon_drift", "Kora Che\u0301n lives in Neo-Veri\u0301dia.", "CANON-DRIFT", 1),
+            ("zw_secret", f"Line 1\nLine 2\nCredential: {zw_gh_token}", "MANIFEST-SECRET-", 3),
+            ("nfd_secret", f"Credential: {nfd_gh_token}", "MANIFEST-SECRET-", 1),
+        ]
+
+        for name, sample, expected_fragment, expected_line in evasion_samples:
+            with self.subTest(evasion=name):
+                findings = pr_bundle_manifest._scan_public_copy_rules(
+                    sample, canon_facts, scope=f"test:{name}"
+                )
+                matching = [
+                    f for f in findings
+                    if f["severity"] == "BLOCK" and expected_fragment in f["rule_id"]
+                ]
+                self.assertTrue(
+                    matching,
+                    msg=f"Evasion '{name}' bypassed scanner! findings={findings}",
+                )
+                self.assertEqual(matching[0].get("line"), expected_line)
+
+    def test_empty_and_malformed_pr_titles_and_branch_names_fail_closed(self) -> None:
+        """Empty or malformed PR titles, branch names, SHAs, and CLI --base values must fail closed."""
+        bad_titles = ["", "   ", "TBD", "feat: ok\n## Injected", "feat: `backtick`", "feat: bad\u202etitle"]
+        for bad_title in bad_titles:
+            with self.subTest(bad_title=repr(bad_title)):
+                with self.assertRaises(ValueError):
+                    pr_bundle_manifest.validate_pr_title(bad_title)
+
+        bad_branches = ["", "   ", "feat/bad branch", "feat/a..b", "feat//dup", "/leading", "feat/foo.lock", "feat/a\u200bb"]
+        for bad_branch in bad_branches:
+            with self.subTest(bad_branch=repr(bad_branch)):
+                with self.assertRaises(ValueError):
+                    pr_bundle_manifest.validate_branch_name(bad_branch)
+
+        # Mutated manifest entry must produce BLOCK findings in validate_manifest_and_markdown.
+        manifest, markdown = pr_bundle_manifest.generate_pr_bundle_manifest(canon_path=CANON_PATH, strict=True)
+        bad_payload = json.loads(json.dumps(manifest["payload"]))
+        bad_payload["prs"][0]["pr_title"] = "   "
+        bad_payload["prs"][0]["branch"] = "feat/bad..branch"
+        bad_payload["prs"][0]["head_sha"] = "not-a-sha!"
+        findings = pr_bundle_manifest.validate_manifest_and_markdown(
+            manifest_payload=bad_payload,
+            pr_sections={},
+            full_markdown=markdown,
+            canon_facts=peer_qa_relay.load_canon_facts(CANON_PATH),
+        )
+        blocking_ids = {f["rule_id"] for f in findings if f["severity"] == "BLOCK"}
+        self.assertIn("MANIFEST-INVALID-PR-TITLE", blocking_ids)
+        self.assertIn("MANIFEST-INVALID-BRANCH-NAME", blocking_ids)
+        self.assertIn("MANIFEST-INVALID-HEAD-SHA", blocking_ids)
+
+        # CLI --base must also reject empty or malformed branch names with exit code 2.
+        for bad_base in ("", "main..evil", "main\ninjected"):
+            with self.subTest(bad_base=repr(bad_base)):
+                proc = subprocess.run(
+                    [sys.executable, str(CLI_SCRIPT), "--strict", "--base", bad_base],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 2, msg=f"bad --base={bad_base!r}: stderr={proc.stderr}")
 
 
 if __name__ == "__main__":

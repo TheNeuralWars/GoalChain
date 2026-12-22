@@ -17,8 +17,12 @@ Offline, zero-dependency Python 3 standard-library CLI that reuses
 
 Security & Policy Guarantees:
   - Python 3 stdlib only, zero external network calls, zero secrets.
-  - Refuses symlinks (including dangling symlinks) and non-regular files via
-    ``os.lstat`` + ``O_NOFOLLOW`` + ``os.fstat`` on both ``--out-md`` and ``--out-json``.
+  - Refuses symlinks (including dangling symlinks, direct/ancestor parent-dir
+    symlink escapes, and non-regular files) via full ancestor ``os.lstat`` +
+    ``dir_fd`` ``O_DIRECTORY | O_NOFOLLOW`` + ``os.fstat`` on both ``--out-md``
+    and ``--out-json``.
+  - Unicode NFKC/NFD & zero-width/BiDi-hardened forbidden-term & secret
+    scanners plus fail-closed validation of PR titles, branch names & SHAs.
   - Strictly public-copy safe: ONLY ``2027`` release window, zero unverified
     store/retailer names, zero exact launch dates, Kora Vega = Mileo Chen's
     partner / pareja, Devnet-only sandbox, zero investment/revenue-share claims,
@@ -34,6 +38,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import datetime
+import errno
 import hashlib
 import json
 import os
@@ -41,7 +47,8 @@ from pathlib import Path
 import re
 import stat
 import sys
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+import unicodedata
 
 # Support both package import (`ops.hermes.pr_bundle_manifest`) and direct CLI execution.
 _THIS_DIR = Path(__file__).resolve().parent
@@ -80,7 +87,7 @@ except ImportError:
 # Constants & Canonical PR Bundle Definitions (2026-12-22 Wave)
 # ---------------------------------------------------------------------------
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 DEFAULT_WAVE_ID = "20261222"
 DEFAULT_GENERATED_DATE = "2026-12-22"
 DEFAULT_BASE_BRANCH = "main"
@@ -88,6 +95,11 @@ STANDALONE_OPS_ID = "peer-qa-relay"
 STANDALONE_OPS_BRANCH = "feat/agy-peer-qa-relay-20261222"
 
 PR_BUNDLE_ORDER: Tuple[str, ...] = tuple(CONSOLIDATED_BUNDLE_ORDER) + (STANDALONE_OPS_ID,)
+
+_VALID_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$")
+_VALID_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_MALFORMED_TITLE_PLACEHOLDER_RE = re.compile(r"^(?:tbd|todo|wip|untitled|placeholder|n/a|\.+|\?+)$", re.IGNORECASE)
+_INVISIBLE_FILLER_CHARS = frozenset({"\u115f", "\u1160", "\u3164", "\uffa0"})
 
 # Supplemental public-copy forbidden patterns (defense-in-depth alongside canon_facts.json)
 _FALLBACK_FORBIDDEN_PUBLIC_COPY_RULES: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
@@ -152,6 +164,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "goalworld-site": {
         "kind": "consolidated_bundle",
         "merge_order": 1,
+        "head_sha": "c0a1387f",
         "pr_title": "feat(site): consolidate GoalWorld Site, Living Canon v7.1 & EN/ES Reader Wave (2026-12-22)",
         "merge_rationale": (
             "Merge #1 — establishes the locked Canon v7.1 source of truth "
@@ -160,11 +173,13 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "summary": (
             "Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain "
-            "into a single verified PR covering EN/ES book landing pages (`/book`, `/es/book`), "
-            "interactive spoiler-free Universe Atlas (`/universe`, `/es/universe`), diegetic "
-            "432 Hz -> 528 Hz Reader & EN/ES Quote-Card Studio (`/reader`), Dossier (`/dossier`), "
-            "Press Kit (`/press`), zero-cookie Kit 10366763 waitlist attribution deck (EN & ES "
-            "2027 queues), Studio Pulse gate, and unified strict site CI."
+            "into a single verified PR (`c0a1387f`) spanning 18 built pages and 12 literary surfaces: "
+            "EN/ES book landing pages (`/book`, `/es/book`), interactive spoiler-free Universe Atlas "
+            "(`/universe`, `/es/universe`), diegetic 432 Hz -> 528 Hz Reader & EN+ES Quote-Card Studio "
+            "with Canvas PNG export and WCAG 3.1.2 keyboard/ARIA hardening (`/reader`), Dossier (`/dossier`), "
+            "Press Kit (`/press`), EN+ES 2027 zero-cookie Kit 10366763 Intent-Tap attribution decks, "
+            "Studio Pulse gate, bilingual editorial parity verification, and unified strict site CI "
+            "(202 site unit tests + 13 editorial parity tests = 215 verified tests)."
         ),
         "included_branches": (
             "feat/book-funnel-brand-sep-20261221",
@@ -181,19 +196,27 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Build GoalWorld static site",
+                "label": "Build GoalWorld static site (18 pages, 12 literary surfaces)",
                 "command": "node goalworld_site/build.mjs",
                 "scope": "build",
             },
             {
-                "label": "Run full GoalWorld Site & Canon unittest suite",
+                "label": "Run full GoalWorld Site & Canon unittest suite (202 tests)",
                 "command": "python3 -m unittest discover -s goalworld_site/tools/tests -v",
+                "scope": "unit_tests",
+            },
+            {
+                "label": "Run Bilingual Editorial Parity unittest suite (13 tests)",
+                "command": "python3 -m unittest discover -s scripts/editorial_suite/tests -v",
                 "scope": "unit_tests",
             },
         ),
         "test_counts": {
-            "total": 199,
-            "runner": "python3 -m unittest discover -s goalworld_site/tools/tests -v",
+            "total": 215,
+            "runner": (
+                "python3 -m unittest discover -s goalworld_site/tools/tests -v && "
+                "python3 -m unittest discover -s scripts/editorial_suite/tests -v"
+            ),
             "suites": (
                 {"file": "goalworld_site/tools/tests/test_book_funnel.py", "count": 8},
                 {"file": "goalworld_site/tools/tests/test_check_banned_strings.py", "count": 9},
@@ -203,13 +226,15 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "goalworld_site/tools/tests/test_launch_readiness_gate.py", "count": 17},
                 {"file": "goalworld_site/tools/tests/test_living_canon_compiler.py", "count": 29},
                 {"file": "goalworld_site/tools/tests/test_reader_a11y_canon_audit.py", "count": 23},
-                {"file": "goalworld_site/tools/tests/test_reader_experience.py", "count": 19},
+                {"file": "goalworld_site/tools/tests/test_reader_experience.py", "count": 22},
                 {"file": "goalworld_site/tools/tests/test_site_ci_runner.py", "count": 18},
                 {"file": "goalworld_site/tools/tests/test_studio_pulse_gate.py", "count": 16},
                 {"file": "goalworld_site/tools/tests/test_universe_and_health.py", "count": 13},
+                {"file": "scripts/editorial_suite/tests/test_bilingual_parity.py", "count": 13},
             ),
         },
         "checklist": (
+            "Verified head `c0a1387f`: 202 site unit tests + 13 editorial parity tests (`215` total) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
             "Canon v7.1 locked facts verified: 15 chapters + epilogue, $0.99 launch week / $3.99 regular, Neo-Citania, 432 Hz / 528 Hz resonance.",
             "Public release window strictly `2027` only (zero exact day/month/quarter launch dates, zero unverified retailer/store names, waitlist-only Kit form 10366763).",
             "Character relationship invariant verified: Kora Vega is Mileo Chen's partner / pareja (zero Book 1 ending spoilers).",
@@ -221,18 +246,21 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "film-pipeline": {
         "kind": "consolidated_bundle",
         "merge_order": 2,
+        "head_sha": "5c27d58f",
         "pr_title": "feat(film): consolidate Neural Wars Film Pipeline, Continuity QC & Pre-QC Review Board (2026-12-22)",
         "merge_rationale": (
             "Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual "
-            "canon continuity QC, Asset-to-Reel Factory, and the offline `preqc review-sheet` "
-            "HTML visual-drift review board."
+            "canon continuity QC, Asset-to-Reel Factory (12 verified reel recipes), "
+            "and the offline `preqc review-sheet` + `preqc director-pack` production tooling."
         ),
         "summary": (
-            "Consolidates The Neural Wars visual production and offline QC pipeline: Canon v7.1 "
-            "prompt/storyboard linter, continuity validator, Asset-to-Reel 9:16 vertical shortform "
-            "factory with pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage "
-            "graph, and hardened `preqc review-sheet` HTML visual-drift review board with WCAG toolbar, "
-            "palette swatches, XSS guards, and `O_NOFOLLOW` symlink refusal."
+            "Consolidates The Neural Wars visual production and offline QC pipeline (`5c27d58f`, "
+            "114 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
+            "Asset-to-Reel 9:16 vertical shortform factory with 12 verified reel recipes (`FC-R01..FC-R12`) "
+            "and pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, "
+            "hardened `preqc review-sheet` HTML visual-drift review board (WCAG toolbar, palette swatches, "
+            "XSS & `O_NOFOLLOW` symlink guards), and deterministic `preqc director-pack` JSON+Markdown "
+            "shot-card manifest for Director Neural & Obra."
         ),
         "included_branches": (
             "feat/agy-film-pipeline-tooling-20261221",
@@ -242,46 +270,58 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Run full Neural Wars Film Pipeline unittest suite",
+                "label": "Run full Neural Wars Film Pipeline unittest suite (114 tests)",
                 "command": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
                 "scope": "unit_tests",
             },
+            {
+                "label": "Run deterministic preqc director-pack shot-card manifest (--strict)",
+                "command": (
+                    "python3 -m tools.neural_wars_pipeline preqc director-pack "
+                    "--film-dir docs/publishing/the_neural_wars_trilogy/FILM --limit 6 --strict"
+                ),
+                "scope": "strict_gate",
+            },
         ),
         "test_counts": {
-            "total": 109,
+            "total": 114,
             "runner": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
             "suites": (
                 {"file": "tools/neural_wars_pipeline/tests/test_canon_continuity_qc.py", "count": 36},
                 {"file": "tools/neural_wars_pipeline/tests/test_canon_lint.py", "count": 16},
                 {"file": "tools/neural_wars_pipeline/tests/test_qc_reviewer.py", "count": 6},
                 {"file": "tools/neural_wars_pipeline/tests/test_shortform_assembler.py", "count": 20},
-                {"file": "tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py", "count": 31},
+                {"file": "tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py", "count": 36},
             ),
         },
         "checklist": (
-            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, and Pre-QC review sheets.",
+            "Verified head `5c27d58f`: 114 pipeline unit tests green; `preqc review-sheet`, `preqc director-pack`, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
+            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, and director packs.",
             "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels and tooling).",
             "Canon v7.1 visual invariants enforced: Neo-Citania palette, Mileo Chen, Kora Vega (Mileo Chen's partner / pareja), Sierra Catalano, 432 Hz -> 528 Hz visual resonance, release window `2027` only.",
             "Strict literary/film brand wall preserved (zero unverified retailer/store names, zero exact launch dates, zero Book 1 ending spoilers).",
-            "`preqc review-sheet` hardened against XSS, malformed hex palettes, subprocess hangs, and symlink traversal (`O_NOFOLLOW`).",
+            "`preqc review-sheet` & `preqc director-pack` hardened against XSS/Markdown injection, malformed hex palettes, subprocess hangs, and symlink traversal (`O_NOFOLLOW`).",
             "Zero secrets, zero paid API calls during offline QC, zero production deploy; awaits human review gate before merge to `main`.",
         ),
     },
     "goalchain-devnet": {
         "kind": "consolidated_bundle",
         "merge_order": 3,
+        "head_sha": "470a1f5a",
         "pr_title": "feat(goalchain): consolidate Devnet Arcade Sandbox, Proof-of-Matchday & Ephemeral Session Keys (2026-12-22)",
         "merge_rationale": (
             "Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from "
             "literary surfaces (Merge #1) and film tooling (Merge #2); ships offline Arcade "
-            "E2E smoke verification and Devnet-only guardrails."
+            "E2E smoke verification, session-expiry/LRU/rate-limit stress hardening, and Devnet-only guardrails."
         ),
         "summary": (
-            "Consolidates the GoalChain Play Devnet-only arcade sandbox across SDK, API, and "
-            "webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp "
-            "E2E/i18n/a11y audit fixes, deterministic SHA-256 Proof-of-Matchday verifier with "
-            "EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade onboarding), "
-            "and the unified offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
+            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`470a1f5a`) across SDK, API, "
+            "and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp "
+            "E2E/i18n/a11y audit fixes (0 a11y/i18n/E2E findings), deterministic SHA-256 Proof-of-Matchday "
+            "verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade "
+            "onboarding) with session-expiry, LRU-eviction & burst rate-limit stress hardening, 101 verified "
+            "Node tests (69+ core/extended suite tests), and the unified offline Devnet Arcade E2E smoke "
+            "harness (`7/7` checks, `229` assertions)."
         ),
         "included_branches": (
             "feat/agy-goalchain-audit-innovation-20261221",
@@ -335,6 +375,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             ),
         },
         "checklist": (
+            "Verified head `470a1f5a`: Devnet-only; 101 Node tests (69+ passing across SDK/API/Webapp/E2E/chaos/hygiene) + 229 Arcade E2E smoke assertions + session-expiry/LRU/rate-limit stress hardening + 0 a11y/i18n/E2E findings.",
             "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
             "Arcade copy compliance verified: zero investment language, zero presale language, zero revenue-share language, zero yield language, zero P2E language.",
             "Brand-wall book guard verified in `goalchain_arcade_e2e_smoke.mjs --strict` (literary surfaces remain completely decoupled from Devnet arcade tooling).",
@@ -346,6 +387,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     STANDALONE_OPS_ID: {
         "kind": "standalone_ops",
         "merge_order": 4,
+        "head_sha": None,
         "branch": STANDALONE_OPS_BRANCH,
         "label": "Peer-Mesh QA Relay & PR Bundle Manifest Ops",
         "domain": "ops",
@@ -363,9 +405,11 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Delivers the offline, Python 3 stdlib-only Peer-Mesh Autonomous QA Relay "
             "(`ops/hermes/peer_qa_relay.py`, schema `1.2.0`) and Deterministic PR-Bundle "
             "Verification Manifest & Copy-Paste GitHub PR Description Generator "
-            "(`ops/hermes/pr_bundle_manifest.py`). Enforces non-author peer routing, secret "
-            "redaction, `O_NOFOLLOW` symlink refusal, strict 5-item Sunday Decision Packet "
-            "caps, and Canon v7.1 / Film / Devnet-Only policy gates across all 4 wave PRs."
+            "(`ops/hermes/pr_bundle_manifest.py`, 41 ops unit tests). Enforces non-author peer routing, "
+            "secret redaction, ancestor-hardened `O_DIRECTORY | O_NOFOLLOW` symlink refusal, "
+            "Unicode NFKC/NFD & zero-width scanner hardening, fail-closed PR title/branch validation, "
+            "strict 5-item Sunday Decision Packet caps, and Canon v7.1 / Film / Devnet-Only policy "
+            "gates across all 4 wave PRs."
         ),
         "included_branches": (
             STANDALONE_OPS_BRANCH,
@@ -374,7 +418,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             {
                 "id": "ops/hermes/tests unittest suite",
                 "command": "python3 -m unittest discover -s ops/hermes/tests -v",
-                "description": "Offline Peer-Mesh QA Relay (32 tests) + PR Bundle Manifest Generator (6 tests) suite",
+                "description": "Offline Peer-Mesh QA Relay (32 tests) + PR Bundle Manifest Generator (9 tests) suite — 41 ops unit tests",
             },
             {
                 "id": "pr_bundle_manifest.py --strict",
@@ -387,7 +431,8 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "policy_invariants": (
             "Python 3 stdlib only, zero external network calls, zero secrets",
-            "O_NOFOLLOW symlink refusal on input/output files and recursive secret redaction",
+            "Ancestor-hardened O_DIRECTORY | O_NOFOLLOW symlink refusal on input/output files and recursive secret redaction",
+            "Unicode NFKC/NFD & zero-width bypass resistance plus fail-closed PR title/branch validation",
             "Public-copy safe outputs (2027 only, zero unverified store names, Kora Vega = partner/pareja, Devnet-only, Made with AI, zero AI voice)",
         ),
         "required_policies": (
@@ -398,17 +443,18 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (),
         "test_counts": {
-            "total": 38,
+            "total": 41,
             "runner": "python3 -m unittest discover -s ops/hermes/tests -v",
             "suites": (
                 {"file": "ops/hermes/tests/test_peer_qa_relay.py", "count": 32},
-                {"file": "ops/hermes/tests/test_pr_bundle_manifest.py", "count": 6},
+                {"file": "ops/hermes/tests/test_pr_bundle_manifest.py", "count": 9},
             ),
         },
         "checklist": (
-            "Python 3 stdlib only; zero external network calls, zero third-party packages, zero spend.",
-            "Kernel-enforced `O_NOFOLLOW` symlink refusal verified on `--out-md`, `--out-json`, and `--bundle-status`.",
-            "Deterministic JSON verification manifest with canonical SHA-256 digest covers all 3 consolidated PR bundles + standalone ops branch (`4/4` branches).",
+            "Python 3 stdlib only; zero external network calls, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py`, 41 ops unit tests green).",
+            "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal verified on `--out-md`, `--out-json`, and `--bundle-status`.",
+            "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term and secret scanners; fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
+            "Deterministic JSON verification manifest with canonical SHA-256 digest covers all 3 consolidated PR bundles (`c0a1387f`, `5c27d58f`, `470a1f5a`) + standalone ops branch (`4/4` branches).",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",
@@ -418,25 +464,259 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
 
 
 # ---------------------------------------------------------------------------
-# Safe Filesystem Helpers (O_NOFOLLOW Symlink Refusal)
+# Fail-Closed Field Validators & Unicode Normalization
 # ---------------------------------------------------------------------------
 
 
-def _assert_no_symlink_in_target_or_parent(target_path: Path, label: str) -> None:
-    """Reject symlinks and non-regular files at ``target_path`` and symlinked parent dirs."""
-    parent = target_path.parent
-    if parent.exists():
-        try:
-            parent_lstat = os.lstat(parent)
-        except OSError as exc:
-            raise ValueError(f"Cannot inspect parent directory for {label}: {parent}") from exc
-        if stat.S_ISLNK(parent_lstat.st_mode):
-            raise ValueError(f"Refusing symlink parent directory for {label}: {parent}")
-        if not stat.S_ISDIR(parent_lstat.st_mode):
-            raise ValueError(f"Parent path for {label} is not a directory: {parent}")
+def _normalize_for_security_scan(text: str) -> str:
+    """Normalize text for bypass-resistant secret and forbidden-term scanning.
+
+    Applies NFKC compatibility folding (collapsing fullwidth ASCII and ligatures),
+    decomposes via NFD, and strips Unicode format/zero-width/BiDi controls
+    (category ``Cf``), invisible filler codepoints, and non-spacing combining
+    marks (category ``Mn``) while preserving ``\\n`` so line numbers remain exact.
+    """
+    if not text:
+        return ""
+    decomposed = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", text))
+    return "".join(
+        ch
+        for ch in decomposed
+        if unicodedata.category(ch) not in ("Cf", "Mn") and ch not in _INVISIBLE_FILLER_CHARS
+    )
+
+
+def validate_branch_name(value: Any, label: str = "branch") -> str:
+    """Fail-closed git branch name validator preventing malformed refs and injection."""
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a non-empty string")
+    if not value or value != value.strip():
+        raise ValueError(f"{label} must not be empty or have surrounding whitespace")
+    if any(
+        unicodedata.category(ch) in ("Cc", "Cf") or ch in _INVISIBLE_FILLER_CHARS
+        for ch in value
+    ):
+        raise ValueError(f"{label} contains forbidden control or invisible characters")
+    if not _VALID_BRANCH_RE.fullmatch(value):
+        raise ValueError(f"{label} is not a valid git branch name: {value!r}")
+    if ".." in value or "//" in value or "@{" in value or value.endswith(("/", ".", ".lock")):
+        raise ValueError(f"{label} violates git ref safety rules: {value!r}")
+    segments = value.split("/")
+    if any(not seg or seg.startswith(".") or seg.endswith(".lock") for seg in segments):
+        raise ValueError(f"{label} contains an invalid path segment: {value!r}")
+    return value
+
+
+def validate_pr_title(value: Any, label: str = "pr_title") -> str:
+    """Fail-closed PR title validator rejecting empty, multiline, control, or Markdown-breaking titles."""
+    if not isinstance(value, str):
+        raise ValueError(f"{label} must be a non-empty string")
+    if not value or value != value.strip():
+        raise ValueError(f"{label} must not be empty or have surrounding whitespace")
+    if len(value) < 5 or len(value) > 200:
+        raise ValueError(f"{label} length must be between 5 and 200 characters (got {len(value)})")
+    if any(ch in ("\n", "\r", "\t", "\u2028", "\u2029", "`", "<", ">") for ch in value):
+        raise ValueError(f"{label} contains forbidden multiline or Markdown/HTML break characters")
+    if any(
+        unicodedata.category(ch) in ("Cc", "Cf") or ch in _INVISIBLE_FILLER_CHARS
+        for ch in value
+    ):
+        raise ValueError(f"{label} contains forbidden control or invisible Unicode characters")
+    if not any(ch.isalnum() for ch in value) or _MALFORMED_TITLE_PLACEHOLDER_RE.fullmatch(value):
+        raise ValueError(f"{label} must be a meaningful PR title, not a placeholder: {value!r}")
+    return value
+
+
+def validate_head_sha(value: Any, label: str = "head_sha", required: bool = False) -> Optional[str]:
+    """Validate optional/required short-or-full lowercase git commit SHA."""
+    if value is None:
+        if required:
+            raise ValueError(f"{label} is required for consolidated bundles")
+        return None
+    if not isinstance(value, str) or not _VALID_SHA_RE.fullmatch(value):
+        raise ValueError(f"{label} must be a 7-40 char lowercase hex git SHA: {value!r}")
+    return value
+
+
+def validate_pr_entry(entry: Mapping[str, Any], index: int = 0) -> List[Dict[str, Any]]:
+    """Validate a manifest PR entry dict and return BLOCK findings for malformed fields."""
+    findings: List[Dict[str, Any]] = []
+    scope = f"pr_entry[{index}]"
+    if not isinstance(entry, Mapping):
+        return [
+            {
+                "rule_id": "MANIFEST-INVALID-ENTRY",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": "PR entry must be a JSON object/mapping.",
+            }
+        ]
+
+    bundle_id = entry.get("bundle_id")
+    if isinstance(bundle_id, str) and bundle_id.strip():
+        scope = f"pr:{bundle_id}"
+    else:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-BUNDLE-ID",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": "PR entry 'bundle_id' must be a non-empty string.",
+            }
+        )
 
     try:
-        lstat_res = os.lstat(target_path)
+        validate_pr_title(entry.get("pr_title"), label="pr_title")
+    except ValueError as exc:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-PR-TITLE",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": str(exc),
+            }
+        )
+
+    for field_name in ("branch", "base_branch"):
+        try:
+            validate_branch_name(entry.get(field_name), label=field_name)
+        except ValueError as exc:
+            findings.append(
+                {
+                    "rule_id": "MANIFEST-INVALID-BRANCH-NAME",
+                    "severity": "BLOCK",
+                    "scope": scope,
+                    "message": str(exc),
+                }
+            )
+
+    included = entry.get("included_branches")
+    if not isinstance(included, list) or len(included) == 0:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-BRANCH-NAME",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": "PR entry 'included_branches' must be a non-empty list of valid branch names.",
+            }
+        )
+    else:
+        for idx_b, inc_branch in enumerate(included):
+            try:
+                validate_branch_name(inc_branch, label=f"included_branches[{idx_b}]")
+            except ValueError as exc:
+                findings.append(
+                    {
+                        "rule_id": "MANIFEST-INVALID-BRANCH-NAME",
+                        "severity": "BLOCK",
+                        "scope": scope,
+                        "message": str(exc),
+                    }
+                )
+
+    kind = entry.get("kind")
+    try:
+        validate_head_sha(
+            entry.get("head_sha"),
+            label="head_sha",
+            required=(kind == "consolidated_bundle"),
+        )
+    except ValueError as exc:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-HEAD-SHA",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": str(exc),
+            }
+        )
+
+    summary = entry.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-SUMMARY",
+                "severity": "BLOCK",
+                "scope": scope,
+                "message": "PR entry 'summary' must be a non-empty string.",
+            }
+        )
+
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Safe Filesystem Helpers (Ancestor + Target O_NOFOLLOW Symlink Refusal)
+# ---------------------------------------------------------------------------
+
+
+def _split_safe_output_components(target_path: Path, label: str) -> Tuple[bool, Tuple[str, ...], str]:
+    """Validate raw output path syntax and split into (is_abs, parent_parts, filename)."""
+    raw = str(target_path)
+    if not raw or not raw.strip():
+        raise ValueError(f"Output path for {label} must not be empty")
+    if "\x00" in raw:
+        raise ValueError(f"Output path for {label} contains NUL byte")
+    if raw.endswith("/") or (os.sep and raw.endswith(os.sep)):
+        raise ValueError(f"Refusing directory path for {label}: {target_path}")
+
+    parts = target_path.parts
+    if not parts:
+        raise ValueError(f"Output path for {label} has no path components: {target_path}")
+
+    is_abs = target_path.is_absolute()
+    rel_parts = parts[1:] if is_abs else parts
+    if not rel_parts:
+        raise ValueError(f"Refusing root/empty path for {label}: {target_path}")
+
+    target_name = rel_parts[-1]
+    if target_name in ("", ".", ".."):
+        raise ValueError(f"Refusing directory/traversal leaf for {label}: {target_path}")
+
+    parent_parts = rel_parts[:-1]
+    return is_abs, parent_parts, target_name
+
+
+def _assert_no_symlink_in_target_or_parent(target_path: Path, label: str) -> None:
+    """Reject symlinks and non-regular files at ``target_path`` and ANY ancestor directory."""
+    is_abs, parent_parts, target_name = _split_safe_output_components(target_path, label)
+    cur = Path(target_path.anchor) if is_abs else Path(".")
+
+    missing_ancestor_seen = False
+    for idx, part in enumerate(parent_parts):
+        if part in ("", "."):
+            continue
+        if missing_ancestor_seen:
+            if part == "..":
+                raise ValueError(
+                    f"Refusing ambiguous '..' traversal inside non-existent parent path for {label}: {target_path}"
+                )
+            continue
+
+        cur = cur / part
+        try:
+            anc_lstat = os.lstat(cur)
+        except FileNotFoundError:
+            missing_ancestor_seen = True
+            if any(p == ".." for p in parent_parts[idx + 1 :]):
+                raise ValueError(
+                    f"Refusing ambiguous '..' traversal inside non-existent parent path for {label}: {target_path}"
+                )
+            continue
+        except OSError as exc:
+            raise ValueError(f"Cannot inspect ancestor directory for {label}: {cur}") from exc
+
+        if stat.S_ISLNK(anc_lstat.st_mode):
+            raise ValueError(f"Refusing symlink parent directory for {label}: {cur}")
+        if not stat.S_ISDIR(anc_lstat.st_mode):
+            raise ValueError(f"Parent path for {label} is not a directory: {cur}")
+
+    if missing_ancestor_seen:
+        return
+
+    final_path = cur / target_name
+    try:
+        lstat_res = os.lstat(final_path)
     except FileNotFoundError:
         return
     except OSError as exc:
@@ -451,33 +731,79 @@ def _assert_no_symlink_in_target_or_parent(target_path: Path, label: str) -> Non
 
 
 def safe_write_text(target_path: Path, content: str, label: str) -> None:
-    """Safely write UTF-8 text using ``O_NOFOLLOW`` to prevent symlink clobbering."""
+    """Safely write UTF-8 text via component-by-component ``O_DIRECTORY | O_NOFOLLOW`` walk."""
     _assert_no_symlink_in_target_or_parent(target_path, label)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
+    is_abs, parent_parts, target_name = _split_safe_output_components(target_path, label)
 
-    # Re-verify parent after mkdir in case of race or symlinked leaf component.
-    parent_lstat = os.lstat(target_path.parent)
-    if stat.S_ISLNK(parent_lstat.st_mode) or not stat.S_ISDIR(parent_lstat.st_mode):
-        raise ValueError(f"Refusing unsafe parent directory for {label}: {target_path.parent}")
+    base_dir = target_path.anchor if is_abs else "."
+    open_dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    nofollow_dir_flags = open_dir_flags | getattr(os, "O_NOFOLLOW", 0)
 
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    cur_fd = -1
+    file_fd = -1
     try:
-        fd = os.open(str(target_path), flags, 0o644)
-    except OSError as exc:
-        raise ValueError(
-            f"Refusing unsafe or symlink output path for {label} ({exc.strerror or exc}): {target_path}"
-        ) from exc
+        cur_fd = os.open(base_dir, open_dir_flags)
+        for part in parent_parts:
+            if part in ("", "."):
+                continue
+            try:
+                next_fd = os.open(part, nofollow_dir_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if part == "..":
+                    raise ValueError(f"Invalid parent traversal for {label}: {target_path}")
+                try:
+                    os.mkdir(part, 0o755, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot create parent directory component {part!r} for {label}: {exc.strerror or exc}"
+                    ) from exc
+                try:
+                    next_fd = os.open(part, nofollow_dir_flags, dir_fd=cur_fd)
+                except OSError as exc:
+                    raise ValueError(
+                        f"Refusing symlink or unsafe parent directory for {label} ({exc.strerror or exc}): {target_path}"
+                    ) from exc
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ValueError(
+                        f"Refusing symlink parent directory for {label}: {target_path}"
+                    ) from exc
+                raise ValueError(
+                    f"Refusing unsafe parent directory for {label} ({exc.strerror or exc}): {target_path}"
+                ) from exc
 
-    try:
-        fstat_res = os.fstat(fd)
+            try:
+                if not stat.S_ISDIR(os.fstat(next_fd).st_mode):
+                    raise ValueError(f"Parent path for {label} is not a directory: {target_path}")
+            except Exception:
+                os.close(next_fd)
+                raise
+
+            os.close(cur_fd)
+            cur_fd = next_fd
+
+        file_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            file_fd = os.open(target_name, file_flags, 0o644, dir_fd=cur_fd)
+        except OSError as exc:
+            raise ValueError(
+                f"Refusing unsafe or symlink output path for {label} ({exc.strerror or exc}): {target_path}"
+            ) from exc
+
+        fstat_res = os.fstat(file_fd)
         if not stat.S_ISREG(fstat_res.st_mode):
             raise ValueError(f"Opened output target for {label} is not a regular file: {target_path}")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fd = -1
+
+        with os.fdopen(file_fd, "w", encoding="utf-8", newline="\n") as fh:
+            file_fd = -1
             fh.write(content)
     finally:
-        if fd >= 0:
-            os.close(fd)
+        if file_fd >= 0:
+            os.close(file_fd)
+        if cur_fd >= 0:
+            os.close(cur_fd)
 
 
 # ---------------------------------------------------------------------------
@@ -580,14 +906,31 @@ def _build_pr_entry(bundle_id: str, base_branch: str) -> Dict[str, Any]:
             f"Test count mismatch for '{bundle_id}': declared={declared_total}, sum={computed_total}"
         )
 
+    base_branch = validate_branch_name(base_branch, label="base_branch")
+    branch = validate_branch_name(branch, label=f"{bundle_id}.branch")
+    pr_title = validate_pr_title(sup.get("pr_title"), label=f"{bundle_id}.pr_title")
+    kind = str(sup["kind"])
+    head_sha = validate_head_sha(
+        sup.get("head_sha"),
+        label=f"{bundle_id}.head_sha",
+        required=(kind == "consolidated_bundle"),
+    )
+    included_branches = [
+        validate_branch_name(b, label=f"{bundle_id}.included_branches[{idx}]")
+        for idx, b in enumerate(sup["included_branches"])
+    ]
+    if not included_branches:
+        raise ValueError(f"Empty included_branches for '{bundle_id}'")
+
     entry_core: Dict[str, Any] = {
         "bundle_id": bundle_id,
-        "kind": str(sup["kind"]),
+        "kind": kind,
         "merge_order": int(sup["merge_order"]),
+        "head_sha": head_sha,
         "branch": branch,
         "base_branch": base_branch,
         "label": label,
-        "pr_title": str(sup["pr_title"]),
+        "pr_title": pr_title,
         "domain": domain,
         "owner_role": owner_role,
         "default_reviewer": default_reviewer,
@@ -595,7 +938,7 @@ def _build_pr_entry(bundle_id: str, base_branch: str) -> Dict[str, Any]:
         "impact": impact,
         "merge_rationale": str(sup["merge_rationale"]),
         "summary": str(sup["summary"]),
-        "included_branches": [str(b) for b in sup["included_branches"]],
+        "included_branches": included_branches,
         "required_gates": required_gates,
         "policy_invariants": policy_invariants,
         "required_policies": required_policies,
@@ -622,53 +965,58 @@ def _scan_public_copy_rules(
     scope: str,
 ) -> List[Dict[str, Any]]:
     findings: List[Dict[str, Any]] = []
+    seen_hits: set[Tuple[str, str, Optional[int], str]] = set()
 
-    # 1. Secret scan (zero tolerance)
-    _, secret_hits = redact_secrets(text)
-    for hit in secret_hits:
-        findings.append(
-            {
-                "rule_id": f"MANIFEST-SECRET-{hit['kind']}",
-                "severity": "BLOCK",
-                "scope": scope,
-                "message": f"Accidental secret pattern ({hit['kind']}) detected in {scope} and redacted.",
-                "line": hit.get("line"),
-            }
-        )
+    normalized_text = _normalize_for_security_scan(text)
+    scan_variants: List[str] = [text]
+    if normalized_text != text:
+        scan_variants.append(normalized_text)
 
-    # 2. Fallback public-copy forbidden patterns (store names, exact 2027 dates, pre-order, canon drift, spoilers)
-    for rule_id, pattern, reason in _FALLBACK_FORBIDDEN_PUBLIC_COPY_RULES:
-        match = pattern.search(text)
-        if match:
+    def _record(rule_id: str, message: str, line: Optional[int]) -> None:
+        key = (rule_id, scope, line, message)
+        if key not in seen_hits:
+            seen_hits.add(key)
             findings.append(
                 {
                     "rule_id": rule_id,
                     "severity": "BLOCK",
                     "scope": scope,
-                    "message": reason,
-                    "line": text.count("\n", 0, match.start()) + 1,
+                    "message": message,
+                    "line": line,
                 }
             )
 
-    # 3. Dynamic rules from canon_facts.json (when loaded)
-    if isinstance(canon_facts, dict):
-        release = canon_facts.get("release", {})
-        for group_key in ("forbidden_store_rules", "forbidden_exact_date_rules", "forbidden_claim_rules"):
-            for rule in release.get(group_key, []):
-                pat = rule.get("pattern")
-                if not pat:
-                    continue
-                match = re.search(pat, text, re.IGNORECASE)
-                if match:
-                    findings.append(
-                        {
-                            "rule_id": f"CANON-{str(rule.get('id', group_key)).upper()}",
-                            "severity": "BLOCK",
-                            "scope": scope,
-                            "message": str(rule.get("reason") or "Canon v7.1 release rule violated"),
-                            "line": text.count("\n", 0, match.start()) + 1,
-                        }
-                    )
+    for variant in scan_variants:
+        # 1. Secret scan (zero tolerance, resistant to zero-width/NFD obfuscation)
+        _, secret_hits = redact_secrets(variant)
+        for hit in secret_hits:
+            _record(
+                f"MANIFEST-SECRET-{hit['kind']}",
+                f"Accidental secret pattern ({hit['kind']}) detected in {scope} and redacted.",
+                hit.get("line"),
+            )
+
+        # 2. Fallback public-copy forbidden patterns (store names, exact 2027 dates, pre-order, canon drift, spoilers)
+        for rule_id, pattern, reason in _FALLBACK_FORBIDDEN_PUBLIC_COPY_RULES:
+            match = pattern.search(variant)
+            if match:
+                _record(rule_id, reason, variant.count("\n", 0, match.start()) + 1)
+
+        # 3. Dynamic rules from canon_facts.json (when loaded)
+        if isinstance(canon_facts, dict):
+            release = canon_facts.get("release", {})
+            for group_key in ("forbidden_store_rules", "forbidden_exact_date_rules", "forbidden_claim_rules"):
+                for rule in release.get(group_key, []):
+                    pat = rule.get("pattern")
+                    if not pat:
+                        continue
+                    match = re.search(pat, variant, re.IGNORECASE)
+                    if match:
+                        _record(
+                            f"CANON-{str(rule.get('id', group_key)).upper()}",
+                            str(rule.get("reason") or "Canon v7.1 release rule violated"),
+                            variant.count("\n", 0, match.start()) + 1,
+                        )
 
     return findings
 
@@ -682,8 +1030,41 @@ def validate_manifest_and_markdown(
     """Run deterministic policy, secret, Canon v7.1, brand-wall, film & Devnet audits."""
     findings: List[Dict[str, Any]] = []
 
+    # 0. Fail-closed structural validation of base_branch and every PR entry (titles, branches, SHAs)
+    try:
+        validate_branch_name(manifest_payload.get("base_branch"), label="base_branch")
+    except ValueError as exc:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-INVALID-BRANCH-NAME",
+                "severity": "BLOCK",
+                "scope": "manifest",
+                "message": str(exc),
+            }
+        )
+
+    raw_prs = manifest_payload.get("prs")
+    if not isinstance(raw_prs, list) or not raw_prs:
+        findings.append(
+            {
+                "rule_id": "MANIFEST-EMPTY-PR-LIST",
+                "severity": "BLOCK",
+                "scope": "manifest",
+                "message": "Manifest 'prs' list must be non-empty.",
+            }
+        )
+        prs_list: List[Any] = []
+    else:
+        prs_list = raw_prs
+        for idx, pr_item in enumerate(prs_list):
+            findings.extend(validate_pr_entry(pr_item, index=idx))
+
     # 1. Verify all 3 CONSOLIDATED_BUNDLE_GATES branches + standalone ops branch are present
-    present_branches = {pr["branch"] for pr in manifest_payload["prs"]}
+    present_branches = {
+        pr["branch"]
+        for pr in prs_list
+        if isinstance(pr, Mapping) and isinstance(pr.get("branch"), str)
+    }
     for bid in CONSOLIDATED_BUNDLE_ORDER:
         expected_branch = CONSOLIDATED_BUNDLE_GATES[bid]["branch"]
         if expected_branch not in present_branches:
@@ -711,7 +1092,8 @@ def validate_manifest_and_markdown(
     findings.extend(_scan_public_copy_rules(canonical_payload_text, canon_facts, scope="json_payload"))
 
     # 3. Verify explicit Canon v7.1 partner/pareja phrasing and '2027' release window presence
-    if not _KORA_PARTNER_RE.search(full_markdown):
+    normalized_markdown = _normalize_for_security_scan(full_markdown)
+    if not _KORA_PARTNER_RE.search(normalized_markdown):
         findings.append(
             {
                 "rule_id": "MANIFEST-MISSING-KORA-PARTNER",
@@ -720,7 +1102,7 @@ def validate_manifest_and_markdown(
                 "message": "PR descriptions must explicitly affirm Kora Vega as Mileo Chen's partner / pareja.",
             }
         )
-    if "2027" not in full_markdown:
+    if "2027" not in normalized_markdown:
         findings.append(
             {
                 "rule_id": "MANIFEST-MISSING-2027-WINDOW",
@@ -730,45 +1112,52 @@ def validate_manifest_and_markdown(
             }
         )
 
-    # 4. Domain-specific preflight checks via peer_qa_relay.py
+    # 4. Domain-specific preflight checks via peer_qa_relay.py (on both raw & Unicode-normalized copy)
+    def _variants(section_text: str) -> List[str]:
+        norm = _normalize_for_security_scan(section_text)
+        return [section_text] if norm == section_text else [section_text, norm]
+
     site_md = pr_sections.get("goalworld-site", "")
     if site_md:
-        for f in run_literary_canon_preflight(site_md, {"spoilers_allowed": False}, canon_facts):
-            findings.append(
-                {
-                    "rule_id": f.rule_id,
-                    "severity": f.severity,
-                    "scope": "pr:goalworld-site",
-                    "message": f.message,
-                    "line": f.line,
-                }
-            )
+        for variant in _variants(site_md):
+            for f in run_literary_canon_preflight(variant, {"spoilers_allowed": False}, canon_facts):
+                findings.append(
+                    {
+                        "rule_id": f.rule_id,
+                        "severity": f.severity,
+                        "scope": "pr:goalworld-site",
+                        "message": f.message,
+                        "line": f.line,
+                    }
+                )
 
     film_md = pr_sections.get("film-pipeline", "")
     if film_md:
-        for f in run_film_preflight(film_md, {}, canon_facts, require_made_with_ai=True):
-            findings.append(
-                {
-                    "rule_id": f.rule_id,
-                    "severity": f.severity,
-                    "scope": "pr:film-pipeline",
-                    "message": f.message,
-                    "line": f.line,
-                }
-            )
+        for variant in _variants(film_md):
+            for f in run_film_preflight(variant, {}, canon_facts, require_made_with_ai=True):
+                findings.append(
+                    {
+                        "rule_id": f.rule_id,
+                        "severity": f.severity,
+                        "scope": "pr:film-pipeline",
+                        "message": f.message,
+                        "line": f.line,
+                    }
+                )
 
     gc_md = pr_sections.get("goalchain-devnet", "")
     if gc_md:
-        for f in run_goalchain_preflight(gc_md, canon_facts):
-            findings.append(
-                {
-                    "rule_id": f.rule_id,
-                    "severity": f.severity,
-                    "scope": "pr:goalchain-devnet",
-                    "message": f.message,
-                    "line": f.line,
-                }
-            )
+        for variant in _variants(gc_md):
+            for f in run_goalchain_preflight(variant, canon_facts):
+                findings.append(
+                    {
+                        "rule_id": f.rule_id,
+                        "severity": f.severity,
+                        "scope": "pr:goalchain-devnet",
+                        "message": f.message,
+                        "line": f.line,
+                    }
+                )
 
     # Deduplicate identical findings deterministically
     deduped: List[Dict[str, Any]] = []
@@ -812,19 +1201,27 @@ def _checklist_heading_for_domain(domain: str) -> str:
     return "### Canon v7.1 / Brand-Wall / Devnet-Only Checklist"
 
 
+def _format_head_sha_badge(pr: Mapping[str, Any]) -> str:
+    head_sha = pr.get("head_sha")
+    if isinstance(head_sha, str) and head_sha:
+        return f"`{head_sha}`"
+    return "`HEAD (schema 1.2.0)`"
+
+
 def _render_single_pr_section(pr: Dict[str, Any], total_prs: int) -> str:
     kind_badge = (
         "Consolidated PR Bundle"
         if pr["kind"] == "consolidated_bundle"
         else "Standalone Ops Branch"
     )
+    head_sha_badge = _format_head_sha_badge(pr)
     lines: List[str] = [
         f"## PR #{pr['merge_order']} — `{pr['branch']}` ({kind_badge})",
         "",
         f"**Copy-Paste GitHub PR Title:** `{pr['pr_title']}`",
         "",
         (
-            f"**Head -> Base:** `{pr['branch']}` -> `{pr['base_branch']}` · "
+            f"**Head -> Base:** `{pr['branch']}` ({head_sha_badge}) -> `{pr['base_branch']}` · "
             f"**Domain:** `{pr['domain']}` · **Owner:** `{pr['owner_role']}` · "
             f"**Peer Reviewer:** `{pr['default_reviewer']}` · "
             f"**Merge Order:** `{pr['merge_order']} of {total_prs}`"
@@ -917,14 +1314,14 @@ def render_pr_descriptions_markdown(
         "",
         "## Recommended Merge Order (All 4 Branches -> `main`)",
         "",
-        "| Order | Branch | Kind | Domain | Required Strict Gates | Exact Tests | Owner -> Peer |",
-        "|---:|---|---|---|---:|---:|---|",
+        "| Order | Branch | Verified Head | Kind | Domain | Required Strict Gates | Exact Tests | Owner -> Peer |",
+        "|---:|---|---|---|---|---:|---:|---|",
     ]
 
     for pr in prs:
         kind_label = "Consolidated Bundle" if pr["kind"] == "consolidated_bundle" else "Standalone Ops"
         lines.append(
-            f"| {pr['merge_order']} | `{pr['branch']}` | {kind_label} | `{pr['domain']}` | "
+            f"| {pr['merge_order']} | `{pr['branch']}` | {_format_head_sha_badge(pr)} | {kind_label} | `{pr['domain']}` | "
             f"{len(pr['required_gates'])} | `{pr['test_counts']['total']}` | "
             f"`{pr['owner_role']}` -> `{pr['default_reviewer']}` |"
         )
@@ -1112,9 +1509,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         sys.stderr.write("[pr_bundle_manifest] ERROR: --date must use YYYY-MM-DD format\n")
         return 2
+    try:
+        datetime.date.fromisoformat(args.date)
+    except ValueError:
+        sys.stderr.write("[pr_bundle_manifest] ERROR: --date is not a valid calendar date\n")
+        return 2
 
     if not re.fullmatch(r"[A-Za-z0-9._-]+", args.wave):
         sys.stderr.write("[pr_bundle_manifest] ERROR: --wave contains invalid characters\n")
+        return 2
+
+    try:
+        validate_branch_name(args.base, label="--base")
+    except ValueError as exc:
+        sys.stderr.write(redact_text_only(f"[pr_bundle_manifest] ERROR: {exc}\n"))
         return 2
 
     canon_path: Optional[Path] = Path(args.canon) if args.canon else None

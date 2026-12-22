@@ -1,15 +1,15 @@
 # Copy-Paste GitHub PR Descriptions & Verification Manifest (`20261222`)
 
-> **Manifest SHA-256:** `1c55a188e0262de00892f892190c849da1a826688f25d0deef7bd0f01043657a` · **Schema:** `1.0.0` · **Canon:** `v7.1` · **Date:** `2026-12-22` · **PRs Covered:** `4` (`3` consolidated bundles + `1` standalone ops) · **Verified Automated Tests:** `447`
+> **Manifest SHA-256:** `22e492d603f104f6079f6fd52204638517e991a68eb98fe2a5f52802e6814739` · **Schema:** `1.1.0` · **Canon:** `v7.1` · **Date:** `2026-12-22` · **PRs Covered:** `4` (`3` consolidated bundles + `1` standalone ops) · **Verified Automated Tests:** `471`
 
 ## Recommended Merge Order (All 4 Branches -> `main`)
 
-| Order | Branch | Kind | Domain | Required Strict Gates | Exact Tests | Owner -> Peer |
-|---:|---|---|---|---:|---:|---|
-| 1 | `feat/agy-bundle-goalworld-site-20261222` | Consolidated Bundle | `literary` | 5 | `199` | `obra` -> `voz` |
-| 2 | `feat/agy-bundle-film-pipeline-20261222` | Consolidated Bundle | `film` | 1 | `109` | `director-neural` -> `voz` |
-| 3 | `feat/agy-bundle-goalchain-devnet-20261222` | Consolidated Bundle | `goalchain` | 1 | `101` | `hermes` -> `grokbot` |
-| 4 | `feat/agy-peer-qa-relay-20261222` | Standalone Ops | `ops` | 2 | `38` | `hermes` -> `grokbot` |
+| Order | Branch | Verified Head | Kind | Domain | Required Strict Gates | Exact Tests | Owner -> Peer |
+|---:|---|---|---|---|---:|---:|---|
+| 1 | `feat/agy-bundle-goalworld-site-20261222` | `c0a1387f` | Consolidated Bundle | `literary` | 5 | `215` | `obra` -> `voz` |
+| 2 | `feat/agy-bundle-film-pipeline-20261222` | `5c27d58f` | Consolidated Bundle | `film` | 1 | `114` | `director-neural` -> `voz` |
+| 3 | `feat/agy-bundle-goalchain-devnet-20261222` | `470a1f5a` | Consolidated Bundle | `goalchain` | 1 | `101` | `hermes` -> `grokbot` |
+| 4 | `feat/agy-peer-qa-relay-20261222` | `HEAD (schema 1.2.0)` | Standalone Ops | `ops` | 2 | `41` | `hermes` -> `grokbot` |
 
 ### Global Public-Copy & Safety Guardrails
 
@@ -25,12 +25,12 @@
 
 **Copy-Paste GitHub PR Title:** `feat(site): consolidate GoalWorld Site, Living Canon v7.1 & EN/ES Reader Wave (2026-12-22)`
 
-**Head -> Base:** `feat/agy-bundle-goalworld-site-20261222` -> `main` · **Domain:** `literary` · **Owner:** `obra` · **Peer Reviewer:** `voz` · **Merge Order:** `1 of 4`
-**Entry Manifest SHA-256:** `27e425ee89557b9ffaa74da4325e5493749d1cb7f3c4397c7393f07ee5a5ba78`
+**Head -> Base:** `feat/agy-bundle-goalworld-site-20261222` (`c0a1387f`) -> `main` · **Domain:** `literary` · **Owner:** `obra` · **Peer Reviewer:** `voz` · **Merge Order:** `1 of 4`
+**Entry Manifest SHA-256:** `1733d7feba8ef07e87125257d90caed30b16c7d12212f4bb2660c256cc744f4c`
 
 ### Summary
 
-Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain into a single verified PR covering EN/ES book landing pages (`/book`, `/es/book`), interactive spoiler-free Universe Atlas (`/universe`, `/es/universe`), diegetic 432 Hz -> 528 Hz Reader & EN/ES Quote-Card Studio (`/reader`), Dossier (`/dossier`), Press Kit (`/press`), zero-cookie Kit 10366763 waitlist attribution deck (EN & ES 2027 queues), Studio Pulse gate, and unified strict site CI.
+Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain into a single verified PR (`c0a1387f`) spanning 18 built pages and 12 literary surfaces: EN/ES book landing pages (`/book`, `/es/book`), interactive spoiler-free Universe Atlas (`/universe`, `/es/universe`), diegetic 432 Hz -> 528 Hz Reader & EN+ES Quote-Card Studio with Canvas PNG export and WCAG 3.1.2 keyboard/ARIA hardening (`/reader`), Dossier (`/dossier`), Press Kit (`/press`), EN+ES 2027 zero-cookie Kit 10366763 Intent-Tap attribution decks, Studio Pulse gate, bilingual editorial parity verification, and unified strict site CI (202 site unit tests + 13 editorial parity tests = 215 verified tests).
 
 ### Included Branches
 
@@ -48,14 +48,16 @@ Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain
 
 ### Verification Commands & Exact Test Counts
 
-- **Verified Automated Tests:** `199` tests across `12` suite(s)
+- **Verified Automated Tests:** `215` tests across `13` suite(s)
 - **Required Strict Gates:** `5` gate(s)
 
 ```bash
-# Build GoalWorld static site
+# Build GoalWorld static site (18 pages, 12 literary surfaces)
 node goalworld_site/build.mjs
-# Run full GoalWorld Site & Canon unittest suite
+# Run full GoalWorld Site & Canon unittest suite (202 tests)
 python3 -m unittest discover -s goalworld_site/tools/tests -v
+# Run Bilingual Editorial Parity unittest suite (13 tests)
+python3 -m unittest discover -s scripts/editorial_suite/tests -v
 # Strict gate: es/book
 test -f goalworld_site/src/pages/es-book.html
 # Strict gate: es/universe
@@ -78,10 +80,11 @@ python3 goalworld_site/tools/site_ci_runner.py --strict
 | `goalworld_site/tools/tests/test_launch_readiness_gate.py` | `17` tests |
 | `goalworld_site/tools/tests/test_living_canon_compiler.py` | `29` tests |
 | `goalworld_site/tools/tests/test_reader_a11y_canon_audit.py` | `23` tests |
-| `goalworld_site/tools/tests/test_reader_experience.py` | `19` tests |
+| `goalworld_site/tools/tests/test_reader_experience.py` | `22` tests |
 | `goalworld_site/tools/tests/test_site_ci_runner.py` | `18` tests |
 | `goalworld_site/tools/tests/test_studio_pulse_gate.py` | `16` tests |
 | `goalworld_site/tools/tests/test_universe_and_health.py` | `13` tests |
+| `scripts/editorial_suite/tests/test_bilingual_parity.py` | `13` tests |
 | Gate: `es/book` | Wave-2 Spanish /es/book surface with hreflang, WCAG 3.1.2 & Living Canon scan |
 | Gate: `es/universe` | Wave-2 Spanish /es/universe Canon v7.1 Atlas with hreflang & WCAG 3.1.2 |
 | Gate: `living_canon_compiler.py --strict` | Canon v7.1 strict drift & literary brand-wall separation compiler |
@@ -90,6 +93,7 @@ python3 goalworld_site/tools/site_ci_runner.py --strict
 
 ### Canon v7.1 / Brand-Wall Checklist
 
+- [x] Verified head `c0a1387f`: 202 site unit tests + 13 editorial parity tests (`215` total) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.
 - [x] Canon v7.1 locked facts verified: 15 chapters + epilogue, $0.99 launch week / $3.99 regular, Neo-Citania, 432 Hz / 528 Hz resonance.
 - [x] Public release window strictly `2027` only (zero exact day/month/quarter launch dates, zero unverified retailer/store names, waitlist-only Kit form 10366763).
 - [x] Character relationship invariant verified: Kora Vega is Mileo Chen's partner / pareja (zero Book 1 ending spoilers).
@@ -107,12 +111,12 @@ Merge #1 — establishes the locked Canon v7.1 source of truth (`canon/v7.1/cano
 
 **Copy-Paste GitHub PR Title:** `feat(film): consolidate Neural Wars Film Pipeline, Continuity QC & Pre-QC Review Board (2026-12-22)`
 
-**Head -> Base:** `feat/agy-bundle-film-pipeline-20261222` -> `main` · **Domain:** `film` · **Owner:** `director-neural` · **Peer Reviewer:** `voz` · **Merge Order:** `2 of 4`
-**Entry Manifest SHA-256:** `2bc409247a69dd4a81b6949fede859b47047e0bf8e2eaec484e30a50e4034b4a`
+**Head -> Base:** `feat/agy-bundle-film-pipeline-20261222` (`5c27d58f`) -> `main` · **Domain:** `film` · **Owner:** `director-neural` · **Peer Reviewer:** `voz` · **Merge Order:** `2 of 4`
+**Entry Manifest SHA-256:** `5f8140d382fe0857fb6ee8d9e07e1ffe7d992872ae16aff5de4136cb8647e7ee`
 
 ### Summary
 
-Consolidates The Neural Wars visual production and offline QC pipeline: Canon v7.1 prompt/storyboard linter, continuity validator, Asset-to-Reel 9:16 vertical shortform factory with pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, and hardened `preqc review-sheet` HTML visual-drift review board with WCAG toolbar, palette swatches, XSS guards, and `O_NOFOLLOW` symlink refusal.
+Consolidates The Neural Wars visual production and offline QC pipeline (`5c27d58f`, 114 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, Asset-to-Reel 9:16 vertical shortform factory with 12 verified reel recipes (`FC-R01..FC-R12`) and pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, hardened `preqc review-sheet` HTML visual-drift review board (WCAG toolbar, palette swatches, XSS & `O_NOFOLLOW` symlink guards), and deterministic `preqc director-pack` JSON+Markdown shot-card manifest for Director Neural & Obra.
 
 ### Included Branches
 
@@ -123,12 +127,14 @@ Consolidates The Neural Wars visual production and offline QC pipeline: Canon v7
 
 ### Verification Commands & Exact Test Counts
 
-- **Verified Automated Tests:** `109` tests across `5` suite(s)
+- **Verified Automated Tests:** `114` tests across `5` suite(s)
 - **Required Strict Gates:** `1` gate(s)
 
 ```bash
-# Run full Neural Wars Film Pipeline unittest suite
+# Run full Neural Wars Film Pipeline unittest suite (114 tests)
 python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v
+# Run deterministic preqc director-pack shot-card manifest (--strict)
+python3 -m tools.neural_wars_pipeline preqc director-pack --film-dir docs/publishing/the_neural_wars_trilogy/FILM --limit 6 --strict
 # Strict gate: preqc review-sheet
 python3 tools/neural_wars_pipeline/visual_drift_preqc.py review-sheet
 ```
@@ -139,21 +145,22 @@ python3 tools/neural_wars_pipeline/visual_drift_preqc.py review-sheet
 | `tools/neural_wars_pipeline/tests/test_canon_lint.py` | `16` tests |
 | `tools/neural_wars_pipeline/tests/test_qc_reviewer.py` | `6` tests |
 | `tools/neural_wars_pipeline/tests/test_shortform_assembler.py` | `20` tests |
-| `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | `31` tests |
+| `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | `36` tests |
 | Gate: `preqc review-sheet` | Visual-drift Pre-QC HTML review board with palette swatches, lineage & XSS/symlink guards |
 
 ### Canon v7.1 / Brand-Wall / AI-Disclosure Checklist
 
-- [x] Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, and Pre-QC review sheets.
+- [x] Verified head `5c27d58f`: 114 pipeline unit tests green; `preqc review-sheet`, `preqc director-pack`, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.
+- [x] Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, and director packs.
 - [x] Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels and tooling).
 - [x] Canon v7.1 visual invariants enforced: Neo-Citania palette, Mileo Chen, Kora Vega (Mileo Chen's partner / pareja), Sierra Catalano, 432 Hz -> 528 Hz visual resonance, release window `2027` only.
 - [x] Strict literary/film brand wall preserved (zero unverified retailer/store names, zero exact launch dates, zero Book 1 ending spoilers).
-- [x] `preqc review-sheet` hardened against XSS, malformed hex palettes, subprocess hangs, and symlink traversal (`O_NOFOLLOW`).
+- [x] `preqc review-sheet` & `preqc director-pack` hardened against XSS/Markdown injection, malformed hex palettes, subprocess hangs, and symlink traversal (`O_NOFOLLOW`).
 - [x] Zero secrets, zero paid API calls during offline QC, zero production deploy; awaits human review gate before merge to `main`.
 
 ### Merge Order
 
-Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual canon continuity QC, Asset-to-Reel Factory, and the offline `preqc review-sheet` HTML visual-drift review board.
+Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual canon continuity QC, Asset-to-Reel Factory (12 verified reel recipes), and the offline `preqc review-sheet` + `preqc director-pack` production tooling.
 
 ---
 
@@ -161,12 +168,12 @@ Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual can
 
 **Copy-Paste GitHub PR Title:** `feat(goalchain): consolidate Devnet Arcade Sandbox, Proof-of-Matchday & Ephemeral Session Keys (2026-12-22)`
 
-**Head -> Base:** `feat/agy-bundle-goalchain-devnet-20261222` -> `main` · **Domain:** `goalchain` · **Owner:** `hermes` · **Peer Reviewer:** `grokbot` · **Merge Order:** `3 of 4`
-**Entry Manifest SHA-256:** `2743ac36c461f1ea47122421969ddd20baa4bba400e09a19b8f579f23155346b`
+**Head -> Base:** `feat/agy-bundle-goalchain-devnet-20261222` (`470a1f5a`) -> `main` · **Domain:** `goalchain` · **Owner:** `hermes` · **Peer Reviewer:** `grokbot` · **Merge Order:** `3 of 4`
+**Entry Manifest SHA-256:** `9fa4bff822d9b9d1043c4391f70acaebddb6c46c7e1d1ae3247affdeea1a4202`
 
 ### Summary
 
-Consolidates the GoalChain Play Devnet-only arcade sandbox across SDK, API, and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp E2E/i18n/a11y audit fixes, deterministic SHA-256 Proof-of-Matchday verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade onboarding), and the unified offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions).
+Consolidates the GoalChain Play Devnet-only arcade sandbox (`470a1f5a`) across SDK, API, and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp E2E/i18n/a11y audit fixes (0 a11y/i18n/E2E findings), deterministic SHA-256 Proof-of-Matchday verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade onboarding) with session-expiry, LRU-eviction & burst rate-limit stress hardening, 101 verified Node tests (69+ core/extended suite tests), and the unified offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions).
 
 ### Included Branches
 
@@ -205,6 +212,7 @@ node scripts/goalchain_arcade_e2e_smoke.mjs --strict
 
 ### Canon v7.1 / Brand-Wall / Devnet-Only Checklist
 
+- [x] Verified head `470a1f5a`: Devnet-only; 101 Node tests (69+ passing across SDK/API/Webapp/E2E/chaos/hygiene) + 229 Arcade E2E smoke assertions + session-expiry/LRU/rate-limit stress hardening + 0 a11y/i18n/E2E findings.
 - [x] Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).
 - [x] Arcade copy compliance verified: zero investment language, zero presale language, zero revenue-share language, zero yield language, zero P2E language.
 - [x] Brand-wall book guard verified in `goalchain_arcade_e2e_smoke.mjs --strict` (literary surfaces remain completely decoupled from Devnet arcade tooling).
@@ -214,7 +222,7 @@ node scripts/goalchain_arcade_e2e_smoke.mjs --strict
 
 ### Merge Order
 
-Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from literary surfaces (Merge #1) and film tooling (Merge #2); ships offline Arcade E2E smoke verification and Devnet-only guardrails.
+Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from literary surfaces (Merge #1) and film tooling (Merge #2); ships offline Arcade E2E smoke verification, session-expiry/LRU/rate-limit stress hardening, and Devnet-only guardrails.
 
 ---
 
@@ -222,12 +230,12 @@ Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from 
 
 **Copy-Paste GitHub PR Title:** `feat(ops): add Peer-Mesh QA Relay, Sunday Decision Packet & PR Bundle Verification Manifest (2026-12-22)`
 
-**Head -> Base:** `feat/agy-peer-qa-relay-20261222` -> `main` · **Domain:** `ops` · **Owner:** `hermes` · **Peer Reviewer:** `grokbot` · **Merge Order:** `4 of 4`
-**Entry Manifest SHA-256:** `7908c42df35efe7f44043ad931756ea649c2e444b21aa42d7f5915f256936496`
+**Head -> Base:** `feat/agy-peer-qa-relay-20261222` (`HEAD (schema 1.2.0)`) -> `main` · **Domain:** `ops` · **Owner:** `hermes` · **Peer Reviewer:** `grokbot` · **Merge Order:** `4 of 4`
+**Entry Manifest SHA-256:** `893bdf8933ea3b0600419127310668dd52570d8d1e9b6457ed4994bbbc1f6c2f`
 
 ### Summary
 
-Delivers the offline, Python 3 stdlib-only Peer-Mesh Autonomous QA Relay (`ops/hermes/peer_qa_relay.py`, schema `1.2.0`) and Deterministic PR-Bundle Verification Manifest & Copy-Paste GitHub PR Description Generator (`ops/hermes/pr_bundle_manifest.py`). Enforces non-author peer routing, secret redaction, `O_NOFOLLOW` symlink refusal, strict 5-item Sunday Decision Packet caps, and Canon v7.1 / Film / Devnet-Only policy gates across all 4 wave PRs.
+Delivers the offline, Python 3 stdlib-only Peer-Mesh Autonomous QA Relay (`ops/hermes/peer_qa_relay.py`, schema `1.2.0`) and Deterministic PR-Bundle Verification Manifest & Copy-Paste GitHub PR Description Generator (`ops/hermes/pr_bundle_manifest.py`, 41 ops unit tests). Enforces non-author peer routing, secret redaction, ancestor-hardened `O_DIRECTORY | O_NOFOLLOW` symlink refusal, Unicode NFKC/NFD & zero-width scanner hardening, fail-closed PR title/branch validation, strict 5-item Sunday Decision Packet caps, and Canon v7.1 / Film / Devnet-Only policy gates across all 4 wave PRs.
 
 ### Included Branches
 
@@ -235,7 +243,7 @@ Delivers the offline, Python 3 stdlib-only Peer-Mesh Autonomous QA Relay (`ops/h
 
 ### Verification Commands & Exact Test Counts
 
-- **Verified Automated Tests:** `38` tests across `2` suite(s)
+- **Verified Automated Tests:** `41` tests across `2` suite(s)
 - **Required Strict Gates:** `2` gate(s)
 
 ```bash
@@ -248,15 +256,16 @@ python3 ops/hermes/pr_bundle_manifest.py --strict --out-md docs/PR_BUNDLE_DESCRI
 | Verification Suite / Strict Gate | Exact Count / Check |
 |---|---|
 | `ops/hermes/tests/test_peer_qa_relay.py` | `32` tests |
-| `ops/hermes/tests/test_pr_bundle_manifest.py` | `6` tests |
-| Gate: `ops/hermes/tests unittest suite` | Offline Peer-Mesh QA Relay (32 tests) + PR Bundle Manifest Generator (6 tests) suite |
+| `ops/hermes/tests/test_pr_bundle_manifest.py` | `9` tests |
+| Gate: `ops/hermes/tests unittest suite` | Offline Peer-Mesh QA Relay (32 tests) + PR Bundle Manifest Generator (9 tests) suite — 41 ops unit tests |
 | Gate: `pr_bundle_manifest.py --strict` | Deterministic SHA-256 PR verification manifest & public-copy safe PR description generator |
 
 ### Canon v7.1 / Brand-Wall / Devnet-Only Checklist
 
-- [x] Python 3 stdlib only; zero external network calls, zero third-party packages, zero spend.
-- [x] Kernel-enforced `O_NOFOLLOW` symlink refusal verified on `--out-md`, `--out-json`, and `--bundle-status`.
-- [x] Deterministic JSON verification manifest with canonical SHA-256 digest covers all 3 consolidated PR bundles + standalone ops branch (`4/4` branches).
+- [x] Python 3 stdlib only; zero external network calls, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py`, 41 ops unit tests green).
+- [x] Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal verified on `--out-md`, `--out-json`, and `--bundle-status`.
+- [x] Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term and secret scanners; fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.
+- [x] Deterministic JSON verification manifest with canonical SHA-256 digest covers all 3 consolidated PR bundles (`c0a1387f`, `5c27d58f`, `470a1f5a`) + standalone ops branch (`4/4` branches).
 - [x] Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.
 - [x] Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.
 - [x] Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.

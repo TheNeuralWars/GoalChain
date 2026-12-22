@@ -149,3 +149,11 @@ An adversarial peer review of `ops/hermes/peer_qa_relay.py` (`+95/-9` lines, sch
 - **Regression Coverage:** Added 3 tests in `ops/hermes/tests/test_peer_qa_relay.py` covering malformed `--bundle-status` reports (fail-closed exit `2`/`1`), direct/dangling symlink & unsafe-file refusal on `--bundle-status`, and nested bundle secret redaction, depth guard & Markdown table escaping.
 - **Verification:** `python3 -m unittest discover -s ops/hermes/tests -v` — `Ran 32 tests in 2.390s — OK` (**32/32 passing**, 0 failures, 0 errors).
 - **Verdict:** `REVIEW: approved`
+
+---
+
+## Cross-Account Peer-Review Hardening — PR Bundle Manifest (`2026-12-22`, Manifest Schema `1.1.0`)
+- **Bundle Sync:** Synced verified heads and test counts across all 4 wave PRs: `goalworld-site` (`c0a1387f`, 202 site + 13 editorial parity = 215), `film-pipeline` (`5c27d58f`, 114 tests, `preqc review-sheet` + `preqc director-pack` + 12 reel recipes), `goalchain-devnet` (`470a1f5a`, 101 Node tests + 229 Arcade E2E assertions + LRU/rate-limit stress hardening, Devnet-only), and `peer-qa-relay` (schema `1.2.0` + `pr_bundle_manifest.py`, 41 ops tests; `471` total).
+- **Hardening Scope:** Replaced single-level parent `lstat` with full ancestor symlink walk and `dir_fd` `O_DIRECTORY | O_NOFOLLOW` writes on `--out-md`/`--out-json`, added NFKC/NFD + zero-width/BiDi normalization to secret and public-copy scanners, and enforced fail-closed validation on PR titles, branch names, SHAs, and CLI `--base`/`--date`.
+- **Regression & Verification:** Added 3 regression tests in `ops/hermes/tests/test_pr_bundle_manifest.py`, regenerated `docs/PR_BUNDLE_DESCRIPTIONS_20261222.md` (`--strict`, SHA-256 `22e492d603f104f6079f6fd52204638517e991a68eb98fe2a5f52802e6814739`), and verified `python3 -m unittest discover -s ops/hermes/tests -v` — **41/41 passing (`OK`)**.
+- **Verdict:** `REVIEW: approved`
