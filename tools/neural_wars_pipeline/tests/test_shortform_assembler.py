@@ -161,6 +161,8 @@ class TestFfmpegCommandBuilderAndDryRun(unittest.TestCase):
         self.assertIn("between(t,0,2.50)", vf)
         self.assertIn("Made with AI", vf)
         self.assertIn("subtitles='/tmp/captions.srt':force_style=", vf)
+        # Verify two-level apostrophe escaping for drawtext (prevents ffmpeg option-parser swallow)
+        self.assertEqual(sfa.escape_drawtext("Mileo's"), "Mileo'\\\\\\''s")
 
         af = cmd[cmd.index("-af") + 1]
         self.assertIn("volume=0.750", af)
@@ -466,11 +468,11 @@ class TestAssetToReelFactoryAndGuards(unittest.TestCase):
                     "keeper": False,
                 },
                 {
-                    "id": "FC-S01__FC-S01-01.png",
+                    "id": "FC-S01__FC-S01-04.png",
                     "scene": "FC-S01",
-                    "shot": "FC-S01-01",
-                    "filename": "FC-S01-01.png",
-                    "rel_path": "FC-S01/FC-S01-01.png",
+                    "shot": "FC-S01-04",
+                    "filename": "FC-S01-04.png",
+                    "rel_path": "FC-S01/FC-S01-04.png",
                     "media_type": "image",
                     "status": "PASS",
                     "keeper": True,
@@ -545,7 +547,7 @@ class TestAssetToReelFactoryAndGuards(unittest.TestCase):
                     {
                         "reel_id": "FC-R02-pass-keeper-still",
                         "scene": "FC-S01",
-                        "shot": "FC-S01-01",
+                        "shot": "FC-S01-04",
                         "media_type": "image",
                         "ken_burns": "zoom-in",
                         "audio_mode": "muted",
@@ -981,6 +983,174 @@ class TestAssetToReelFactoryAndGuards(unittest.TestCase):
             bed_mod.build(seconds=0.0)
         with self.assertRaises(ValueError):
             bed_mod._one_pole_lp(x, 1.5)
+
+    def test_duplicate_shot_rejection_and_recipe_catalog_uniqueness(self) -> None:
+        manifest = {
+            "assets": [
+                {
+                    "id": "FC-S01__FC-S01-01.mp4",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.mp4",
+                    "rel_path": "FC-S01/FC-S01-01.mp4",
+                    "media_type": "video",
+                    "status": "PASS",
+                    "keeper": True,
+                },
+                {
+                    "id": "FC-S01__FC-S01-01.png",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.png",
+                    "rel_path": "FC-S01/FC-S01-01.png",
+                    "media_type": "image",
+                    "status": "PASS",
+                    "keeper": True,
+                },
+            ]
+        }
+
+        # 1) Explicit recipe-level duplicate (scene, shot) across video + image rejected by default
+        dup_recipes = [
+            {
+                "reel_id": "FC-R01-video",
+                "scene": "FC-S01",
+                "shot": "FC-S01-01",
+                "media_type": "video",
+                "audio_mode": "muted",
+            },
+            {
+                "reel_id": "FC-R02-still-dup",
+                "scene": "FC-S01",
+                "shot": "FC-S01-01",
+                "media_type": "image",
+                "audio_mode": "muted",
+            },
+        ]
+        plan_dup = sfa.plan_batch_from_manifest(
+            manifest,
+            dup_recipes,
+            output_dir=Path("/tmp/out_dup"),
+            check_files_exist=False,
+        )
+        self.assertEqual(len(plan_dup.items), 1)
+        self.assertTrue(
+            any("duplicate (scene, shot)" in e and "--allow-duplicate-shots" in e for e in plan_dup.errors),
+            plan_dup.errors,
+        )
+
+        # 2) Resolved-asset duplicate (scene, shot) via asset_id without explicit scene/shot rejected
+        dup_by_id = [
+            {
+                "reel_id": "FC-R01-by-id",
+                "asset_id": "FC-S01__FC-S01-01.mp4",
+                "audio_mode": "muted",
+            },
+            {
+                "reel_id": "FC-R02-by-id",
+                "asset_id": "FC-S01__FC-S01-01.png",
+                "audio_mode": "muted",
+            },
+        ]
+        plan_dup_id = sfa.plan_batch_from_manifest(
+            manifest,
+            dup_by_id,
+            output_dir=Path("/tmp/out_dup"),
+            check_files_exist=False,
+        )
+        self.assertEqual(len(plan_dup_id.items), 1)
+        self.assertTrue(
+            any("reuses (scene, shot)" in e and "--allow-duplicate-shots" in e for e in plan_dup_id.errors),
+            plan_dup_id.errors,
+        )
+
+        # 3) Explicit opt-in allow_duplicate_shots=True permits reuse
+        plan_allowed = sfa.plan_batch_from_manifest(
+            manifest,
+            dup_recipes,
+            output_dir=Path("/tmp/out_dup"),
+            allow_duplicate_shots=True,
+            check_files_exist=False,
+        )
+        self.assertEqual(plan_allowed.errors, [])
+        self.assertEqual(len(plan_allowed.items), 2)
+
+        # 4) CLI batch-from-manifest exits 1 by default and 0 with --allow-duplicate-shots
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            m_path = root / "m.json"
+            r_path = root / "r.json"
+            m_path.write_text(json.dumps(manifest), encoding="utf-8")
+            r_path.write_text(json.dumps(dup_recipes), encoding="utf-8")
+
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc_rej = sfa.main([
+                    "batch-from-manifest",
+                    "--manifest", str(m_path),
+                    "--recipes", str(r_path),
+                    "--output-dir", str(root / "out"),
+                    "--no-check-files",
+                    "--dry-run",
+                ])
+            self.assertEqual(rc_rej, 1)
+            self.assertIn("--allow-duplicate-shots", err.getvalue())
+
+            out_ok = io.StringIO()
+            with redirect_stdout(out_ok):
+                rc_allow = sfa.main([
+                    "batch-from-manifest",
+                    "--manifest", str(m_path),
+                    "--recipes", str(r_path),
+                    "--output-dir", str(root / "out"),
+                    "--allow-duplicate-shots",
+                    "--no-check-files",
+                    "--dry-run",
+                    "--command-format", "json",
+                ])
+            self.assertEqual(rc_allow, 0)
+            self.assertEqual(json.loads(out_ok.getvalue())["planned_count"], 2)
+
+        # 5) Production REEL_RECIPES_Q1_2027.json has 12 unique (scene, shot) pairs matching real assets
+        self.assertTrue(REEL_RECIPES_PATH.is_file(), f"Missing recipes file: {REEL_RECIPES_PATH}")
+        catalog = json.loads(REEL_RECIPES_PATH.read_text(encoding="utf-8"))
+        recipes_list = catalog["recipes"]
+        self.assertEqual(len(recipes_list), 12)
+
+        renders_root = REEL_RECIPES_PATH.parents[1] / "renders"
+        seen_pairs: set[tuple[str, str]] = set()
+        full_manifest_assets: list[dict[str, object]] = []
+        for rec in recipes_list:
+            pair = (str(rec["scene"]).strip().upper(), str(rec["shot"]).strip().upper())
+            self.assertNotIn(pair, seen_pairs, f"Duplicate (scene, shot) in REEL_RECIPES_Q1_2027.json: {pair}")
+            seen_pairs.add(pair)
+            ext = ".mp4" if rec["media_type"] == "video" else ".png"
+            rel_path = f"{rec['scene']}/{rec['shot']}{ext}"
+            asset_file = renders_root / rel_path
+            self.assertTrue(asset_file.is_file(), f"Recipe {rec['reel_id']} references missing render: {asset_file}")
+            full_manifest_assets.append({
+                "id": f"{rec['scene']}__{rec['shot']}{ext}",
+                "scene": rec["scene"],
+                "shot": rec["shot"],
+                "filename": f"{rec['shot']}{ext}",
+                "rel_path": rel_path,
+                "media_type": rec["media_type"],
+                "status": "PASS",
+                "keeper": True,
+            })
+
+        r10 = next(r for r in recipes_list if r["reel_id"] == "FC-R10-protocol-delta-breach")
+        self.assertEqual(r10["hook_subtitle"], "Crimson breach across the lower corridor")
+
+        full_plan = sfa.plan_batch_from_manifest(
+            {"assets": full_manifest_assets},
+            catalog,
+            output_dir=Path("/tmp/out_all12"),
+            assets_root=renders_root,
+            check_files_exist=True,
+        )
+        self.assertEqual(full_plan.errors, [])
+        self.assertEqual(len(full_plan.items), 12)
 
 
 if __name__ == "__main__":

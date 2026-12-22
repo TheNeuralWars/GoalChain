@@ -484,7 +484,8 @@ def escape_drawtext(text: str) -> str:
     s = s.replace("%", r"\%")
     s = s.replace(",", r"\,")
     s = s.replace(";", r"\;")
-    s = s.replace("'", r"'\''")
+    # Two-level quote escape for single-quoted ffmpeg drawtext text option
+    s = s.replace("'", "'\\\\\\''")
     return s
 
 
@@ -1357,6 +1358,21 @@ def _resolve_manifest_asset_path(
     raise ValueError(f"Asset {asset.get('id')!r} has no resolvable file path.")
 
 
+def _normalize_shot_key(scene: Any, shot: Any) -> tuple[str, str] | None:
+    """Normalize a (scene, shot) identity pair for duplicate-shot detection."""
+    s_scene = str(scene or "").strip().upper()
+    s_shot = str(shot or "").strip().upper()
+    if not s_shot:
+        return None
+    return (s_scene, s_shot)
+
+
+def _asset_shot_key(asset: dict[str, Any]) -> tuple[str, str] | None:
+    """Extract normalized (scene, shot) identity from a manifest asset entry."""
+    shot_val = asset.get("shot") or Path(str(asset.get("filename") or asset.get("rel_path") or "")).stem
+    return _normalize_shot_key(asset.get("scene"), shot_val)
+
+
 def _asset_matches_recipe(asset: dict[str, Any], recipe: dict[str, Any]) -> bool:
     """Check whether a qc_reviewer.py manifest asset satisfies a recipe's asset matcher."""
     wanted_id = str(recipe.get("asset_id") or "").strip()
@@ -1427,6 +1443,7 @@ def plan_batch_from_manifest(
     max_chars: int = DEFAULT_MAX_CHARS_PER_LINE,
     reel_ids: Sequence[str] | None = None,
     limit: int | None = None,
+    allow_duplicate_shots: bool = False,
     overwrite: bool = False,
     check_files_exist: bool = True,
     probe_video_duration: bool = False,
@@ -1494,6 +1511,8 @@ def plan_batch_from_manifest(
     planned_items: list[BatchPlanItem] = []
     seen_reel_ids: set[str] = set()
     used_asset_ids: set[str] = set()
+    seen_recipe_shots: dict[tuple[str, str], str] = {}
+    seen_resolved_shots: dict[tuple[str, str], str] = {}
 
     for rec_idx, recipe in enumerate(raw_recipes):
         if not isinstance(recipe, dict):
@@ -1545,6 +1564,19 @@ def plan_batch_from_manifest(
         if voice_violation:
             continue
 
+        # Reject duplicate (scene, shot) reuse across recipes by default
+        recipe_shot_key = _normalize_shot_key(recipe.get("scene"), recipe.get("shot"))
+        if not allow_duplicate_shots and recipe_shot_key is not None:
+            if recipe_shot_key in seen_recipe_shots:
+                prev_reel_id = seen_recipe_shots[recipe_shot_key]
+                errors.append(
+                    f"Recipe {reel_id!r}: duplicate (scene, shot) "
+                    f"({recipe_shot_key[0]}, {recipe_shot_key[1]}) already claimed by recipe "
+                    f"{prev_reel_id!r} (pass --allow-duplicate-shots to allow reuse)."
+                )
+                continue
+            seen_recipe_shots[recipe_shot_key] = reel_id
+
         # Match against eligible PASS assets
         candidates = [asset for _, asset in eligible_assets if _asset_matches_recipe(asset, recipe)]
         if not candidates:
@@ -1569,12 +1601,38 @@ def plan_batch_from_manifest(
             })
             continue
 
-        # Prefer an unused asset first; within that preserve eligible_assets priority (keepers first when enabled)
-        chosen = next(
-            (a for a in candidates if str(a.get("id") or "") not in used_asset_ids),
-            candidates[0],
-        )
+        # Prefer an unused asset (and unused (scene, shot) when deduping);
+        # within that preserve eligible_assets priority (keepers first when enabled)
+        if not allow_duplicate_shots:
+            chosen = next(
+                (
+                    a for a in candidates
+                    if str(a.get("id") or "") not in used_asset_ids
+                    and _asset_shot_key(a) not in seen_resolved_shots
+                ),
+                next(
+                    (a for a in candidates if str(a.get("id") or "") not in used_asset_ids),
+                    candidates[0],
+                ),
+            )
+        else:
+            chosen = next(
+                (a for a in candidates if str(a.get("id") or "") not in used_asset_ids),
+                candidates[0],
+            )
         asset_id = str(chosen.get("id") or chosen.get("filename") or f"asset_{rec_idx}")
+
+        resolved_shot_key = _asset_shot_key(chosen)
+        if not allow_duplicate_shots and resolved_shot_key is not None:
+            if resolved_shot_key in seen_resolved_shots:
+                prev_reel_id = seen_resolved_shots[resolved_shot_key]
+                errors.append(
+                    f"Recipe {reel_id!r}: resolved asset {asset_id!r} reuses (scene, shot) "
+                    f"({resolved_shot_key[0]}, {resolved_shot_key[1]}) already used by recipe "
+                    f"{prev_reel_id!r} (pass --allow-duplicate-shots to allow reuse)."
+                )
+                continue
+            seen_resolved_shots[resolved_shot_key] = reel_id
         used_asset_ids.add(asset_id)
 
         try:
@@ -1837,6 +1895,7 @@ def _cmd_batch_from_manifest(args: argparse.Namespace) -> int:
             max_chars=args.max_chars,
             reel_ids=args.reel_id,
             limit=args.limit,
+            allow_duplicate_shots=args.allow_duplicate_shots,
             overwrite=args.overwrite,
             check_files_exist=not args.no_check_files,
             probe_video_duration=not args.dry_run,
@@ -2097,6 +2156,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS_PER_LINE, help="Max chars/line for recipe beat SRT wrapping.")
     p_batch.add_argument("--reel-id", action="append", default=None, help="Filter batch to specific reel_id(s).")
     p_batch.add_argument("--limit", type=int, default=None, help="Cap number of reels planned/rendered (after --keepers-first sorting).")
+    p_batch.add_argument(
+        "--allow-duplicate-shots",
+        action="store_true",
+        help="Allow multiple recipes to reuse the same (scene, shot) pair (disabled by default to prevent visual repetition).",
+    )
     p_batch.add_argument("--no-check-files", action="store_true", help="Skip on-disk existence checks (for synthetic dry-run planning).")
     p_batch.add_argument("--overwrite", "-f", action="store_true", help="Allow overwriting existing output reels.")
     p_batch.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Per-reel ffmpeg timeout in seconds.")

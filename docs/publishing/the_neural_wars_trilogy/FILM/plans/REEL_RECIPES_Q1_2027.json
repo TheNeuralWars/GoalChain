@@ -43,7 +43,7 @@
     {
       "reel_id": "FC-R02-copper-leaf-refusal",
       "scene": "FC-S01",
-      "shot": "FC-S01-01",
+      "shot": "FC-S01-04",
       "media_type": "image",
       "ken_burns": "zoom-in",
       "ken_burns_zoom": 0.12,
@@ -77,8 +77,8 @@
     },
     {
       "reel_id": "FC-R03-kora-vega-partner",
-      "scene": "FC-S01",
-      "shot": "FC-S01-03",
+      "scene": "FC-S04",
+      "shot": "FC-S04-02",
       "media_type": "video",
       "audio_mode": "bed",
       "fit": "cover",
@@ -211,41 +211,43 @@
     },
     {
       "reel_id": "FC-R07-sierra-keystone",
-      "scene": "FC-S04",
-      "shot": "FC-S04-01",
-      "media_type": "video",
+      "scene": "FC-S08",
+      "shot": "FC-S08-02",
+      "media_type": "image",
+      "ken_burns": "zoom-in",
+      "ken_burns_zoom": 0.12,
       "audio_mode": "bed",
       "fit": "cover",
-      "duration_s": 6.0,
+      "duration_s": 8.0,
       "hook_title": "FRACTURADOS REDOUBT",
       "hook_subtitle": "Sierra Catalano guards the frequency",
-      "hook_duration_s": 2.0,
+      "hook_duration_s": 2.4,
       "end_card_title": "READ CHAPTER 1 FREE — 2027",
       "end_card_url": "goalworld.fun/reader",
-      "end_card_duration_s": 1.8,
+      "end_card_duration_s": 2.2,
       "ai_disclosure_badge": true,
       "beats": [
         {
-          "start": 0.1,
-          "end": 2.1,
+          "start": 0.2,
+          "end": 2.8,
           "text": "Sierra Catalano built shelter in static."
         },
         {
-          "start": 2.15,
-          "end": 4.15,
+          "start": 2.9,
+          "end": 5.6,
           "text": "One 528 Hz pulse can wake an entire city."
         },
         {
-          "start": 4.2,
-          "end": 5.9,
+          "start": 5.7,
+          "end": 7.9,
           "text": "15 chapters + epilogue — 2027."
         }
       ]
     },
     {
       "reel_id": "FC-R08-serpents-coil-528hz",
-      "scene": "FC-S04",
-      "shot": "FC-S04-03",
+      "scene": "FC-S01",
+      "shot": "FC-S01-08",
       "media_type": "image",
       "ken_burns": "zoom-out",
       "ken_burns_zoom": 0.12,
@@ -319,7 +321,7 @@
       "fit": "cover",
       "duration_s": 6.0,
       "hook_title": "PROTOCOL DELTA",
-      "hook_subtitle": "Eastern breach at full indigo surge",
+      "hook_subtitle": "Crimson breach across the lower corridor",
       "hook_duration_s": 2.0,
       "end_card_title": "FRACTURED CODE — 2027",
       "end_card_url": "goalworld.fun/reader",
@@ -381,7 +383,7 @@
     {
       "reel_id": "FC-R12-node17-fractured-code",
       "scene": "FC-S08",
-      "shot": "FC-S08-01",
+      "shot": "FC-S08-04",
       "media_type": "image",
       "ken_burns": "zoom-in",
       "ken_burns_zoom": 0.14,
