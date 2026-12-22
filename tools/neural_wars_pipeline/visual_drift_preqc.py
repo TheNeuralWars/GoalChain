@@ -35,6 +35,14 @@ Subcommands:
                   allowed root, strict tech-spec schema (resolution/fps/audio_lufs),
                   strict finite JSON, O_NOFOLLOW symlink/traversal refusal, and zero
                   secrets or placeholder tokens.
+  trailer-pack    Compile a deterministic, fail-closed Teaser/Trailer Cut Readiness
+                  & Shot-Continuity Matrix (JSON + Markdown) for Obra & Director
+                  Neural enforcing beat pacing/runtime profile bounds, aspect-ratio
+                  & FPS uniformity, adjacent-shot character/location/frequency
+                  continuity, mandatory 'Made with AI' disclosure end-card & SRT/VTT
+                  caption track presence, Zero AI Voice, Canon v7.1 lint, strict
+                  finite JSON, and O_NOFOLLOW + O_NONBLOCK symlink/traversal/FIFO
+                  safety.
 """
 
 from __future__ import annotations
@@ -5618,6 +5626,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "byte-identical reproducibility with zero wall-clock drift)."
         ),
     )
+
+    # trailer-pack subcommand
+    p_tp = sub.add_parser(
+        "trailer-pack",
+        help=(
+            "Compile a deterministic, fail-closed Teaser/Trailer Cut Readiness & "
+            "Shot-Continuity Matrix (JSON + Markdown) for Obra & Director Neural."
+        ),
+    )
+    if __package__ in (None, ""):
+        from tools.neural_wars_pipeline import trailer_pack as tp_mod
+    else:
+        from . import trailer_pack as tp_mod
+    tp_mod.add_trailer_pack_arguments(p_tp)
     return parser
 
 
@@ -5924,6 +5946,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"sha256={dossier['bundle_sha256']} json_out={out_j} md_out={out_m}"
         )
         return 0
+
+    if args.command == "trailer-pack":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import trailer_pack as tp_mod
+        else:
+            from . import trailer_pack as tp_mod
+        return tp_mod.run_cli_args(args)
 
     return 2
 
