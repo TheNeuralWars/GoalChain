@@ -1,0 +1,110 @@
+{
+  "schema": "gw-dossier-snippets-v1",
+  "canon_version": "v7.1",
+  "spoiler_scope": "chapter-1-safe",
+  "book": {
+    "title": "The Neural Wars: Fractured Code",
+    "author": "Nico Pez",
+    "structure": "15 chapters + epilogue",
+    "release_year": "2027",
+    "pricing": "$0.99 launch week / $3.99 regular"
+  },
+  "entities": {
+    "mileo-chen": {
+      "id": "mileo-chen",
+      "name": "Mileo Chen",
+      "category": "Protagonist · Age 32",
+      "frequency": "432 Hz -> 528 Hz",
+      "accent": "copper",
+      "summary": "Level 7 Neural Compliance Specialist on Floor 74 of NeuroSys Tower. After 1,724 authorized memory wipes, an impossible 158th leaf and Emma Lockhart's grief crack his compliance.",
+      "facts": [
+        { "label": "Role", "value": "Level 7 Compliance Specialist" },
+        { "label": "Partner", "value": "Kora Vega (Fractured operative)" }
+      ],
+      "portrait": "/assets/img/char-mileo-chen-400.webp",
+      "portrait_alt": "Mileo Chen — concept art, Made with AI",
+      "ai_label": "Made with AI",
+      "dossier_href": "/dossier.html#mileo-chen"
+    },
+    "kora-vega": {
+      "id": "kora-vega",
+      "name": "Kora Vega",
+      "category": "Fractured Operative · Age 24",
+      "frequency": "Unlinked · Sector 14",
+      "accent": "indigo",
+      "summary": "Unlinked field operative from the Sector 14 Underbelly and Mileo Chen's partner in the resistance. Sharp and grounded in physical reality, she pulls Mileo from the dark in Tunnel Six.",
+      "facts": [
+        { "label": "Relation", "value": "Mileo Chen's partner" },
+        { "label": "Affiliation", "value": "The Fractured, Sector 14" }
+      ],
+      "portrait": "/assets/img/char-kora-vega-400.webp",
+      "portrait_alt": "Kora Vega, Mileo's partner — concept art, Made with AI",
+      "ai_label": "Made with AI",
+      "dossier_href": "/dossier.html#kora-vega"
+    },
+    "the-link": {
+      "id": "the-link",
+      "name": "The Link (432 Hz)",
+      "category": "Neural Implant · 2088",
+      "frequency": "432 Hz Carrier",
+      "accent": "slate",
+      "summary": "Quantum-biological nodule at the base of the skull broadcasting a sedative 432 Hz wave across eight million citizens, locking pulse to 65 BPM and executing Protocol 23-R.",
+      "facts": [
+        { "label": "Carrier", "value": "432 Hz pacification wave" },
+        { "label": "Protocols", "value": "Suppression 17-A & Wipe 23-R" }
+      ],
+      "portrait": "/assets/img/keyframe-console-640.webp",
+      "portrait_alt": "NeuroSys compliance console — concept art, Made with AI",
+      "ai_label": "Made with AI",
+      "dossier_href": "/dossier.html#the-link"
+    },
+    "neo-citania": {
+      "id": "neo-citania",
+      "name": "Neo-Citania",
+      "category": "Surface Metropolis · 2148",
+      "frequency": "432 Hz Sub-Bass Grid",
+      "accent": "slate",
+      "summary": "Optimized metropolis of eight million linked citizens radiating from the 1,000-meter needle of NeuroSys Tower: 7-millimeter rain, mauve-pink dawns, and 157-leaf standardized oaks.",
+      "facts": [
+        { "label": "Founded", "value": "2130 (Day 1 in 2148)" },
+        { "label": "Core", "value": "NeuroSys Tower, Floor 74" }
+      ],
+      "portrait": "/assets/img/keyframe-skybridge-640.webp",
+      "portrait_alt": "Neo-Citania skyline — concept art, Made with AI",
+      "ai_label": "Made with AI",
+      "dossier_href": "/dossier.html#neo-citania"
+    },
+    "158th-leaf": {
+      "id": "158th-leaf",
+      "name": "The 158th Copper-Gold Leaf",
+      "category": "Biological Anomaly",
+      "frequency": "Threshold Variance",
+      "accent": "copper",
+      "summary": "Every plaza oak in Neo-Citania is pruned to exactly 157 leaves per branch. Outside Central Station, Mileo spots a crooked 158th leaf burned defiant copper-gold that survives REM cycle three.",
+      "facts": [
+        { "label": "Spike", "value": "92 BPM before Link clamp to 65" },
+        { "label": "Status", "value": "Unscrubbed memory splinter" }
+      ],
+      "portrait": null,
+      "portrait_alt": "",
+      "ai_label": "",
+      "dossier_href": "/dossier.html#neo-citania"
+    },
+    "serpents-coil": {
+      "id": "serpents-coil",
+      "name": "The Serpent's Coil (528 Hz)",
+      "category": "Dormant Genetic Lattice",
+      "frequency": "528 Hz Resonance",
+      "accent": "indigo",
+      "summary": "A 300,000-year-old dormant human genetic architecture. Awakened under unshielded refusal, it resonates at 528 Hz and ignites an indigo bioluminescent lattice beneath the left wrist.",
+      "facts": [
+        { "label": "Frequency", "value": "528 Hz counter-resonance" },
+        { "label": "Signature", "value": "Indigo lattice, left wrist" }
+      ],
+      "portrait": "/assets/img/keyframe-core-pulse-640.webp",
+      "portrait_alt": "528 Hz indigo resonance pulse — concept art, Made with AI",
+      "ai_label": "Made with AI",
+      "dossier_href": "/dossier.html#serpents-coil"
+    }
+  }
+}

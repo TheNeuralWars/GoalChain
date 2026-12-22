@@ -333,8 +333,33 @@ function build() {
   copyFileSync(join(SRC, "llms.txt"), join(DIST, "llms.txt"));
   cpSync(join(SRC, ".well-known"), join(DIST, ".well-known"), { recursive: true });
   cpSync(join(SRC, "assets"), join(DIST, "assets"), { recursive: true });
-  // live feed: editable data, served same-origin at /data/live-feed.json (fetched at runtime)
+  // editable data served same-origin at /data/* (live-feed.json + dossier-snippets.json)
   if (existsSync(join(SRC, "data"))) cpSync(join(SRC, "data"), join(DIST, "data"), { recursive: true });
+  const dossierSnippetsSrc = join(SRC, "data/dossier-snippets.json");
+  const dossierSnippetsDist = join(DIST, "data/dossier-snippets.json");
+  if (existsSync(dossierSnippetsSrc)) {
+    mkdirSync(join(DIST, "data"), { recursive: true });
+    copyFileSync(dossierSnippetsSrc, dossierSnippetsDist);
+    const dsSize = statSync(dossierSnippetsDist).size;
+    if (dsSize >= 5120) {
+      throw new Error(`dossier-snippets.json exceeds 5 KB budget (${dsSize} bytes)`);
+    }
+    const dsObj = JSON.parse(readFileSync(dossierSnippetsDist, "utf8"));
+    const entityKeys = dsObj && dsObj.entities ? Object.keys(dsObj.entities) : [];
+    if (!entityKeys.length) {
+      throw new Error("dossier-snippets.json: missing non-empty entities map");
+    }
+    const readerDistHtml = existsSync(join(DIST, "reader.html"))
+      ? readFileSync(join(DIST, "reader.html"), "utf8")
+      : "";
+    const usedLoreIds = [...readerDistHtml.matchAll(/data-lore-id="([^"]+)"/g)].map((m) => m[1]);
+    for (const lid of usedLoreIds) {
+      if (!Object.prototype.hasOwnProperty.call(dsObj.entities, lid)) {
+        throw new Error(`reader.html references unknown data-lore-id="${lid}" not in dossier-snippets.json`);
+      }
+    }
+    console.log(`  dossier-snippets.json  (${entityKeys.length} entities, ${(dsSize / 1024).toFixed(2)} KB)`);
+  }
 
   // sitemap
   const urls = sitemap
@@ -474,6 +499,7 @@ function build() {
     ...Array.from(LITERARY_SLUGS, (s) => `${s}.html`),
     ...Array.from(LITERARY_SLUGS, (s) => `${s}/index.html`),
     "assets/press-metadata.json",
+    "data/dossier-snippets.json",
     "site.webmanifest",
     "assets/js/site.js",
     "assets/js/reader-ui.js",

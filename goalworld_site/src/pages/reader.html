@@ -27,10 +27,11 @@
   </div>
 </section>
 
-<div class="reading-progress" data-reading-progress="#reader-text" role="progressbar" aria-label="Chapter 1 reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+<div class="reading-progress" data-reading-progress="#reader-text" data-ambient-shift="on" role="progressbar" aria-label="Chapter 1 reading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
   <div class="reading-progress-track"><div class="reading-progress-fill" data-progress-fill></div></div>
   <div class="wrap reading-progress-meta">
     <span class="reading-progress-title">Chapter 1 &middot; 1: Threshold</span>
+    <span class="resonance-readout" data-resonance-readout data-resonance-stage="slate"><span class="resonance-dot" aria-hidden="true"></span><span data-resonance-label>432 Hz &middot; Compliance Grid</span></span>
     <span class="reading-progress-pct" data-progress-label>0% &middot; ~7 min excerpt</span>
   </div>
 </div>
@@ -64,22 +65,29 @@
           <span class="theme-swatch sw-sepia" aria-hidden="true"></span>Paper Sepia
         </button>
       </div>
+
+      <div class="reader-tool-group" role="group" aria-label="Ambient resonance shift">
+        <span class="reader-tool-label">Resonance</span>
+        <button type="button" class="reader-btn" data-reader-ambient aria-pressed="true">
+          Ambient Shift: <span data-ambient-state>On</span>
+        </button>
+      </div>
     </div>
 
-    <article class="reader-surface" id="reader-text" data-reader-surface data-size="md" data-leading="standard" data-theme="obsidian" aria-label="Chapter 1: Threshold">
+    <article class="reader-surface" id="reader-text" data-reader-surface data-size="md" data-leading="standard" data-theme="obsidian" data-ambient-shift="on" aria-label="Chapter 1: Threshold">
       <header class="reader-chapter-head">
         <p class="reader-chapter-kicker">The Neural Wars &middot; Book 1 &middot; Neo-Citania, 2148 &middot; Day 1</p>
         <h2>Chapter 1: Threshold</h2>
-        <p class="reader-chapter-sub">Part I: The 158th Leaf &amp; The Kitchen Memory &middot; Part II: <a href="#cubicle-74-19" style="color:var(--r-accent)">Cubicle 74-19 &amp; Emma Lockhart&rsquo;s Docket &darr;</a></p>
+        <p class="reader-chapter-sub">Part I: The 158th Leaf &amp; The Kitchen Memory &middot; Part II: <a href="#cubicle-74-19" style="color:var(--r-accent)">Cubicle 74-19 &amp; Emma Lockhart&rsquo;s Docket &darr;</a> &middot; <span class="lore-hint-inline">Select underlined terms for inline dossier cards.</span></p>
       </header>
 
       <div class="reader-prose">
         <p class="dropcap">The rain fell against the seventy-fourth-floor bay window with military discipline: identical, spherical droplets tracing parallel furrows separated by seven exact millimeters of reinforced glass.</p>
-        <p>Mileo Chen pressed the pad of his right index finger to the chilled pane. For a fraction of a second, the icy bite pinched his skin with sharp authenticity. Before the shiver could climb his median nerve, the Link nodule at the base of his skull emitted a subaudible hum. A measured wash of synthetic heat spread across his brainstem, followed by a micro-dose of chemical suppressors that doused the cold like water poured over an ember.</p>
+        <p><button type="button" class="lore-trigger" data-lore-id="mileo-chen" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false">Mileo Chen</button> pressed the pad of his right index finger to the chilled pane. For a fraction of a second, the icy bite pinched his skin with sharp authenticity. Before the shiver could climb his median nerve, the <button type="button" class="lore-trigger" data-lore-id="the-link" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false">Link</button> nodule at the base of his skull emitted a subaudible hum. A measured wash of synthetic heat spread across his brainstem, followed by a micro-dose of chemical suppressors that doused the cold like water poured over an ember.</p>
         <p>The condensation vanished before it could blur the view. Smart-glass currents swept the interior surface clean, erasing the ghost of his breath and the faint oil of his fingerprint in 0.4 seconds.</p>
-        <p>Outside, Neo-Citania gleamed in the calculated mauve-pink light of six in the morning. White alloy and graphene spires rose at immaculate right angles toward a low ceiling of cloud curated by the Department of Environmental Chromatography. Far below, along the concentric walkways of Residential Ring Four, citizens moved toward the transit hubs in synchronized streams, maintaining 1.2-meter intervals, their tunics restricted to approved shades of basalt gray and surgical blue. Lining the plaza, genetically standardized oaks stood at identical heights, each visible branch pruned to support precisely one hundred and fifty-seven leaves.</p>
+        <p>Outside, <button type="button" class="lore-trigger" data-lore-id="neo-citania" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false">Neo-Citania</button> gleamed in the calculated mauve-pink light of six in the morning. White alloy and graphene spires rose at immaculate right angles toward a low ceiling of cloud curated by the Department of Environmental Chromatography. Far below, along the concentric walkways of Residential Ring Four, citizens moved toward the transit hubs in synchronized streams, maintaining 1.2-meter intervals, their tunics restricted to approved shades of basalt gray and surgical blue. Lining the plaza, genetically standardized oaks stood at identical heights, each visible branch pruned to support precisely one hundred and fifty-seven leaves.</p>
         <p>Yesterday afternoon, coming off the mag-lev platform at Central Station, Mileo had counted one hundred and fifty-eight.</p>
-        <p>A single rogue leaf had uncurled near the lower fork of the third tree from the turnstile&mdash;smaller than the others, its serrated edge twisted toward the afternoon sun, burned a defiant copper-gold at the tip while the rest of the canopy remained regulation green.</p>
+        <p>A <button type="button" class="lore-trigger" data-lore-id="158th-leaf" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false">single rogue leaf</button> had uncurled near the lower fork of the third tree from the turnstile&mdash;smaller than the others, its serrated edge twisted toward the afternoon sun, burned a defiant copper-gold at the tip while the rest of the canopy remained regulation green.</p>
         <p>That infinitesimal error had sent his heart rate spiking to ninety-two beats per minute before the Link dragged his pulse back down to sixty-five. Standard optimization protocols should have scrubbed the anomaly from his short-term recall during REM cycle three. Yet the memory of that crooked leaf had not dissolved. It sat lodged between his synapses like a splinter of warm wood inside a sterile gear.</p>
         <p><em>System parameters exceed statistical probability thresholds for natural variance.</em></p>
         <p>The thought sounded like the Link, dressed in the clinical syntax of his training, yet Mileo knew the voice was his own. Over the past six weeks, he had learned to disguise his unauthorized reflections in diagnostic phrasing, hiding his awakening mind inside the grammar of the machine.</p>
@@ -141,16 +149,21 @@
           <p class="kicker" style="margin-bottom:0.35rem">Shareable lines &middot; Zero trackers</p>
           <h2 style="font-size:clamp(1.4rem,3vw,1.9rem);margin:0">Pull-quotes from Chapter 1</h2>
         </div>
-        <p class="small muted" style="margin:0">One-click plain-text copy with attribution &mdash; no social pixels or scripts.</p>
+        <p class="small muted" style="margin:0">One-click plain-text copy or local 1080&times;1350 PNG quote card &mdash; zero servers or trackers.</p>
       </div>
       <div class="quote-grid">
         <div class="quote-card" data-quote-card>
           <blockquote>&ldquo;Grief wasn&rsquo;t a system error. Grief was the receipt for love&mdash;and a world that deleted the receipt had bankrupted its own soul.&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>Mileo Chen &middot; Ch. 1</cite>
-            <button type="button" class="copy-btn" data-copy-quote="&ldquo;Grief wasn't a system error. Grief was the receipt for love—and a world that deleted the receipt had bankrupted its own soul.&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
-              <span data-copy-label>Copy quote</span>
-            </button>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&ldquo;Grief wasn't a system error. Grief was the receipt for love—and a world that deleted the receipt had bankrupted its own soul.&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
+                <span data-copy-label>Copy quote</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Save image card (1080x1350 PNG)">
+                <span data-export-label>Save image card</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -158,9 +171,14 @@
           <blockquote>&ldquo;The taste of copper was bright, jagged, and entirely his.&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>1: Threshold &middot; Ch. 1</cite>
-            <button type="button" class="copy-btn" data-copy-quote="&ldquo;The taste of copper was bright, jagged, and entirely his.&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
-              <span data-copy-label>Copy quote</span>
-            </button>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&ldquo;The taste of copper was bright, jagged, and entirely his.&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
+                <span data-copy-label>Copy quote</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Save image card (1080x1350 PNG)">
+                <span data-export-label>Save image card</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -168,9 +186,14 @@
           <blockquote>&ldquo;If you cut her out of my head, where does she go? Who keeps her if I don&rsquo;t?&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>Emma Lockhart &middot; Ch. 1</cite>
-            <button type="button" class="copy-btn" data-copy-quote="&ldquo;If you cut her out of my head, where does she go? Who keeps her if I don't?&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
-              <span data-copy-label>Copy quote</span>
-            </button>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&ldquo;If you cut her out of my head, where does she go? Who keeps her if I don't?&rdquo; — Nico Pez, Fractured Code (The Neural Wars, Book 1)">
+                <span data-copy-label>Copy quote</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Save image card (1080x1350 PNG)">
+                <span data-export-label>Save image card</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -179,7 +202,7 @@
     <div class="post-sample-cta" id="post-sample">
       <p class="eyebrow">End of Chapter 1 preview &middot; What happens next</p>
       <h3>Minutes later, Mileo fires an EMP dampener into his own skull.</h3>
-      <p>After quarantining Emma Lockhart&rsquo;s docket, Mileo Chen escapes into Sector 17 during a seven-minute blackout and drops into Tunnel Six &mdash; where unlinked Fractured operative <strong>Kora Vega</strong> (his partner in the resistance) pulls him out of the dark as the 528 Hz Serpent&rsquo;s Coil ignites beneath his left wrist.</p>
+      <p>After quarantining Emma Lockhart&rsquo;s docket, Mileo Chen escapes into Sector 17 during a seven-minute blackout and drops into Tunnel Six &mdash; where unlinked Fractured operative <button type="button" class="lore-trigger" data-lore-id="kora-vega" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false"><strong>Kora Vega</strong></button> (his partner in the resistance) pulls him out of the dark as the <button type="button" class="lore-trigger" data-lore-id="serpents-coil" aria-haspopup="dialog" aria-controls="lore-drawer" aria-expanded="false">528 Hz Serpent&rsquo;s Coil</button> ignites beneath his left wrist.</p>
       <div class="lore-jump-strip" style="justify-content:center" aria-label="Explore dossiers mentioned in Chapter 1">
         <a class="lore-jump-pill" href="/dossier.html#mileo-chen">Mileo Chen dossier &rarr;</a>
         <a class="lore-jump-pill" href="/dossier.html#kora-vega">Kora Vega (Partner) &rarr;</a>
@@ -187,6 +210,42 @@
         <a class="lore-jump-pill" href="/dossier.html#the-link">432 Hz Link vs 528 Hz Coil &rarr;</a>
       </div>
     </div>
+
+    <aside id="lore-drawer" class="lore-drawer" role="dialog" aria-modal="false" aria-labelledby="lore-drawer-title" data-lore-drawer hidden>
+      <div class="lore-drawer-head">
+        <div class="lore-drawer-eyebrow-wrap">
+          <span class="lore-drawer-freq" data-lore-freq>432 Hz</span>
+          <span class="lore-drawer-cat" data-lore-category>Chapter 1 Dossier</span>
+        </div>
+        <button type="button" class="lore-drawer-close" data-lore-close aria-label="Close dossier drawer">
+          <span aria-hidden="true">&times;</span> Close
+        </button>
+      </div>
+      <div class="lore-drawer-body">
+        <figure class="lore-drawer-media" data-lore-media hidden></figure>
+        <h3 id="lore-drawer-title" class="lore-drawer-title" data-lore-title>Field Dossier</h3>
+        <p class="lore-drawer-summary" data-lore-summary></p>
+        <dl class="lore-drawer-facts" data-lore-facts></dl>
+      </div>
+      <div class="lore-drawer-foot">
+        <a class="lore-drawer-link" data-lore-link href="/dossier.html">Open full dossier &rarr;</a>
+        <span class="lore-drawer-hint">Esc to close</span>
+      </div>
+    </aside>
+
+    <aside id="depth-callout" class="depth-callout" role="region" aria-label="Chapter 1 completion waitlist callout" data-depth-callout hidden>
+      <div class="depth-callout-copy">
+        <p class="depth-callout-kicker">528 Hz Threshold &middot; Protocol 23-R Refused</p>
+        <p class="depth-callout-text"><strong>Reserve your 2027 Launch Alert or First-100 ARC Seat</strong> &mdash; 15 chapters + epilogue ($0.99 launch week / $3.99 regular).</p>
+      </div>
+      <div class="depth-callout-actions">
+        <a class="btn btn-primary depth-callout-cta" href="#waitlist" data-depth-cta>Join waitlist below &darr;</a>
+        <a class="depth-callout-alt" href="/book.html#waitlist">Book page waitlist</a>
+        <button type="button" class="depth-callout-dismiss" data-depth-dismiss aria-label="Dismiss launch alert callout">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+    </aside>
   </div>
 </section>
 

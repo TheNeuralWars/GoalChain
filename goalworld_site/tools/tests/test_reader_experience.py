@@ -74,6 +74,10 @@ class PageStructureInspector(HTMLParser):
         self.progressbars = []
         self.quote_cards = 0
         self.reader_surfaces = []
+        self.lore_triggers = []
+        self.lore_drawers = []
+        self.depth_callouts = []
+        self.quote_export_buttons = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -111,6 +115,14 @@ class PageStructureInspector(HTMLParser):
             self.quote_cards += 1
         if "data-reader-surface" in a:
             self.reader_surfaces.append(a)
+        if tag == "button" and "data-lore-id" in a:
+            self.lore_triggers.append(a)
+        if tag == "aside" and "data-lore-drawer" in a:
+            self.lore_drawers.append(a)
+        if "data-depth-callout" in a:
+            self.depth_callouts.append(a)
+        if tag == "button" and "data-quote-card-export" in a:
+            self.quote_export_buttons.append(a)
 
 
 def extract_jsonld_nodes(html_text):
@@ -476,7 +488,7 @@ class TestReaderExperienceAndGuards(unittest.TestCase):
             self.assertGreater(a, 0)
             self.assertGreater(b, a)
             chunk = raw_html[a : b + len("in plain, unshielded fury.")]
-            chunk = re.sub(r"<button[\s\S]*?</button>", " ", chunk)
+            chunk = re.sub(r'<button[^>]*class="expand-btn"[\s\S]*?</button>', " ", chunk)
             chunk = re.sub(r"<[^>]+>", " ", chunk)
             return re.sub(r"\s+", " ", chunk).strip()
 
@@ -518,6 +530,566 @@ class TestReaderExperienceAndGuards(unittest.TestCase):
         self.assertIn("preventScroll: true", rjs)
         self.assertIn("gw:reader-layout", rjs)
         self.assertIn("gw:reader-layout", sjs)
+
+    def test_dossier_snippets_json_schema_triggers_and_canon_guards(self):
+        src_path = os.path.join(SRC_DIR, "data", "dossier-snippets.json")
+        dist_path = os.path.join(DIST_DIR, "data", "dossier-snippets.json")
+        self.assertTrue(os.path.isfile(src_path), "Missing src/data/dossier-snippets.json")
+        self.assertTrue(os.path.isfile(dist_path), "Missing built dist/data/dossier-snippets.json")
+
+        size_bytes = os.path.getsize(dist_path)
+        self.assertLess(size_bytes, 5120, f"dossier-snippets.json must stay < 5 KB (got {size_bytes} bytes)")
+
+        with open(dist_path, encoding="utf-8") as f:
+            raw_json = f.read()
+        data = json.loads(raw_json)
+
+        self.assertEqual("gw-dossier-snippets-v1", data.get("schema"))
+        self.assertEqual("v7.1", data.get("canon_version"))
+        self.assertEqual("chapter-1-safe", data.get("spoiler_scope"))
+        self.assertEqual("Nico Pez", data["book"]["author"])
+        self.assertEqual("2027", data["book"]["release_year"])
+        self.assertRegex(data["book"]["structure"], re.compile(r"15\s+chapters\s*\+\s*epilogue", re.IGNORECASE))
+        self.assertIn("$0.99", data["book"]["pricing"])
+        self.assertIn("$3.99", data["book"]["pricing"])
+
+        entities = data.get("entities")
+        self.assertIsInstance(entities, dict)
+        required_ids = {
+            "mileo-chen",
+            "kora-vega",
+            "the-link",
+            "neo-citania",
+            "158th-leaf",
+            "serpents-coil",
+        }
+        self.assertTrue(required_ids.issubset(set(entities.keys())), f"Missing entities: {required_ids - set(entities.keys())}")
+
+        # Kora Vega = partner (never sister), portraits exist & carry Made with AI, dossier links resolve
+        ddoc = self.docs["dossier.html"]
+        kora = entities["kora-vega"]
+        self.assertIn("partner", kora["summary"].lower())
+        self.assertNotIn("sister", raw_json.lower())
+        self.assertNotRegex(raw_json, re.compile(r"Neo[- ]Veridia", re.IGNORECASE))
+
+        for eid, card in entities.items():
+            self.assertEqual(eid, card.get("id"))
+            for req_key in ("name", "category", "frequency", "accent", "summary", "facts", "dossier_href"):
+                self.assertTrue(card.get(req_key), f"Entity {eid} missing {req_key}")
+            self.assertIn(card["accent"], ("slate", "copper", "indigo"))
+            self.assertIsInstance(card["facts"], list)
+            self.assertGreaterEqual(len(card["facts"]), 2)
+            href = card["dossier_href"]
+            self.assertTrue(href.startswith("/dossier.html#"), f"Invalid dossier_href for {eid}: {href}")
+            self.assertIn(href.split("#", 1)[1], ddoc.ids, f"Broken dossier anchor in {eid}: {href}")
+            if card.get("portrait"):
+                rel_img = card["portrait"].lstrip("/")
+                self.assertTrue(
+                    os.path.isfile(os.path.join(DIST_DIR, rel_img)),
+                    f"Missing portrait asset for {eid}: {card['portrait']}",
+                )
+                self.assertEqual("Made with AI", card.get("ai_label"))
+                self.assertIn("Made with AI", card.get("portrait_alt", ""))
+
+        # Zero brand/store/exact-date leaks in dossier-snippets.json
+        for pat in BRAND_FORBIDDEN_PATTERNS + STORE_FORBIDDEN_PATTERNS + EXACT_DATE_FORBIDDEN_PATTERNS:
+            self.assertNotRegex(
+                raw_json,
+                re.compile(pat, re.IGNORECASE),
+                f"dossier-snippets.json violated canon/brand guard: {pat}",
+            )
+
+        # Every data-lore-id in reader.html must exist in dossier-snippets.json (6 inline triggers)
+        rdoc = self.docs["reader.html"]
+        self.assertEqual(6, len(rdoc.lore_triggers), "reader.html must mark 6 inline lore-trigger buttons")
+        trigger_ids = []
+        for btn in rdoc.lore_triggers:
+            self.assertEqual("button", btn.get("type"))
+            self.assertIn("lore-trigger", (btn.get("class") or "").split())
+            lid = btn.get("data-lore-id")
+            self.assertIn(lid, entities, f"reader.html data-lore-id='{lid}' missing from dossier-snippets.json")
+            self.assertEqual("lore-drawer", btn.get("aria-controls"))
+            trigger_ids.append(lid)
+        self.assertEqual(required_ids, set(trigger_ids), "All 6 canonical Chapter 1 entities must be triggered inline")
+
+    def test_diegetic_resonance_lore_drawer_depth_callout_and_quote_studio(self):
+        rdoc = self.docs["reader.html"]
+        reader_html = self.pages["reader.html"]
+        reader_text = self.texts["reader.html"]
+
+        # 1. Accessible slide-over inline dossier drawer (non-modal dialog)
+        self.assertEqual(1, len(rdoc.lore_drawers), "reader.html missing <aside data-lore-drawer>")
+        drawer = rdoc.lore_drawers[0]
+        self.assertEqual("dialog", drawer.get("role"))
+        self.assertEqual("false", drawer.get("aria-modal"))
+        self.assertEqual("lore-drawer", drawer.get("id"))
+        self.assertIn("lore-drawer-title", rdoc.ids)
+
+        # 2. Ambient Shift On/Off toggle in reader controls + zero audio autoplay
+        ambient_btns = [b for b in rdoc.buttons if "data-reader-ambient" in b]
+        self.assertEqual(1, len(ambient_btns), "reader.html missing Ambient Shift toggle button")
+        self.assertIn(ambient_btns[0].get("aria-pressed"), ("true", "false"))
+        self.assertEqual("button", ambient_btns[0].get("type"))
+        self.assertNotIn("<audio", reader_html.lower(), "Reader must never include audio autoplay elements")
+
+        # 3. >=90% read-depth dismissible diegetic conversion callout pointing cleanly to Kit waitlist
+        self.assertEqual(1, len(rdoc.depth_callouts), "reader.html missing [data-depth-callout]")
+        self.assertIn("Reserve your 2027 Launch Alert or First-100 ARC Seat", reader_text)
+        self.assertIn("#waitlist", rdoc.links)
+        self.assertIn("/book.html#waitlist", rdoc.links)
+
+        # 4. Zero-server Canvas Quote-Card Studio buttons on every [data-quote-card]
+        self.assertGreaterEqual(rdoc.quote_cards, 3)
+        self.assertEqual(
+            rdoc.quote_cards,
+            len(rdoc.quote_export_buttons),
+            "Every [data-quote-card] on reader.html must provide a [data-quote-card-export] button",
+        )
+        for eb in rdoc.quote_export_buttons:
+            self.assertEqual("button", eb.get("type"))
+
+        # 5. CSS & JS hooks + prefers-reduced-motion + safe DOM API (no innerHTML in lore drawer) + node --check
+        css_path = os.path.join(DIST_DIR, "assets", "css", "site.css")
+        js_path = os.path.join(SRC_DIR, "assets", "js", "reader-ui.js")
+        with open(css_path, encoding="utf-8") as cf:
+            css = cf.read()
+        with open(js_path, encoding="utf-8") as jf:
+            rjs = jf.read()
+
+        # CSS resonance properties & reduced motion guards
+        self.assertIn("--resonance-phase", css)
+        self.assertIn("#708090", css.lower())
+        self.assertIn("#b87333", css.lower())
+        self.assertIn("#4b0082", css.lower())
+        self.assertIn(".lore-drawer", css)
+        self.assertIn(".lore-trigger", css)
+        self.assertIn(".depth-callout", css)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+
+        # JS resonance shift, lore drawer safe DOM APIs, Esc close, depth >=90, Canvas 1080x1350 exporter
+        self.assertIn("--resonance-phase", rjs)
+        self.assertIn("prefers-reduced-motion: reduce", rjs)
+        self.assertIn("data-reader-ambient", rjs)
+        self.assertIn("/data/dossier-snippets.json", rjs)
+        self.assertIn('e.key === "Escape"', rjs)
+        self.assertIn("pct >= 90", rjs)
+        self.assertIn("data-quote-card-export", rjs)
+        self.assertIn("var WIDTH = 1080;", rjs)
+        self.assertIn("var HEIGHT = 1350;", rjs)
+        self.assertIn("canvas.toBlob", rjs)
+        self.assertIn("Fractured Code \\u00b7 Nico Pez \\u00b7 2027", rjs)
+        self.assertIn("goalworld.fun/reader", rjs)
+        # Ensure lore drawer & quote studio sections use zero innerHTML injection
+        lore_start = rjs.find("// ---- 5. Accessible Inline Dossier")
+        lore_end = rjs.find("// ---- 6. Zero-Server HTML5 Canvas")
+        self.assertGreater(lore_start, 0)
+        self.assertGreater(lore_end, lore_start)
+        self.assertNotIn("innerHTML", rjs[lore_start:lore_end], "Lore drawer must populate via safe DOM APIs (no innerHTML)")
+        self.assertNotIn("innerHTML", rjs[lore_end:], "Quote studio must use safe DOM APIs (no innerHTML)")
+        # Ensure quote studio has zero external font/CDN URLs
+        canvas_chunk = rjs[lore_end:]
+        self.assertNotIn("http://", canvas_chunk)
+        self.assertNotIn("https://", canvas_chunk)
+
+        # Syntax check on reader-ui.js
+        res = subprocess.run(["node", "--check", js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, res.returncode, f"node --check failed for reader-ui.js:\n{res.stderr}")
+
+    def test_reader_ui_runtime_behavior_in_node(self):
+        """Execute reader-ui.js directly in Node with a minimal DOM/Canvas harness
+        against dist/data/dossier-snippets.json to verify Rank #4 and Rank #5 behavior."""
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        snippets_path = os.path.join(DIST_DIR, "data", "dossier-snippets.json")
+        harness = r"""
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+
+const jsCode = fs.readFileSync(process.argv[1], "utf8");
+const snippetsJson = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+
+function runScenario(opts) {
+  const storage = new Map();
+  const sess = new Map();
+  const winListeners = new Map();
+  const docListeners = new Map();
+  let rafQueue = [];
+  let rafSeq = 0;
+  let focusedEl = null;
+  let surfaceTop = opts.initialTop ?? 110;
+  let surfaceHeight = 2000;
+  let waitlistTop = 2600;
+  const createdDownloads = [];
+  const canvasCalls = [];
+  const drawnTexts = [];
+  const canvasDims = [];
+
+  class FakeClassList {
+    constructor(el) { this.el = el; this.set = new Set(); }
+    add(c) { this.set.add(c); this.el.className = [...this.set].join(" "); }
+    remove(c) { this.set.delete(c); this.el.className = [...this.set].join(" "); }
+    contains(c) { return this.set.has(c); }
+  }
+
+  class FakeEl {
+    constructor(tag, attrs = {}, text = "") {
+      this.tagName = tag.toUpperCase();
+      this.attrs = { ...attrs };
+      this.children = [];
+      this.parentNode = null;
+      this.listeners = new Map();
+      this._text = text;
+      this.classList = new FakeClassList(this);
+      this.className = attrs.class || "";
+      if (this.className) this.className.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+      const props = new Map();
+      this.style = {
+        _props: props,
+        setProperty(k, v) { props.set(k, String(v)); },
+        removeProperty(k) { props.delete(k); },
+        getPropertyValue(k) { return props.get(k) || ""; },
+      };
+      this.width = 0;
+      this.height = 0;
+    }
+    get firstChild() { return this.children[0] || null; }
+    get textContent() {
+      if (this.children.length) return this.children.map((c) => c.textContent).join("");
+      return this._text;
+    }
+    set textContent(v) { this.children = []; this._text = String(v); }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = v; }
+    get id() { return this.attrs.id || ""; }
+    set id(v) { this.attrs.id = v; }
+    get offsetHeight() { return this.attrs["data-reader-surface"] !== undefined ? surfaceHeight : 100; }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") {
+        this.classList = new FakeClassList(this);
+        String(v).split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+      }
+    }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+    removeChild(child) {
+      const i = this.children.indexOf(child);
+      if (i >= 0) this.children.splice(i, 1);
+      child.parentNode = null;
+      return child;
+    }
+    replaceChild(next, old) {
+      const i = this.children.indexOf(old);
+      if (i >= 0) { next.parentNode = this; this.children[i] = next; old.parentNode = null; }
+      return old;
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+      this.listeners.get(ev).push(fn);
+    }
+    dispatch(ev, payload = {}) {
+      const list = this.listeners.get(ev) || [];
+      for (const fn of list) fn({ target: this, preventDefault() {}, ...payload });
+    }
+    click() {
+      if (this.tagName === "A" && this.hasAttribute("download")) {
+        createdDownloads.push({ download: this.getAttribute("download"), href: this.getAttribute("href") });
+      }
+      this.dispatch("click");
+    }
+    focus() { focusedEl = this; }
+    contains(other) {
+      if (other === this) return true;
+      return this.children.some((c) => c.contains(other));
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (matches(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    getBoundingClientRect() {
+      if (this.hasAttribute("data-reader-surface")) {
+        return { top: surfaceTop, bottom: surfaceTop + surfaceHeight, height: surfaceHeight };
+      }
+      if (this.id === "waitlist") {
+        return { top: waitlistTop, bottom: waitlistTop + 400, height: 400 };
+      }
+      return { top: 0, bottom: 100, height: 100 };
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const parts = sel.split(",").map((s) => s.trim());
+      const walk = (node) => {
+        for (const ch of node.children) {
+          if (parts.some((p) => matches(ch, p))) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    getContext(kind) {
+      if (this.tagName !== "CANVAS" || kind !== "2d") return null;
+      canvasDims.push([this.width, this.height]);
+      return {
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+        font: "",
+        textAlign: "left",
+        textBaseline: "alphabetic",
+        fillRect(...a) { canvasCalls.push(["fillRect", ...a]); },
+        strokeRect(...a) { canvasCalls.push(["strokeRect", ...a]); },
+        fillText(t, x, y) { drawnTexts.push(String(t)); canvasCalls.push(["fillText", t, x, y]); },
+        measureText(t) { return { width: String(t).length * 24 }; },
+        createLinearGradient() { return { addColorStop() {} }; },
+        createRadialGradient() { return { addColorStop() {} }; },
+      };
+    }
+    toBlob(cb, mime) {
+      cb({ type: mime, size: 4096, width: this.width, height: this.height });
+    }
+  }
+
+  function matches(el, sel) {
+    let s = sel.trim();
+    const tagMatch = s.match(/^[a-zA-Z0-9]+/);
+    if (tagMatch) {
+      if (el.tagName !== tagMatch[0].toUpperCase()) return false;
+      s = s.slice(tagMatch[0].length);
+    }
+    for (const cls of s.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!el.classList.contains(cls[1])) return false;
+    }
+    for (const attr of s.matchAll(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g)) {
+      if (!el.hasAttribute(attr[1])) return false;
+      if (attr[2] !== undefined && el.getAttribute(attr[1]) !== attr[2]) return false;
+    }
+    return true;
+  }
+
+  const root = new FakeEl("body");
+  const progressBar = new FakeEl("div", { class: "reading-progress", "data-ambient-shift": "on" });
+  const readout = new FakeEl("span", { "data-resonance-readout": "", "data-resonance-stage": "slate" });
+  const resLabel = new FakeEl("span", { "data-resonance-label": "" }, "432 Hz");
+  readout.appendChild(resLabel);
+  progressBar.appendChild(readout);
+  root.appendChild(progressBar);
+
+  const controls = new FakeEl("div", { "data-reader-controls": "" });
+  const ambBtn = new FakeEl("button", { type: "button", "data-reader-ambient": "", "aria-pressed": "true" });
+  const ambState = new FakeEl("span", { "data-ambient-state": "" }, "On");
+  ambBtn.appendChild(ambState);
+  controls.appendChild(ambBtn);
+  root.appendChild(controls);
+
+  const surface = new FakeEl("article", {
+    id: "reader-text",
+    "data-reader-surface": "",
+    "data-size": "md",
+    "data-leading": "standard",
+    "data-theme": "obsidian",
+    "data-ambient-shift": "on",
+  });
+  const loreBtns = {};
+  for (const id of Object.keys(snippetsJson.entities)) {
+    const b = new FakeEl("button", { type: "button", class: "lore-trigger", "data-lore-id": id, "aria-expanded": "false" }, id);
+    loreBtns[id] = b;
+    surface.appendChild(b);
+  }
+  root.appendChild(surface);
+
+  const drawer = new FakeEl("aside", { id: "lore-drawer", role: "dialog", "aria-modal": "false", "data-lore-drawer": "", hidden: "" });
+  const closeBtn = new FakeEl("button", { type: "button", "data-lore-close": "" }, "Close");
+  const freqEl = new FakeEl("span", { "data-lore-freq": "" });
+  const catEl = new FakeEl("span", { "data-lore-category": "" });
+  const mediaEl = new FakeEl("figure", { "data-lore-media": "", hidden: "" });
+  const titleEl = new FakeEl("h3", { id: "lore-drawer-title", "data-lore-title": "" });
+  const summaryEl = new FakeEl("p", { "data-lore-summary": "" });
+  const factsEl = new FakeEl("dl", { "data-lore-facts": "" });
+  const linkEl = new FakeEl("a", { "data-lore-link": "", href: "/dossier.html" });
+  [closeBtn, freqEl, catEl, mediaEl, titleEl, summaryEl, factsEl, linkEl].forEach((c) => drawer.appendChild(c));
+  root.appendChild(drawer);
+
+  const depthCallout = new FakeEl("aside", { id: "depth-callout", "data-depth-callout": "", hidden: "" });
+  const depthCta = new FakeEl("a", { href: "#waitlist", "data-depth-cta": "" }, "Join waitlist");
+  const depthDismiss = new FakeEl("button", { type: "button", "data-depth-dismiss": "" }, "x");
+  depthCallout.appendChild(depthCta);
+  depthCallout.appendChild(depthDismiss);
+  root.appendChild(depthCallout);
+
+  const quoteCard = new FakeEl("div", { class: "quote-card", "data-quote-card": "" });
+  quoteCard.appendChild(new FakeEl("blockquote", {}, "“Grief wasn’t a system error. Grief was the receipt for love—and a world that deleted the receipt had bankrupted its own soul.”"));
+  const qFoot = new FakeEl("div", { class: "quote-card-foot" });
+  qFoot.appendChild(new FakeEl("cite", {}, "Mileo Chen · Ch. 1"));
+  const exportBtn = new FakeEl("button", { type: "button", "data-quote-card-export": "" });
+  exportBtn.appendChild(new FakeEl("span", { "data-export-label": "" }, "Save image card"));
+  qFoot.appendChild(exportBtn);
+  quoteCard.appendChild(qFoot);
+  root.appendChild(quoteCard);
+
+  const waitlist = new FakeEl("section", { id: "waitlist" });
+  root.appendChild(waitlist);
+
+  const document = {
+    body: root,
+    documentElement: { clientHeight: 800 },
+    activeElement: null,
+    createElement(tag) { return new FakeEl(tag); },
+    querySelector(sel) { return root.querySelector(sel); },
+    querySelectorAll(sel) { return root.querySelectorAll(sel); },
+    getElementById(id) {
+      const found = [];
+      const walk = (n) => {
+        if (n.id === id) found.push(n);
+        n.children.forEach(walk);
+      };
+      walk(root);
+      return found[0] || null;
+    },
+    addEventListener(ev, fn) {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    },
+  };
+
+  const window = {
+    innerHeight: 800,
+    location: { hash: "" },
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    sessionStorage: {
+      getItem: (k) => (sess.has(k) ? sess.get(k) : null),
+      setItem: (k, v) => sess.set(k, String(v)),
+    },
+    matchMedia: (q) => ({ matches: !!(opts.reducedMotion && q.includes("reduce")), addEventListener() {} }),
+    requestAnimationFrame: (cb) => {
+      const id = ++rafSeq;
+      rafQueue.push({ id, cb });
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      rafQueue = rafQueue.filter((x) => x.id !== id);
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    addEventListener(ev, fn) {
+      if (!winListeners.has(ev)) winListeners.set(ev, []);
+      winListeners.get(ev).push(fn);
+    },
+    dispatchEvent() {},
+  };
+
+  const fetch = async (url) => {
+    assert.equal(url, "/data/dossier-snippets.json");
+    return { ok: true, status: 200, async json() { return snippetsJson; } };
+  };
+
+  const URL = {
+    createObjectURL: () => "blob:mock-png",
+    revokeObjectURL() {},
+  };
+
+  const fn = new Function("window", "document", "navigator", "fetch", "URL", "Event", jsCode);
+  fn(window, document, {}, fetch, URL, class Event { constructor(t) { this.type = t; } });
+
+  return {
+    surface, progressBar, readout, resLabel, ambBtn, ambState,
+    loreBtns, drawer, closeBtn, titleEl, summaryEl, factsEl, mediaEl, linkEl,
+    depthCallout, depthDismiss, exportBtn, storage, createdDownloads, canvasDims, drawnTexts,
+    getFocused: () => focusedEl,
+    scrollToTop: (top) => {
+      surfaceTop = top;
+      (winListeners.get("scroll") || []).forEach((h) => h());
+      const q = rafQueue.splice(0, rafQueue.length);
+      q.forEach((item) => item.cb());
+    },
+    pressEsc: () => {
+      (docListeners.get("keydown") || []).forEach((h) => h({ key: "Escape", preventDefault() {} }));
+    },
+  };
+}
+
+(async () => {
+  // 1. Standard motion: resonance phase 0 -> 0.5 -> >=0.9 + depth callout + ambient toggle
+  const s = runScenario({ reducedMotion: false, initialTop: 110 });
+  assert.equal(s.surface.style.getPropertyValue("--resonance-phase"), "0.000");
+  assert.equal(s.surface.style.getPropertyValue("--resonance-accent"), "#708090");
+  assert.equal(s.depthCallout.hasAttribute("hidden"), true);
+
+  // Mid-scroll (50%) -> copper-gold #b87333
+  s.scrollToTop(110 - 780);
+  assert.equal(s.surface.style.getPropertyValue("--resonance-phase"), "0.500");
+  assert.equal(s.surface.style.getPropertyValue("--resonance-accent"), "#b87333");
+  assert.equal(s.readout.getAttribute("data-resonance-stage"), "copper");
+
+  // Deep scroll (95%+) -> 528 Hz indigo stage + >=90% depth callout revealed
+  s.scrollToTop(110 - 1560);
+  assert.equal(s.surface.style.getPropertyValue("--resonance-phase"), "1.000");
+  assert.equal(s.surface.style.getPropertyValue("--resonance-accent"), "#4b0082");
+  assert.equal(s.readout.getAttribute("data-resonance-stage"), "indigo");
+  assert.equal(s.depthCallout.hasAttribute("hidden"), false);
+
+  // Dismiss depth callout
+  s.depthDismiss.click();
+  assert.equal(s.depthCallout.hasAttribute("hidden"), true);
+
+  // Ambient Shift toggle Off persists in localStorage and resets phase to 0
+  s.ambBtn.click();
+  assert.equal(s.ambBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(s.ambState.textContent, "Off");
+  assert.equal(s.surface.style.getPropertyValue("--resonance-phase"), "0");
+  assert.equal(JSON.parse(s.storage.get("gw_reader_prefs_v1")).ambient, "off");
+
+  // 2. Inline Dossier Lens: click Kora Vega trigger, check safe DOM rendering, Esc focus return
+  s.loreBtns["kora-vega"].click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(s.drawer.hasAttribute("hidden"), false);
+  assert.equal(s.titleEl.textContent, "Kora Vega");
+  assert.match(s.summaryEl.textContent, /partner/i);
+  assert.equal(s.factsEl.children.length, 2);
+  assert.equal(s.mediaEl.hasAttribute("hidden"), false);
+  assert.equal(s.getFocused(), s.closeBtn);
+  s.pressEsc();
+  assert.equal(s.drawer.hasAttribute("hidden"), true);
+  assert.equal(s.getFocused(), s.loreBtns["kora-vega"]);
+
+  // 3. Canvas 2D Quote-Card Studio: 1080x1350 PNG export
+  s.exportBtn.click();
+  assert.deepEqual(s.canvasDims, [[1080, 1350]]);
+  assert.equal(s.createdDownloads.length, 1);
+  assert.match(s.createdDownloads[0].download, /^fractured-code-.*\.png$/);
+  assert.ok(s.drawnTexts.some((t) => t.includes("Fractured Code · Nico Pez · 2027")));
+  assert.ok(s.drawnTexts.some((t) => t.includes("goalworld.fun/reader")));
+  assert.ok(s.drawnTexts.some((t) => t.includes("Grief")));
+
+  // 4. Reduced-motion preference forces ambient off & locks --resonance-phase to 0
+  const rm = runScenario({ reducedMotion: true, initialTop: 110 - 1560 });
+  assert.equal(rm.ambBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(rm.surface.style.getPropertyValue("--resonance-phase"), "0");
+  assert.equal(rm.depthCallout.hasAttribute("hidden"), false);
+
+  console.log("RUNTIME_BEHAVIOR_OK");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        proc = subprocess.run(
+            ["node", "-e", harness, js_path, snippets_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(0, proc.returncode, f"Node runtime behavior test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("RUNTIME_BEHAVIOR_OK", proc.stdout)
 
 
 if __name__ == "__main__":

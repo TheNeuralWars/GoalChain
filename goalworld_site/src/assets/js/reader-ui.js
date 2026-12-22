@@ -2,10 +2,12 @@
    Namespace-safe IIFE: no global const/let declarations. */
 (function () {
   var STORAGE_KEY = "gw_reader_prefs_v1";
-  var DEFAULTS = { size: "md", leading: "standard", theme: "obsidian" };
+  var DEPTH_DISMISS_KEY = "gw_depth_callout_dismissed_v1";
+  var DEFAULTS = { size: "md", leading: "standard", theme: "obsidian", ambient: "on" };
   var VALID_SIZES = { sm: true, md: true, lg: true };
   var VALID_LEADINGS = { standard: true, relaxed: true };
   var VALID_THEMES = { obsidian: true, terminal: true, sepia: true };
+  var VALID_AMBIENT = { on: true, off: true };
 
   function prefersReducedMotion() {
     return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -86,13 +88,13 @@
     }, 2400);
   }
 
-  // Pre-mount live regions on pages that use copy or dossier controls so AT registers them before first click.
+  // Pre-mount live regions on pages that use copy, quote export, lore drawer, or dossier controls so AT registers them before first click.
   if (
-    document.querySelector("[data-copy-quote], [data-copy-target]")
+    document.querySelector("[data-copy-quote], [data-copy-target], [data-quote-card], [data-quote-card-export]")
   ) {
     getToastEl();
   }
-  if (document.querySelector("[data-dossier-tabs]")) {
+  if (document.querySelector("[data-dossier-tabs], [data-lore-drawer], [data-reader-ambient]")) {
     getSrAnnouncer();
   }
 
@@ -167,9 +169,14 @@
       : target.textContent.replace(/\s+/g, " ").trim();
   }
 
-  // ---- 1. Reader Typography & Theme Controls (with safe localStorage) ----
+  // ---- 1. Reader Typography, Theme & Ambient Resonance Controls (with safe localStorage) ----
   function loadPrefs() {
-    var prefs = { size: DEFAULTS.size, leading: DEFAULTS.leading, theme: DEFAULTS.theme };
+    var prefs = {
+      size: DEFAULTS.size,
+      leading: DEFAULTS.leading,
+      theme: DEFAULTS.theme,
+      ambient: prefersReducedMotion() ? "off" : DEFAULTS.ambient
+    };
     try {
       var raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -177,6 +184,7 @@
         if (parsed && VALID_SIZES[parsed.size]) prefs.size = parsed.size;
         if (parsed && VALID_LEADINGS[parsed.leading]) prefs.leading = parsed.leading;
         if (parsed && VALID_THEMES[parsed.theme]) prefs.theme = parsed.theme;
+        if (parsed && VALID_AMBIENT[parsed.ambient]) prefs.ambient = parsed.ambient;
       }
     } catch (_) {
       // localStorage unavailable (private mode or storage disabled)
@@ -202,29 +210,53 @@
 
   var surfaces = [].slice.call(document.querySelectorAll("[data-reader-surface]"));
   var controlBars = [].slice.call(document.querySelectorAll("[data-reader-controls]"));
+  var progressBar = document.querySelector(".reading-progress[data-ambient-shift]");
+  var resonanceReadout = document.querySelector("[data-resonance-readout]");
+  var resonanceLabel = document.querySelector("[data-resonance-label]");
+  var readerPrefs = null;
+  var syncResonanceNow = function () {};
+
   if (surfaces.length || controlBars.length) {
-    var prefs = loadPrefs();
+    readerPrefs = loadPrefs();
+
+    var isAmbientActive = function () {
+      return readerPrefs.ambient === "on" && !prefersReducedMotion();
+    };
 
     var applyPrefs = function () {
-      surfaces.forEach(function (el) {
-        el.setAttribute("data-size", prefs.size);
-        el.setAttribute("data-leading", prefs.leading);
-        el.setAttribute("data-theme", prefs.theme);
+      var ambientMode = isAmbientActive() ? "on" : "off";
+      surfaces.forEach(function (surf) {
+        surf.setAttribute("data-size", readerPrefs.size);
+        surf.setAttribute("data-leading", readerPrefs.leading);
+        surf.setAttribute("data-theme", readerPrefs.theme);
+        if (surf.hasAttribute("data-ambient-shift")) {
+          surf.setAttribute("data-ambient-shift", ambientMode);
+        }
       });
+      if (progressBar) {
+        progressBar.setAttribute("data-ambient-shift", ambientMode);
+      }
       controlBars.forEach(function (bar) {
         bar.querySelectorAll("[data-reader-size]").forEach(function (btn) {
-          btn.setAttribute("aria-pressed", btn.getAttribute("data-reader-size") === prefs.size ? "true" : "false");
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-reader-size") === readerPrefs.size ? "true" : "false");
         });
         bar.querySelectorAll("[data-reader-theme]").forEach(function (btn) {
-          btn.setAttribute("aria-pressed", btn.getAttribute("data-reader-theme") === prefs.theme ? "true" : "false");
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-reader-theme") === readerPrefs.theme ? "true" : "false");
         });
         bar.querySelectorAll("[data-reader-leading]").forEach(function (btn) {
-          var relaxed = prefs.leading === "relaxed";
+          var relaxed = readerPrefs.leading === "relaxed";
           btn.setAttribute("aria-pressed", relaxed ? "true" : "false");
           var stateLbl = btn.querySelector("[data-leading-state]");
           if (stateLbl) stateLbl.textContent = relaxed ? "Relaxed" : "Standard";
         });
+        bar.querySelectorAll("[data-reader-ambient]").forEach(function (btn) {
+          var active = ambientMode === "on";
+          btn.setAttribute("aria-pressed", active ? "true" : "false");
+          var ambLbl = btn.querySelector("[data-ambient-state]");
+          if (ambLbl) ambLbl.textContent = active ? "On" : "Off";
+        });
       });
+      syncResonanceNow();
       notifyReaderLayout();
     };
 
@@ -233,8 +265,8 @@
         btn.addEventListener("click", function () {
           var next = btn.getAttribute("data-reader-size");
           if (!VALID_SIZES[next]) return;
-          prefs.size = next;
-          savePrefs(prefs);
+          readerPrefs.size = next;
+          savePrefs(readerPrefs);
           applyPrefs();
         });
       });
@@ -243,20 +275,43 @@
         btn.addEventListener("click", function () {
           var next = btn.getAttribute("data-reader-theme");
           if (!VALID_THEMES[next]) return;
-          prefs.theme = next;
-          savePrefs(prefs);
+          readerPrefs.theme = next;
+          savePrefs(readerPrefs);
           applyPrefs();
         });
       });
 
       bar.querySelectorAll("[data-reader-leading]").forEach(function (btn) {
         btn.addEventListener("click", function () {
-          prefs.leading = prefs.leading === "relaxed" ? "standard" : "relaxed";
-          savePrefs(prefs);
+          readerPrefs.leading = readerPrefs.leading === "relaxed" ? "standard" : "relaxed";
+          savePrefs(readerPrefs);
           applyPrefs();
         });
       });
+
+      bar.querySelectorAll("[data-reader-ambient]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          if (prefersReducedMotion()) {
+            readerPrefs.ambient = "off";
+            savePrefs(readerPrefs);
+            applyPrefs();
+            showToast("Ambient shift stays off while reduced motion is enabled.");
+            return;
+          }
+          readerPrefs.ambient = readerPrefs.ambient === "on" ? "off" : "on";
+          savePrefs(readerPrefs);
+          applyPrefs();
+          announceSr("Ambient resonance shift " + (readerPrefs.ambient === "on" ? "enabled." : "disabled."));
+        });
+      });
     });
+
+    if (window.matchMedia) {
+      var rmQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      if (typeof rmQuery.addEventListener === "function") {
+        rmQuery.addEventListener("change", applyPrefs);
+      }
+    }
 
     applyPrefs();
   }
@@ -426,5 +481,629 @@
 
     window.addEventListener("hashchange", syncHash);
     syncHash();
+  });
+
+  // ---- 4. Diegetic 432 Hz -> 528 Hz Resonance Shift & >=90% Read-Depth Callout ----
+  var primarySurface = document.querySelector("[data-reader-surface][data-ambient-shift]");
+  var depthCallout = document.querySelector("[data-depth-callout]");
+  var waitlistSection = document.getElementById("waitlist");
+
+  function lerp(a, b, t) {
+    return Math.round(a + (b - a) * t);
+  }
+
+  function toHex2(n) {
+    var h = Math.max(0, Math.min(255, n)).toString(16);
+    return h.length === 1 ? "0" + h : h;
+  }
+
+  function resonancePalette(phase) {
+    // Anchor stops: Neo-Citania slate #708090 -> copper-gold #B87333 -> 528 Hz indigo #4B0082
+    var p = Math.max(0, Math.min(1, phase));
+    var r, g, b;
+    if (p <= 0.5) {
+      var t1 = p * 2;
+      r = lerp(112, 184, t1);
+      g = lerp(128, 115, t1);
+      b = lerp(144, 51, t1);
+    } else {
+      var t2 = (p - 0.5) * 2;
+      r = lerp(184, 75, t2);
+      g = lerp(115, 0, t2);
+      b = lerp(51, 130, t2);
+    }
+    var hex = "#" + toHex2(r) + toHex2(g) + toHex2(b);
+    var glowAlpha = (0.16 + p * 0.16).toFixed(2);
+    var edgeAlpha = (0.34 + p * 0.22).toFixed(2);
+    var barGrad =
+      p < 0.3
+        ? "linear-gradient(90deg, #708090, " + hex + ")"
+        : p < 0.7
+          ? "linear-gradient(90deg, #708090 0%, #b87333 60%, " + hex + " 100%)"
+          : "linear-gradient(90deg, #708090 0%, #b87333 48%, #4b0082 84%, #8b7cf6 100%)";
+    return {
+      hex: hex,
+      edge: "rgba(" + r + ", " + g + ", " + b + ", " + edgeAlpha + ")",
+      glow: "rgba(" + r + ", " + g + ", " + b + ", " + glowAlpha + ")",
+      bar: barGrad
+    };
+  }
+
+  function isDepthCalloutDismissed() {
+    try {
+      return window.sessionStorage.getItem(DEPTH_DISMISS_KEY) === "1";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function markDepthCalloutDismissed() {
+    try {
+      window.sessionStorage.setItem(DEPTH_DISMISS_KEY, "1");
+    } catch (_) {
+      // sessionStorage unavailable
+    }
+  }
+
+  if (primarySurface || depthCallout) {
+    var resonanceRaf = 0;
+    var depthDismissed = isDepthCalloutDismissed();
+    var depthReached = false;
+
+    var computePhase = function () {
+      if (!primarySurface) return 0;
+      var rect = primarySurface.getBoundingClientRect();
+      var vh = window.innerHeight || document.documentElement.clientHeight || 1;
+      var headerOffset = 110;
+      var totalScrollable = Math.max(1, primarySurface.offsetHeight - vh * 0.55);
+      var scrolled = headerOffset - rect.top;
+      if (rect.bottom <= vh + 40 && scrolled > 0) return 1;
+      return Math.max(0, Math.min(1, scrolled / totalScrollable));
+    };
+
+    var updateDiegeticState = function () {
+      resonanceRaf = 0;
+      var phase = computePhase();
+      var pct = Math.round(phase * 100);
+      if (pct >= 90) depthReached = true;
+
+      var ambientEnabled = !!(readerPrefs && readerPrefs.ambient === "on" && !prefersReducedMotion());
+      var targets = [];
+      if (primarySurface) targets.push(primarySurface);
+      if (progressBar) targets.push(progressBar);
+
+      if (ambientEnabled) {
+        var pal = resonancePalette(phase);
+        var phaseStr = phase.toFixed(3);
+        targets.forEach(function (node) {
+          node.style.setProperty("--resonance-phase", phaseStr);
+          node.style.setProperty("--resonance-accent", pal.hex);
+          node.style.setProperty("--resonance-edge", pal.edge);
+          node.style.setProperty("--resonance-glow", pal.glow);
+          node.style.setProperty("--resonance-bar", pal.bar);
+        });
+        if (resonanceReadout && resonanceLabel) {
+          if (phase < 0.3) {
+            resonanceReadout.setAttribute("data-resonance-stage", "slate");
+            resonanceLabel.textContent = "432 Hz · Compliance Grid";
+          } else if (phase < 0.7) {
+            resonanceReadout.setAttribute("data-resonance-stage", "copper");
+            resonanceLabel.textContent = "158th Leaf · Copper Anomaly";
+          } else {
+            resonanceReadout.setAttribute("data-resonance-stage", "indigo");
+            resonanceLabel.textContent = "528 Hz · Serpent’s Coil";
+          }
+        }
+      } else {
+        targets.forEach(function (node) {
+          node.style.setProperty("--resonance-phase", "0");
+          node.style.removeProperty("--resonance-accent");
+          node.style.removeProperty("--resonance-edge");
+          node.style.removeProperty("--resonance-glow");
+          node.style.removeProperty("--resonance-bar");
+        });
+        if (resonanceReadout && resonanceLabel) {
+          resonanceReadout.setAttribute("data-resonance-stage", "slate");
+          resonanceLabel.textContent = "Static mode";
+        }
+      }
+
+      if (depthCallout) {
+        var waitlistVisible = false;
+        if (waitlistSection) {
+          var wRect = waitlistSection.getBoundingClientRect();
+          var vhNow = window.innerHeight || document.documentElement.clientHeight || 1;
+          waitlistVisible = wRect.top < vhNow * 0.85 && wRect.bottom > 80;
+        }
+        var shouldShow = depthReached && !depthDismissed && !waitlistVisible;
+        if (shouldShow) {
+          depthCallout.removeAttribute("hidden");
+        } else {
+          depthCallout.setAttribute("hidden", "");
+        }
+      }
+    };
+
+    var scheduleDiegeticUpdate = function () {
+      if (!resonanceRaf) resonanceRaf = window.requestAnimationFrame(updateDiegeticState);
+    };
+
+    syncResonanceNow = updateDiegeticState;
+
+    if (depthCallout) {
+      var dismissBtn = depthCallout.querySelector("[data-depth-dismiss]");
+      var ctaLink = depthCallout.querySelector("[data-depth-cta]");
+      if (dismissBtn) {
+        dismissBtn.addEventListener("click", function () {
+          depthDismissed = true;
+          markDepthCalloutDismissed();
+          depthCallout.setAttribute("hidden", "");
+          announceSr("Waitlist notice dismissed.");
+        });
+      }
+      if (ctaLink) {
+        ctaLink.addEventListener("click", function () {
+          depthDismissed = true;
+          markDepthCalloutDismissed();
+          depthCallout.setAttribute("hidden", "");
+          var emailInput = document.getElementById("waitlist-email");
+          if (emailInput) {
+            window.setTimeout(function () {
+              safeFocus(emailInput);
+            }, 350);
+          }
+        });
+      }
+    }
+
+    window.addEventListener("scroll", scheduleDiegeticUpdate, { passive: true });
+    window.addEventListener("resize", scheduleDiegeticUpdate, { passive: true });
+    window.addEventListener("gw:reader-layout", scheduleDiegeticUpdate);
+    updateDiegeticState();
+  }
+
+  // ---- 5. Accessible Inline Dossier Slide-Over Lens (Safe DOM APIs only) ----
+  var loreDrawer = document.querySelector("[data-lore-drawer]");
+  var loreTriggers = [].slice.call(document.querySelectorAll(".lore-trigger[data-lore-id]"));
+
+  if (loreDrawer && loreTriggers.length) {
+    var loreCloseBtn = loreDrawer.querySelector("[data-lore-close]");
+    var loreFreqEl = loreDrawer.querySelector("[data-lore-freq]");
+    var loreCatEl = loreDrawer.querySelector("[data-lore-category]");
+    var loreMediaEl = loreDrawer.querySelector("[data-lore-media]");
+    var loreTitleEl = loreDrawer.querySelector("[data-lore-title]");
+    var loreSummaryEl = loreDrawer.querySelector("[data-lore-summary]");
+    var loreFactsEl = loreDrawer.querySelector("[data-lore-facts]");
+    var loreLinkEl = loreDrawer.querySelector("[data-lore-link]");
+    var lastLoreTrigger = null;
+    var loreDataPromise = null;
+
+    function loadLoreSnippets() {
+      if (loreDataPromise) return loreDataPromise;
+      loreDataPromise = fetch("/data/dossier-snippets.json", { cache: "default" })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.json();
+        })
+        .catch(function (err) {
+          loreDataPromise = null;
+          throw err;
+        });
+      return loreDataPromise;
+    }
+
+    function clearNode(node) {
+      if (!node) return;
+      while (node.firstChild) {
+        node.removeChild(node.firstChild);
+      }
+    }
+
+    function safeDossierHref(rawHref) {
+      if (typeof rawHref === "string" && /^\/dossier\.html(?:#[a-z0-9-]+)?$/i.test(rawHref)) {
+        return rawHref;
+      }
+      return "/dossier.html";
+    }
+
+    function safePortraitPath(rawSrc) {
+      if (typeof rawSrc === "string" && /^\/assets\/img\/[a-z0-9._-]+\.(?:webp|png|jpe?g)$/i.test(rawSrc)) {
+        return rawSrc;
+      }
+      return "";
+    }
+
+    function renderLoreCard(entity) {
+      var accent = entity.accent === "slate" || entity.accent === "indigo" ? entity.accent : "copper";
+      loreDrawer.setAttribute("data-lore-accent", accent);
+      if (loreFreqEl) loreFreqEl.textContent = entity.frequency || "Canon v7.1";
+      if (loreCatEl) loreCatEl.textContent = entity.category || "Chapter 1 Dossier";
+      if (loreTitleEl) loreTitleEl.textContent = entity.name || "Field Dossier";
+      if (loreSummaryEl) loreSummaryEl.textContent = entity.summary || "";
+
+      if (loreMediaEl) {
+        clearNode(loreMediaEl);
+        var imgSrc = safePortraitPath(entity.portrait);
+        if (imgSrc) {
+          var img = document.createElement("img");
+          img.setAttribute("src", imgSrc);
+          img.setAttribute("alt", entity.portrait_alt || (entity.name + " — concept art, Made with AI"));
+          img.setAttribute("width", "400");
+          img.setAttribute("height", "250");
+          img.setAttribute("loading", "lazy");
+          loreMediaEl.appendChild(img);
+
+          var pill = document.createElement("span");
+          pill.className = "ai-pill";
+          pill.textContent = entity.ai_label || "Made with AI";
+          loreMediaEl.appendChild(pill);
+          loreMediaEl.removeAttribute("hidden");
+        } else {
+          loreMediaEl.setAttribute("hidden", "");
+        }
+      }
+
+      if (loreFactsEl) {
+        clearNode(loreFactsEl);
+        var facts = Array.isArray(entity.facts) ? entity.facts : [];
+        facts.forEach(function (item) {
+          if (!item || !item.label || !item.value) return;
+          var row = document.createElement("div");
+          row.className = "lore-fact-row";
+          var dt = document.createElement("dt");
+          dt.textContent = String(item.label);
+          var dd = document.createElement("dd");
+          dd.textContent = String(item.value);
+          row.appendChild(dt);
+          row.appendChild(dd);
+          loreFactsEl.appendChild(row);
+        });
+      }
+
+      if (loreLinkEl) {
+        loreLinkEl.setAttribute("href", safeDossierHref(entity.dossier_href));
+        loreLinkEl.textContent = "Full dossier: " + (entity.name || "View all") + " \u2192";
+      }
+    }
+
+    function renderLoreFallback(labelText) {
+      loreDrawer.setAttribute("data-lore-accent", "slate");
+      if (loreFreqEl) loreFreqEl.textContent = "Canon v7.1";
+      if (loreCatEl) loreCatEl.textContent = "Offline Dossier Reference";
+      if (loreTitleEl) loreTitleEl.textContent = labelText || "Field Dossier";
+      if (loreSummaryEl) {
+        loreSummaryEl.textContent = "Inline dossier data could not be loaded right now. Open the full Character & World Dossier page below.";
+      }
+      if (loreMediaEl) {
+        clearNode(loreMediaEl);
+        loreMediaEl.setAttribute("hidden", "");
+      }
+      if (loreFactsEl) clearNode(loreFactsEl);
+      if (loreLinkEl) {
+        loreLinkEl.setAttribute("href", "/dossier.html");
+        loreLinkEl.textContent = "Open full dossier \u2192";
+      }
+    }
+
+    function closeLoreDrawer(returnFocus) {
+      if (loreDrawer.hasAttribute("hidden")) return;
+      loreDrawer.setAttribute("hidden", "");
+      loreTriggers.forEach(function (btn) {
+        btn.setAttribute("aria-expanded", "false");
+      });
+      if (returnFocus && lastLoreTrigger) {
+        safeFocus(lastLoreTrigger);
+      }
+    }
+
+    function openLoreDrawer(loreId, triggerBtn) {
+      lastLoreTrigger = triggerBtn;
+      loreTriggers.forEach(function (btn) {
+        btn.setAttribute("aria-expanded", btn === triggerBtn ? "true" : "false");
+      });
+      var fallbackName = triggerBtn ? triggerBtn.textContent.replace(/\s+/g, " ").trim() : "Field Dossier";
+      loadLoreSnippets()
+        .then(function (data) {
+          var entity = data && data.entities && data.entities[loreId];
+          if (entity) {
+            renderLoreCard(entity);
+            announceSr("Opened dossier card for " + entity.name + ". Press Escape to close.");
+          } else {
+            renderLoreFallback(fallbackName);
+          }
+          loreDrawer.removeAttribute("hidden");
+          safeFocus(loreCloseBtn || loreTitleEl);
+        })
+        .catch(function () {
+          renderLoreFallback(fallbackName);
+          loreDrawer.removeAttribute("hidden");
+          safeFocus(loreCloseBtn || loreTitleEl);
+        });
+    }
+
+    loreTriggers.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var loreId = btn.getAttribute("data-lore-id");
+        if (!loreId) return;
+        var isSameOpen = !loreDrawer.hasAttribute("hidden") && lastLoreTrigger === btn;
+        if (isSameOpen) {
+          closeLoreDrawer(true);
+          return;
+        }
+        openLoreDrawer(loreId, btn);
+      });
+    });
+
+    if (loreCloseBtn) {
+      loreCloseBtn.addEventListener("click", function () {
+        closeLoreDrawer(true);
+      });
+    }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !loreDrawer.hasAttribute("hidden")) {
+        e.preventDefault();
+        closeLoreDrawer(true);
+      }
+    });
+
+    document.addEventListener("click", function (e) {
+      if (loreDrawer.hasAttribute("hidden")) return;
+      if (loreDrawer.contains(e.target)) return;
+      if (e.target && typeof e.target.closest === "function" && e.target.closest(".lore-trigger")) return;
+      closeLoreDrawer(false);
+    });
+  }
+
+  // ---- 6. Zero-Server HTML5 Canvas Quote-Card Studio (1080x1350 Dark-Obsidian PNG) ----
+  function wrapCanvasLines(ctx, text, maxWidth) {
+    var words = text.split(/\s+/).filter(Boolean);
+    var lines = [];
+    var current = "";
+    for (var i = 0; i < words.length; i++) {
+      var word = words[i];
+      var candidate = current ? current + " " + word : word;
+      if (ctx.measureText(candidate).width <= maxWidth || !current) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  function renderQuoteCardCanvas(quoteText, citeText) {
+    var WIDTH = 1080;
+    var HEIGHT = 1350;
+    var canvas = document.createElement("canvas");
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    var SERIF_STACK = '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif';
+    var SANS_STACK = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    var MONO_STACK = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
+    // 1. Dark-obsidian base + restrained copper-gold & 528 Hz indigo atmospheric washes
+    ctx.fillStyle = "#0a0b0e";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    var copperGlow = ctx.createRadialGradient(WIDTH * 0.86, HEIGHT * 0.14, 24, WIDTH * 0.86, HEIGHT * 0.14, 560);
+    copperGlow.addColorStop(0, "rgba(184, 115, 51, 0.22)");
+    copperGlow.addColorStop(0.55, "rgba(184, 115, 51, 0.06)");
+    copperGlow.addColorStop(1, "rgba(10, 11, 14, 0)");
+    ctx.fillStyle = copperGlow;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    var indigoGlow = ctx.createRadialGradient(WIDTH * 0.16, HEIGHT * 0.84, 30, WIDTH * 0.16, HEIGHT * 0.84, 620);
+    indigoGlow.addColorStop(0, "rgba(75, 0, 130, 0.28)");
+    indigoGlow.addColorStop(0.55, "rgba(75, 0, 130, 0.09)");
+    indigoGlow.addColorStop(1, "rgba(10, 11, 14, 0)");
+    ctx.fillStyle = indigoGlow;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    // 2. Crisp hairline editorial frame
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(48, 48, WIDTH - 96, HEIGHT - 96);
+
+    // 3. Top resonance accent strip & chapter kicker
+    var topBar = ctx.createLinearGradient(96, 108, 320, 108);
+    topBar.addColorStop(0, "#708090");
+    topBar.addColorStop(0.55, "#b87333");
+    topBar.addColorStop(1, "#e5a93c");
+    ctx.fillStyle = topBar;
+    ctx.fillRect(96, 104, 156, 6);
+
+    ctx.fillStyle = "#e5a93c";
+    ctx.font = "700 22px " + MONO_STACK;
+    ctx.textBaseline = "top";
+    ctx.fillText("THE NEURAL WARS  ·  CHAPTER 1: THRESHOLD", 96, 132);
+
+    ctx.fillStyle = "rgba(240, 240, 245, 0.62)";
+    ctx.font = "600 20px " + MONO_STACK;
+    ctx.textAlign = "right";
+    ctx.fillText("432 Hz \u2192 528 Hz", WIDTH - 96, 134);
+    ctx.textAlign = "left";
+
+    // 4. Dynamic typography layout for verbatim v7.1 quote
+    var cleanQuote = quoteText.replace(/\s+/g, " ").trim();
+    var fontSize = cleanQuote.length <= 72 ? 60 : cleanQuote.length <= 125 ? 52 : 46;
+    var lineHeight = Math.round(fontSize * 1.42);
+    var quoteX = 142;
+    var maxQuoteW = WIDTH - quoteX - 104;
+
+    ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
+    var lines = wrapCanvasLines(ctx, cleanQuote, maxQuoteW);
+    var textBlockH = lines.length * lineHeight;
+    var citeBlockH = citeText ? 68 : 0;
+    var zoneTop = 260;
+    var zoneBottom = 1040;
+    var startY = Math.max(zoneTop, Math.round(zoneTop + (zoneBottom - zoneTop - (textBlockH + citeBlockH)) / 2));
+
+    // Decorative oversized opening quote mark
+    ctx.fillStyle = "rgba(184, 115, 51, 0.24)";
+    ctx.font = "700 160px " + SERIF_STACK;
+    ctx.fillText("\u201C", 88, Math.max(192, startY - 118));
+
+    // Vertical copper-gold accent bar aligned to quote block
+    var barH = textBlockH + (citeText ? 54 : 0);
+    var sideBar = ctx.createLinearGradient(96, startY, 96, startY + barH);
+    sideBar.addColorStop(0, "#e5a93c");
+    sideBar.addColorStop(0.65, "#b87333");
+    sideBar.addColorStop(1, "#4b0082");
+    ctx.fillStyle = sideBar;
+    ctx.fillRect(96, startY + 6, 8, Math.max(96, barH - 8));
+
+    // Wrapped verbatim quote lines
+    ctx.fillStyle = "#f4f4f6";
+    ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
+    for (var i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], quoteX, startY + i * lineHeight);
+    }
+
+    // Speaker / chapter cite line
+    if (citeText) {
+      ctx.fillStyle = "rgba(240, 240, 245, 0.78)";
+      ctx.font = "italic 500 28px " + SERIF_STACK;
+      ctx.fillText("\u2014 " + citeText, quoteX, startY + textBlockH + 26);
+    }
+
+    // 5. Bottom editorial divider, book attribution & goalworld.fun/reader watermark
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.fillRect(96, 1120, WIDTH - 192, 1);
+
+    ctx.fillStyle = "#f4f4f6";
+    ctx.font = "700 30px " + SANS_STACK;
+    ctx.fillText("Fractured Code \u00b7 Nico Pez \u00b7 2027", 96, 1158);
+
+    ctx.fillStyle = "rgba(240, 240, 245, 0.68)";
+    ctx.font = "500 22px " + SANS_STACK;
+    ctx.fillText("15 Chapters + Epilogue  \u00b7  Neo-Citania, 2148", 96, 1204);
+
+    ctx.fillStyle = "#e5a93c";
+    ctx.font = "700 24px " + MONO_STACK;
+    ctx.textAlign = "right";
+    ctx.fillText("goalworld.fun/reader", WIDTH - 96, 1178);
+    ctx.textAlign = "left";
+
+    return canvas;
+  }
+
+  function makeQuoteSlug(citeText, idx) {
+    var base = (citeText || "quote-" + (idx + 1))
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 32);
+    return "fractured-code-" + (base || "quote-" + (idx + 1)) + ".png";
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", filename);
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1500);
+  }
+
+  function bindQuoteCardExport(card, btn, idx) {
+    if (!btn || btn.getAttribute("data-export-bound") === "true") return;
+    btn.setAttribute("data-export-bound", "true");
+    var resetTimer = 0;
+
+    btn.addEventListener("click", function () {
+      var qEl = card.querySelector("blockquote");
+      var cEl = card.querySelector("cite");
+      var quoteText = qEl ? qEl.textContent.replace(/\s+/g, " ").trim() : "";
+      var citeText = cEl ? cEl.textContent.replace(/\s+/g, " ").trim() : "";
+      if (!quoteText) return;
+
+      var canvas = renderQuoteCardCanvas(quoteText, citeText);
+      if (!canvas) {
+        showToast("Could not initialize quote card canvas in this browser.");
+        return;
+      }
+
+      var filename = makeQuoteSlug(citeText, idx);
+      var markDone = function () {
+        btn.setAttribute("data-exported", "true");
+        var lbl = btn.querySelector("[data-export-label]");
+        if (lbl) lbl.textContent = "Card saved";
+        else btn.textContent = "Card saved";
+        showToast("Saved 1080\u00d71350 quote card PNG.");
+        if (resetTimer) window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(function () {
+          btn.removeAttribute("data-exported");
+          if (lbl) lbl.textContent = "Save image card";
+          else btn.textContent = "Save image card";
+        }, 2000);
+      };
+
+      if (typeof canvas.toBlob === "function") {
+        canvas.toBlob(function (blob) {
+          if (!blob) {
+            showToast("Could not export PNG quote card.");
+            return;
+          }
+          triggerBlobDownload(blob, filename);
+          markDone();
+        }, "image/png");
+      } else {
+        try {
+          var dataUrl = canvas.toDataURL("image/png");
+          var a = document.createElement("a");
+          a.setAttribute("href", dataUrl);
+          a.setAttribute("download", filename);
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          markDone();
+        } catch (_) {
+          showToast("Could not export PNG quote card.");
+        }
+      }
+    });
+  }
+
+  var quoteCards = [].slice.call(document.querySelectorAll("[data-quote-card]"));
+  quoteCards.forEach(function (card, idx) {
+    var exportBtn = card.querySelector("[data-quote-card-export]");
+    if (!exportBtn) {
+      var foot = card.querySelector(".quote-card-foot");
+      if (!foot) return;
+      var actions = foot.querySelector(".quote-card-actions");
+      if (!actions) {
+        actions = document.createElement("div");
+        actions.className = "quote-card-actions";
+        var copyBtn = foot.querySelector("[data-copy-quote]");
+        if (copyBtn) {
+          foot.replaceChild(actions, copyBtn);
+          actions.appendChild(copyBtn);
+        } else {
+          foot.appendChild(actions);
+        }
+      }
+      exportBtn = document.createElement("button");
+      exportBtn.type = "button";
+      exportBtn.className = "copy-btn quote-export-btn";
+      exportBtn.setAttribute("data-quote-card-export", "");
+      exportBtn.setAttribute("aria-label", "Save image card (1080x1350 PNG)");
+      var span = document.createElement("span");
+      span.setAttribute("data-export-label", "");
+      span.textContent = "Save image card";
+      exportBtn.appendChild(span);
+      actions.appendChild(exportBtn);
+    }
+    bindQuoteCardExport(card, exportBtn, idx);
   });
 })();
