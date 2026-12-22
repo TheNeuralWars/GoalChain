@@ -1624,7 +1624,12 @@ def validate_banned_strings(
 # Target 5: goalworld_site/dist/ Literary Surfaces & Brand Boundary Gate
 # ---------------------------------------------------------------------------
 
-DEFAULT_ES_LITERARY_SURFACES: tuple[str, ...] = ("es/book.html", "es/book/index.html")
+DEFAULT_ES_BOOK_SURFACES: tuple[str, ...] = ("es/book.html", "es/book/index.html")
+DEFAULT_ES_UNIVERSE_SURFACES: tuple[str, ...] = ("es/universe.html", "es/universe/index.html")
+DEFAULT_ES_LITERARY_SURFACES: tuple[str, ...] = (
+    *DEFAULT_ES_BOOK_SURFACES,
+    *DEFAULT_ES_UNIVERSE_SURFACES,
+)
 
 ES_CHAPTER_REQUIRED_RE = re.compile(
     r"\b15\s+cap[ií]tulos\s*\+\s*ep[ií]logo\b|\bquince\s+cap[ií]tulos\s+y\s+un\s+ep[ií]logo\b",
@@ -1706,7 +1711,7 @@ def _scan_literary_html_surface(
     *,
     raw_html: str,
     rel_path: str,
-    surface_kind: str,  # "book" | "es_book" | "universe" | "extra"
+    surface_kind: str,  # "book" | "es_book" | "universe" | "es_universe" | "extra"
     ruleset: CompiledCanonRuleset,
     ucanon_expected: Mapping[str, Any] | None,
 ) -> tuple[list[Finding], dict[str, Any]]:
@@ -1755,7 +1760,7 @@ def _scan_literary_html_surface(
         *ruleset.store_rules,
         *ruleset.claim_rules,
     ]
-    if surface_kind == "universe":
+    if surface_kind in ("universe", "es_universe"):
         drift_rules.extend(ruleset.universe_spoiler_rules)
 
     findings.extend(
@@ -1789,20 +1794,21 @@ def _scan_literary_html_surface(
         )
     )
 
-    # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book, es_book & universe)
+    # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book, es_book, universe & es_universe)
     info: dict[str, Any] = {
         "has_launch_price": canon["pricing"]["launch_week_display"] in vis,
         "has_regular_price": canon["pricing"]["regular_display"] in vis,
         "kit_form_verified": False,
     }
-    if surface_kind in ("book", "es_book", "universe"):
-        if surface_kind == "es_book":
+    if surface_kind in ("book", "es_book", "universe", "es_universe"):
+        if surface_kind in ("es_book", "es_universe"):
             if inspector.html_lang != "es":
+                lang_code = "es-book-html-lang-missing" if surface_kind == "es_book" else "es-universe-html-lang-missing"
                 findings.append(
                     Finding(
                         "dist_literary_surfaces",
                         "error",
-                        "es-book-html-lang-missing",
+                        lang_code,
                         rel_path,
                         f'Spanish literary surface must declare <html lang="es"> (got {inspector.html_lang!r})',
                     )
@@ -1816,13 +1822,14 @@ def _scan_literary_html_surface(
                     Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical Spanish relationship: Kora Vega as Mileo's pareja")
                 )
             if not info["has_launch_price"] or not info["has_regular_price"]:
+                surface_label = "Spanish book" if surface_kind == "es_book" else "Spanish universe"
                 findings.append(
                     Finding(
                         "dist_literary_surfaces",
                         "error",
                         "canon-pricing-missing",
                         rel_path,
-                        f"Spanish book surface missing canonical pricing ({canon['pricing']['launch_week_display']} / {canon['pricing']['regular_display']})",
+                        f"{surface_label} surface missing canonical pricing ({canon['pricing']['launch_week_display']} / {canon['pricing']['regular_display']})",
                     )
                 )
         else:
@@ -2028,6 +2035,7 @@ def validate_dist_literary_surfaces(
     canonical_bytes: dict[str, bytes] = {}
     scanned_count = 0
     es_book_scanned = False
+    es_universe_scanned = False
     kit_verified = False
     has_launch_price = False
     has_regular_price = False
@@ -2091,9 +2099,12 @@ def validate_dist_literary_surfaces(
         else:
             canonical_bytes[rel_in_dist] = raw_bytes
         raw_html = raw_bytes.decode("utf-8", errors="replace")
-        if rel_in_dist in DEFAULT_ES_LITERARY_SURFACES:
+        if rel_in_dist in DEFAULT_ES_BOOK_SURFACES:
             kind = "es_book"
             es_book_scanned = True
+        elif rel_in_dist in DEFAULT_ES_UNIVERSE_SURFACES:
+            kind = "es_universe"
+            es_universe_scanned = True
         elif rel_in_dist.startswith("book"):
             kind = "book"
         elif rel_in_dist.startswith("universe"):
@@ -2122,6 +2133,8 @@ def validate_dist_literary_surfaces(
             if is_mirror
             else "dist_literary_es_book"
             if kind == "es_book"
+            else "dist_literary_es_universe"
+            if kind == "es_universe"
             else "dist_literary_optional"
         )
         digests.append(
@@ -2179,6 +2192,7 @@ def validate_dist_literary_surfaces(
     metrics = {
         "surfaces_scanned": scanned_count,
         "es_book_scanned": es_book_scanned,
+        "es_universe_scanned": es_universe_scanned,
         "kit_10366763_verified": kit_verified,
         "pricing_pair_verified": has_launch_price and has_regular_price,
         "press_kit_zip_scanned": zip_digest is not None,

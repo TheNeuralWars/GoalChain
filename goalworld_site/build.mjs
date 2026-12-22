@@ -34,7 +34,7 @@ const ORIGIN = "https://goalworld.fun";
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
 
 const NAV_KEYS = ["BOOK", "UNIVERSE", "READER", "DOSSIER", "CINEMA", "STUDIO", "LIVE", "ROADMAP", "ABOUT", "FAQ", "PRESS", "COLLECT"];
-const LITERARY_SLUGS = new Set(["book", "es/book", "universe", "reader", "dossier", "press"]);
+const LITERARY_SLUGS = new Set(["book", "es/book", "universe", "es/universe", "reader", "dossier", "press"]);
 
 function parsePage(file) {
   const raw = readFileSync(file, "utf8");
@@ -68,7 +68,7 @@ function loadLiveRenderer() {
   return mod.exports;
 }
 
-const LITERARY_PULSE_SLUGS = new Set(["book", "es/book", "universe", "press", "reader", "dossier", "cinema"]);
+const LITERARY_PULSE_SLUGS = new Set(["book", "es/book", "universe", "es/universe", "press", "reader", "dossier", "cinema"]);
 
 function prerenderLive(body, feed, R, slug = "") {
   let out = body.replace(/<span data-live-updated[^>]*>[^<]*<\/span>/g, `<span data-live-updated>${R.esc(feed.updated || "")}</span>`);
@@ -333,6 +333,27 @@ function buildJsonLd(slug, canonical, meta, body) {
       description: meta.description,
     });
   }
+  if (slug === "es/universe") {
+    graph.push({
+      "@type": "CollectionPage",
+      "@id": `${canonical}#collection`,
+      url: canonical,
+      name: "Universo: Las Guerras Neuronales · Atlas Canónico v7.1",
+      description: meta.description,
+      inLanguage: "es",
+      isPartOf: { "@id": SITE_ID },
+      about: {
+        "@type": "BookSeries",
+        "@id": `${canonical}#series`,
+        url: canonical,
+        name: "Las Guerras Neuronales",
+        author: { "@type": "Person", name: "Nico Pez", url: "https://x.com/nicopez" },
+        publisher: { "@id": ORG_ID },
+        inLanguage: "es",
+        genre: ["Ciencia Ficción", "Biopunk", "Techno-Thriller"],
+      },
+    });
+  }
   // Escape HTML/script-breaking characters so the payload can never terminate <script> early.
   return safeJsonForScript({ "@context": "https://schema.org", "@graph": graph });
 }
@@ -379,6 +400,9 @@ function build() {
     } else if (slug === "universe") {
       stickyCta =
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
+    } else if (slug === "es/universe") {
+      stickyCta =
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/es/book.html#waitlist">Lista de espera 2027</a><a class="btn btn-secondary" href="/es/book.html">Libro 1 (ES)</a></div>';
     } else if (slug === "reader") {
       stickyCta =
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#reader-text">Read Ch. 1</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
@@ -392,6 +416,8 @@ function build() {
     const ogImageAlt =
       slug === "universe"
         ? "The Neural Wars Universe Atlas &amp; Timeline — GoalWorld Story &amp; Cinema Studio."
+        : slug === "es/universe"
+        ? "Universo: Las Guerras Neuronales — Atlas Canónico v7.1 y Cronología — GoalWorld Story &amp; Cinema Studio."
         : slug === "es/book"
         ? "Las Guerras Neuronales: Código Fracturado por Nico Pez — GoalWorld Story &amp; Cinema Studio."
         : isLiterary
@@ -400,6 +426,8 @@ function build() {
     const hreflangLinks =
       slug === "book" || slug === "es/book"
         ? `\n    <link rel="alternate" hreflang="en" href="${ORIGIN}/book.html" />\n    <link rel="alternate" hreflang="es" href="${ORIGIN}/es/book.html" />\n    <link rel="alternate" hreflang="x-default" href="${ORIGIN}/book.html" />`
+        : slug === "universe" || slug === "es/universe"
+        ? `\n    <link rel="alternate" hreflang="en" href="${ORIGIN}/universe.html" />\n    <link rel="alternate" hreflang="es" href="${ORIGIN}/es/universe.html" />\n    <link rel="alternate" hreflang="x-default" href="${ORIGIN}/universe.html" />`
         : "";
     const extraHeadLinks = isLiterary
       ? ""
@@ -549,6 +577,21 @@ function build() {
       }
       if (!/rel="alternate"\s+hreflang="es"/.test(html) || !/rel="alternate"\s+hreflang="en"/.test(html)) {
         throw new Error(`es/book.html missing bidirectional hreflang links`);
+      }
+    }
+    if (f === "es/universe.html") {
+      if (!/<html\s+lang="es"/.test(html)) throw new Error(`es/universe.html missing <html lang="es">`);
+      const collNode = graph.find((n) => n["@type"] === "CollectionPage");
+      if (!collNode || collNode.inLanguage !== "es") {
+        throw new Error(`es/universe.html missing CollectionPage JSON-LD node with inLanguage="es"`);
+      }
+      if (!/rel="alternate"\s+hreflang="es"/.test(html) || !/rel="alternate"\s+hreflang="en"/.test(html)) {
+        throw new Error(`es/universe.html missing bidirectional hreflang links`);
+      }
+    }
+    if (f === "universe.html") {
+      if (!/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html)) {
+        throw new Error(`universe.html missing hreflang="es" link to /es/universe.html`);
       }
     }
     if (f === "index.html") {
