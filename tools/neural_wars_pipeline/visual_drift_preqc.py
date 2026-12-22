@@ -97,6 +97,7 @@ MAX_SUBPROCESS_TIMEOUT_S = 120.0
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 # Aspect-ratio targets & tolerances
 ASPECT_TARGETS: tuple[tuple[str, float, float], ...] = (
@@ -172,7 +173,14 @@ CANON_CHAPTER_METADATA: tuple[tuple[int, str, str], ...] = (
 
 # Kora Vega relation drift detection (Canon v7.1: partner, NEVER sister/sibling)
 _ZERO_WIDTH_RE = re.compile(
-    r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f]"
+    r"[\u00ad\u034f\u061c\u115f\u1160\u180b-\u180e\u200b-\u200f\u202a-\u202e"
+    r"\u2060-\u206f\u2800\u3164\ufeff\ufe00-\ufe0f\uffa0]"
+)
+_BIDI_CONTROL_RE = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_MADE_WITH_AI_NEGATION_RE = re.compile(
+    r"(?:^|[\s(\[;,:./\-])(?:not|never|no|without|zero|non-?)\s+"
+    r"(?:actually\s+|really\s+|entirely\s+|wholly\s+)?$",
+    re.IGNORECASE,
 )
 _UNICODE_DASHES_RE = re.compile(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
 _UNICODE_SPACES_RE = re.compile(
@@ -183,16 +191,23 @@ _HOMOGLYPH_TRANS = str.maketrans({
     "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
     "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
     "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J", "\u04ae": "Y",
-    "\u04c0": "I",
+    "\u04ba": "H", "\u04c0": "I", "\u0474": "V", "\u04e8": "O", "\u0500": "D",
+    "\u051c": "W",
     "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
     "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0456": "i",
-    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04cf": "l", "\u0501": "d",
+    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04bb": "h", "\u04cf": "l",
+    "\u0475": "v", "\u04e9": "o", "\u0501": "d", "\u051b": "q", "\u051d": "w",
     # Greek Latin-confusables
     "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
     "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
-    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u037f": "J",
+    "\u03f9": "C",
     "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
     "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+    "\u03f0": "k", "\u03f1": "p", "\u03f2": "c", "\u03f3": "j", "\u03f5": "e",
+    # Latin non-NFD confusables
+    "\u0131": "i", "\u0237": "j", "\u0142": "l", "\u0141": "L",
+    "\u00f8": "o", "\u00d8": "O", "\u0111": "d", "\u0110": "D", "\u00df": "ss",
 })
 _SISTER_TERM_CANON_RE = re.compile(
     r"\b(?:sisters?|siblings?|stepsister|step-sister|half-sister|"
@@ -242,31 +257,56 @@ def normalize_canon_text(text: str) -> str:
 
 
 def fold_canon_confusables(text: str) -> str:
-    """Fold zero-width/Cf chars, NFKC fullwidth, dashes/spaces, smart quotes, accents, and homoglyphs."""
+    """Fold zero-width/Cf/control/filler chars, NFKC fullwidth, dashes/spaces, smart quotes, accents, and homoglyphs."""
     if not text:
         return ""
     s = _ZERO_WIDTH_RE.sub("", str(text))
-    s = "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
+    s = "".join(
+        ch for ch in s
+        if unicodedata.category(ch) != "Cf"
+        and not (unicodedata.category(ch) == "Cc" and ch not in ("\n", "\r", "\t"))
+    )
     s = unicodedata.normalize("NFKC", s)
     s = _UNICODE_DASHES_RE.sub("-", s)
     s = _UNICODE_SPACES_RE.sub(" ", s)
     s = s.replace("\u2018", "'").replace("\u2019", "'").replace("\u02bc", "'").replace("\u2032", "'")
     s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2033", '"')
     s = unicodedata.normalize("NFD", s)
-    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn" and unicodedata.category(ch) != "Cf")
+    s = "".join(
+        ch for ch in s
+        if unicodedata.category(ch) not in ("Mn", "Cf")
+        and not (unicodedata.category(ch) == "Cc" and ch not in ("\n", "\r", "\t"))
+    )
     s = s.translate(_HOMOGLYPH_TRANS)
     return s
 
 
 def has_genuine_made_with_ai_disclosure(text: Any) -> bool:
-    """Return True only for genuine Latin ASCII 'Made with AI' text (blocks homoglyph/ZWSP spoofing)."""
+    """Return True only for genuine Latin ASCII 'Made with AI' text (blocks homoglyph/ZWSP/BiDi spoofing & negation)."""
     if not isinstance(text, str) or not text.strip():
+        return False
+    # Reject BiDi override/isolate controls that can visually reorder or disguise disclosure text
+    if _BIDI_CONTROL_RE.search(text):
         return False
     nfc = unicodedata.normalize("NFC", text)
     # Normalize standard horizontal/Unicode spaces only; preserve zero-width chars & non-Latin scripts
     # so spoofed strings like 'M\u200bade with AI' or Cyrillic 'M\u0430de with \u0410I' FAIL closed.
     spaced = _UNICODE_SPACES_RE.sub(" ", nfc)
-    return bool(_GENUINE_MADE_WITH_AI_RE.search(spaced))
+    for m in _GENUINE_MADE_WITH_AI_RE.finditer(spaced):
+        # Reject combining marks or invisible format/filler chars attached directly to the match
+        if m.end() < len(spaced):
+            nxt = spaced[m.end()]
+            if unicodedata.category(nxt) in ("Mn", "Mc", "Me", "Cf") or _ZERO_WIDTH_RE.match(nxt):
+                continue
+        if m.start() > 0:
+            prv = spaced[m.start() - 1]
+            if unicodedata.category(prv) in ("Mn", "Mc", "Me", "Cf") or _ZERO_WIDTH_RE.match(prv):
+                continue
+        pre_folded = fold_canon_confusables(spaced[max(0, m.start() - 32) : m.start()])
+        if _MADE_WITH_AI_NEGATION_RE.search(pre_folded):
+            continue
+        return True
+    return False
 
 
 def _reject_non_finite_json(token: str) -> Any:
@@ -295,8 +335,8 @@ def _find_non_finite_paths(obj: Any, path: str = "$") -> list[str]:
     if isinstance(obj, float) and not math.isfinite(obj):
         bad.append(path)
     elif isinstance(obj, Mapping):
-        for k, v in obj.items():
-            bad.extend(_find_non_finite_paths(v, f"{path}.{k}"))
+        for k in sorted(obj.keys(), key=lambda x: str(x)):
+            bad.extend(_find_non_finite_paths(obj[k], f"{path}.{k}"))
     elif isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):
         for idx, item in enumerate(obj):
             bad.extend(_find_non_finite_paths(item, f"{path}[{idx}]"))
@@ -589,7 +629,7 @@ def _atomic_write_text(dest: Path, content: str, *, label: str = "output") -> No
     tmp_name: str | None = None
     try:
         try:
-            existing_fd = os.open(dest.name, os.O_RDONLY | _O_NOFOLLOW, dir_fd=dir_fd)
+            existing_fd = os.open(dest.name, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=dir_fd)
         except FileNotFoundError:
             pass
         except OSError as exc:

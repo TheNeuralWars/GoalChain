@@ -244,11 +244,13 @@ def _is_ignored(
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH_CHARS = frozenset({
-    "\u00ad", "\u034f", "\u061c", "\u180e",
+    "\u00ad", "\u034f", "\u061c", "\u115f", "\u1160",
+    "\u180b", "\u180c", "\u180d", "\u180e",
     "\u200b", "\u200c", "\u200d", "\u200e", "\u200f",
     "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
     "\u2060", "\u2061", "\u2062", "\u2063", "\u2064",
-    "\u2066", "\u2067", "\u2068", "\u2069", "\ufeff",
+    "\u2066", "\u2067", "\u2068", "\u2069",
+    "\u2800", "\u3164", "\ufeff", "\uffa0",
 })
 _UNICODE_DASHES = frozenset({
     "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
@@ -264,16 +266,23 @@ _HOMOGLYPH_MAP: dict[str, str] = {
     "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
     "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
     "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J", "\u04ae": "Y",
-    "\u04c0": "I",
+    "\u04ba": "H", "\u04c0": "I", "\u0474": "V", "\u04e8": "O", "\u0500": "D",
+    "\u051c": "W",
     "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
     "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0456": "i",
-    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04cf": "l", "\u0501": "d",
+    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04bb": "h", "\u04cf": "l",
+    "\u0475": "v", "\u04e9": "o", "\u0501": "d", "\u051b": "q", "\u051d": "w",
     # Greek Latin-confusables
     "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
     "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
-    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X", "\u037f": "J",
+    "\u03f9": "C",
     "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
     "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+    "\u03f0": "k", "\u03f1": "p", "\u03f2": "c", "\u03f3": "j", "\u03f5": "e",
+    # Latin non-NFD confusables
+    "\u0131": "i", "\u0237": "j", "\u0142": "l", "\u0141": "L",
+    "\u00f8": "o", "\u00d8": "O", "\u0111": "d", "\u0110": "D", "\u00df": "ss",
 }
 
 
@@ -281,9 +290,14 @@ def _is_invisible_format_char(ch: str) -> bool:
     if ch in _ZERO_WIDTH_CHARS:
         return True
     cp = ord(ch)
-    if 0xFE00 <= cp <= 0xFE0F:  # Variation selectors
+    if 0xFE00 <= cp <= 0xFE0F or 0xE0100 <= cp <= 0xE01EF:  # Variation selectors
         return True
-    return unicodedata.category(ch) == "Cf"
+    cat = unicodedata.category(ch)
+    if cat == "Cf":
+        return True
+    if cat == "Cc" and ch not in ("\n", "\r", "\t"):
+        return True
+    return False
 
 
 def _fold_accents_with_map(text: str) -> tuple[str, list[int]]:
@@ -340,8 +354,10 @@ def _fold_accents_with_map(text: str) -> tuple[str, list[int]]:
                 if unicodedata.category(dch) == "Mn" or _is_invisible_format_char(dch):
                     continue
                 hm = _HOMOGLYPH_MAP.get(dch)
-                folded_chars.append(hm if hm is not None else dch)
-                index_map.append(orig_idx)
+                mapped = hm if hm is not None else dch
+                for mch in mapped:
+                    folded_chars.append(mch)
+                    index_map.append(orig_idx)
     index_map.append(len(text))
     return "".join(folded_chars), index_map
 

@@ -246,5 +246,84 @@ class TestFestivalBundle(unittest.TestCase):
             self.assertEqual(ctx2.exception.exit_code, 1)
 
 
+    def test_peer_review_rejects_homoglyph_and_zwsp_canon_evasion(self) -> None:
+        """Peer-review regression: Cyrillic/Greek/Latin confusables + ZWSP/Hangul fillers cannot evade Canon/policy checks."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path, _, _ = _make_valid_workspace(root)
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            # Obfuscated "Kora is Mileo's sister" using Cyrillic/ZWSP/Latin confusables
+            data["synopsis"] = "Book 1 (2027). K\u043era Vega is Mile\u043e's s\u0131\u200Bster."
+            manifest_path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx:
+                fb.build_festival_bundle(manifest_path, asset_root=root)
+            self.assertEqual(ctx.exception.exit_code, 1)
+
+            # Obfuscated AI voice claim with Braille/Hangul filler
+            data["synopsis"] = "Book 1 (2027). Featuring A\u2800I v\u043e\u0131ce narration."
+            manifest_path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx2:
+                fb.build_festival_bundle(manifest_path, asset_root=root)
+            self.assertEqual(ctx2.exception.exit_code, 1)
+
+    def test_peer_review_rejects_bool_as_int_and_infinity_json(self) -> None:
+        """Peer-review regression: JSON Infinity/-Infinity and Python bool-as-int values fail closed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path, _, _ = _make_valid_workspace(root)
+            raw = manifest_path.read_text(encoding="utf-8").replace("-14.0", "Infinity")
+            manifest_path.write_text(raw, encoding="utf-8")
+            rc = preqc.main([
+                "festival-bundle",
+                "--manifest", str(manifest_path),
+                "--asset-root", str(root),
+            ])
+            self.assertEqual(rc, 2)
+
+            # Restore and inject bool where integer resolution/size is expected
+            manifest_path2, _, _ = _make_valid_workspace(root / "sub")
+            data = json.loads(manifest_path2.read_text(encoding="utf-8"))
+            data["tech_specs"]["resolution"]["width"] = True
+            manifest_path2.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx:
+                fb.build_festival_bundle(manifest_path2, asset_root=root / "sub")
+            self.assertIn(ctx.exception.exit_code, (1, 2))
+
+    def test_peer_review_rejects_secret_key_names_and_private_key_blocks(self) -> None:
+        """Peer-review regression: forbidden secret key names and PEM private-key blocks are rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path, _, _ = _make_valid_workspace(root)
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            data["api_key"] = "not-allowed-even-if-short"
+            manifest_path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx:
+                fb.build_festival_bundle(manifest_path, asset_root=root)
+            self.assertEqual(ctx.exception.exit_code, 1)
+
+            del data["api_key"]
+            data["synopsis"] = "Book 1 (2027). -----BEGIN PRIVATE KEY-----"
+            manifest_path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx2:
+                fb.build_festival_bundle(manifest_path, asset_root=root)
+            self.assertEqual(ctx2.exception.exit_code, 1)
+
+    def test_peer_review_rejects_fifo_non_regular_asset_without_blocking(self) -> None:
+        """Peer-review regression: FIFO special file in asset_root fails closed without hanging (O_NONBLOCK)."""
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("mkfifo unavailable on platform")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest_path, _, _ = _make_valid_workspace(root)
+            fifo_path = root / "masters" / "trap.mp4"
+            os.mkfifo(fifo_path)
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            data["assets"][0]["path"] = "masters/trap.mp4"
+            manifest_path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaises(fb.FestivalBundleError) as ctx:
+                fb.build_festival_bundle(manifest_path, asset_root=root)
+            self.assertEqual(ctx.exception.exit_code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

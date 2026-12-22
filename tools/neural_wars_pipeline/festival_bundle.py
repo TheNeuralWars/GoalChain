@@ -39,6 +39,7 @@ Exit codes (when invoked via CLI):
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import errno
 import hashlib
 import json
@@ -91,9 +92,20 @@ CANON_RELEASE_YEAR = "2027"
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _SHA256_CHUNK_SIZE = 65536
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,}:")
+_UTC_ISO_TIMESTAMP_RE = re.compile(
+    r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})T"
+    r"(?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2})"
+    r"(?:\.(?P<frac>\d{1,6}))?"
+    r"(?P<tz>Z|[+-]00:00)$"
+)
+_CHAPTER_ID_NUM_RE = re.compile(
+    r"^(?:ch(?:apter)?|cap(?:itulo)?)[._\-\s]*0*(\d+)$",
+    re.IGNORECASE,
+)
 
 # Allowed Zero-AI-Voice audio modes (muted, instrumental bed, captions-only, or Nico's human voice)
 ALLOWED_AUDIO_MODES: frozenset[str] = frozenset({
@@ -111,6 +123,8 @@ FORBIDDEN_VOICE_FLAG_KEYS: frozenset[str] = frozenset({
     "ai_voice",
     "ai_narration",
     "ai_voiceover",
+    "ai_dubbing",
+    "voiceover_ai",
     "tts",
     "tts_voice",
     "tts_engine",
@@ -122,10 +136,20 @@ FORBIDDEN_VOICE_FLAG_KEYS: frozenset[str] = frozenset({
     "voice_clone",
     "voice_cloning",
     "cloned_voice",
+    "cloned_narration",
     "synthetic_voice",
     "synthetic_narration",
+    "synthetic_audio",
     "neural_tts",
     "speech_synthesis",
+})
+
+# Positive policy flags that MUST be strictly True when present
+REQUIRED_TRUE_VOICE_POLICY_KEYS: frozenset[str] = frozenset({
+    "zero_ai_voice",
+    "no_ai_voice",
+    "zero_ai_voice_verified",
+    "human_voice_only",
 })
 
 VOICE_POLICY_META_KEYS: frozenset[str] = frozenset({
@@ -139,6 +163,15 @@ VOICE_POLICY_META_KEYS: frozenset[str] = frozenset({
     "audio_source",
     "voice",
 })
+
+# Extra single-token AI/TTS engine identifiers forbidden inside structured voice metadata keys
+_AI_VOICE_META_TOKEN_RE = re.compile(
+    r"(?:^|[\s_\-/:.])("
+    r"neural|polly|xtts|rvc|fish[\s_\-]*audio|azure[\s_\-]*neural|"
+    r"suno[\s_\-]*vocals?|ai[\s_\-]*dubbing|dubbing[\s_\-]*ai|wavenet"
+    r")(?:$|[\s_\-/:.\d])",
+    re.IGNORECASE,
+)
 
 # Strict AI voice / TTS / cloning / synthetic narration detection (applied to folded text)
 _FORBIDDEN_AI_VOICE_PROSE_RE = re.compile(
@@ -200,7 +233,10 @@ _INVESTMENT_CLAIM_RE = re.compile(
     r"\b(?:"
     r"investment(?:s)?|investor(?:s)?|invest\s+(?:in|now|today|early)|"
     r"return\s+on\s+investment|roi|"
-    r"(?:financial|guaranteed|projected|expected|annual|high)\s+returns?|"
+    r"(?:financial|guaranteed|projected|expected|annual|high)\s+(?:returns?|profits?)|"
+    r"(?:financial|monetary)\s+upside|"
+    r"crowd[\s\-]*invest(?:ing|ment)?|"
+    r"pre[\s\-]*sale\s+(?:allocation|round|price|tokens?)|"
     r"profit[\s\-]*(?:share|sharing)|"
     r"revenue[\s\-]*(?:share|sharing)|rev[\s\-]*share|"
     r"royalty[\s\-]*(?:share|sharing|rights\s+sale)|"
@@ -229,24 +265,36 @@ _TODO_MARKED_RE = re.compile(
     re.IGNORECASE,
 )
 _PLACEHOLDER_CI_RE = re.compile(
-    r"\b(?:TBD|TBC|FIXME|PLACEHOLDER|LOREM\s+IPSUM|XXX+)\b",
+    r"\b(?:"
+    r"TBD|TBC|FIXME|PLACEHOLDER|LOREM\s+IPSUM|XXX+|"
+    r"YOUR_API_KEY|YOUR_SECRET_KEY|YOUR_SECRET|YOUR_ACCESS_KEY|"
+    r"YOUR_TOKEN(?:_HERE)?|YOUR_PASSWORD|YOUR_PRIVATE_KEY|YOUR_KEY_HERE|"
+    r"API_KEY_HERE|SECRET_HERE|TOKEN_HERE|"
+    r"REPLACE_ME|REPLACE_THIS|CHANGEME|CHANGE_ME|INSERT_HERE|"
+    r"(?:DUMMY|EXAMPLE|FAKE|TEST|SAMPLE)_API_KEY"
+    r")\b",
     re.IGNORECASE,
 )
 _BRACKET_PLACEHOLDER_RE = re.compile(
     r"\{\{[^{}\n]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_.-]*\}|"
-    r"[<\[]\s*(?:INSERT|REPLACE|FILL\s+IN|TBD|TODO|FIXME|PLACEHOLDER)\b[^>\]]*[>\]]",
+    r"[<\[]\s*(?:INSERT|REPLACE|FILL\s+IN|TBD|TODO|FIXME|PLACEHOLDER|YOUR_[A-Z0-9_]+)\b[^>\]]*[>\]]",
     re.IGNORECASE,
 )
 
 # Secret detectors (checked on raw AND folded strings)
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("OpenAI/Anthropic/Stripe-style sk- secret", re.compile(r"(?<![A-Za-z0-9])sk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_\-]{6,}")),
+    ("Stripe live/test/webhook secret", re.compile(r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}|(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{8,}")),
+    ("xAI / Grok API key", re.compile(r"(?<![A-Za-z0-9])xai-[A-Za-z0-9_\-]{8,}")),
+    ("Groq / HuggingFace / GitLab API token", re.compile(r"(?<![A-Za-z0-9])(?:gsk_[A-Za-z0-9]{10,}|hf_[A-Za-z0-9]{10,}|glpat-[A-Za-z0-9_\-]{10,})")),
+    ("SendGrid API key", re.compile(r"(?<![A-Za-z0-9])SG\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")),
     ("GitHub personal/OAuth token", re.compile(r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{6,}")),
     ("GitHub fine-grained PAT", re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{8,}")),
     ("AWS Access Key ID", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{8,}")),
     ("Google API key", re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z\-_]{16,}")),
     ("Slack token", re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[0-9A-Za-z\-]{8,}")),
     ("PEM private key header", re.compile(r"BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE\s+KEY", re.IGNORECASE)),
+    ("Credentialed database/service URI", re.compile(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^:\s/@]+:[^@\s/]+@", re.IGNORECASE)),
     (
         "Credential assignment (API_KEY=/SECRET=/TOKEN=/PASSWORD=)",
         re.compile(
@@ -274,9 +322,25 @@ _FORBIDDEN_SECRET_KEY_NAMES: frozenset[str] = frozenset({
     "access_token",
     "bearer_token",
     "client_secret",
+    "database_url",
     "password",
     "passwd",
+    "seed_phrase",
+    "mnemonic",
 })
+_FORBIDDEN_SECRET_KEY_SUFFIXES: tuple[str, ...] = (
+    "_api_key",
+    "_apikey",
+    "_api_secret",
+    "_secret_key",
+    "_private_key",
+    "_access_key",
+    "_access_token",
+    "_auth_token",
+    "_bearer_token",
+    "_client_secret",
+    "_password",
+)
 
 # Explicit structured canon keys
 _EXPLICIT_LAUNCH_DATE_KEYS: frozenset[str] = frozenset({
@@ -294,6 +358,14 @@ _EXPLICIT_CHAPTER_COUNT_KEYS: frozenset[str] = frozenset({
     "total_chapters",
     "num_chapters",
     "chapters_count",
+})
+_EXPLICIT_LAUNCH_PRICE_KEYS: frozenset[str] = frozenset({
+    "launch_price_usd",
+    "launch_price",
+})
+_EXPLICIT_REGULAR_PRICE_KEYS: frozenset[str] = frozenset({
+    "regular_price_usd",
+    "regular_price",
 })
 
 
@@ -342,17 +414,96 @@ def _reject_non_finite_json(token: str) -> Any:
     raise ValueError(f"Non-finite JSON number constant {token!r} is forbidden")
 
 
-def parse_json_strict(raw_text: str, label: str) -> Any:
-    """Parse JSON strictly, rejecting NaN, Infinity, and -Infinity."""
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"Duplicate JSON object key {k!r} is forbidden")
+        obj[k] = v
+    return obj
+
+
+def _canonical_float(val: float) -> float:
+    return 0.0 if val == 0.0 else float(val)
+
+
+def _parse_utc_iso_timestamp(raw_ts: Any) -> str:
+    """Validate an explicit UTC ISO-8601 timestamp and canonicalize to 'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'."""
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        raise FestivalBundleError(
+            "--generated-at must be a non-empty UTC ISO-8601 string (e.g. '2026-12-22T12:00:00Z').",
+            violations=[
+                BundleViolation(
+                    "strict_finite_json",
+                    "INVALID_GENERATED_AT",
+                    "--generated-at",
+                    "Must be a non-empty UTC ISO-8601 string.",
+                )
+            ],
+            exit_code=2,
+        )
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_ts):
+        raise FestivalBundleError(
+            "--generated-at contains forbidden control characters.",
+            violations=[
+                BundleViolation(
+                    "path_safety",
+                    "INVALID_GENERATED_AT",
+                    "--generated-at",
+                    "Control characters forbidden.",
+                )
+            ],
+            exit_code=2,
+        )
+    cleaned = raw_ts.strip()
+    if not _UTC_ISO_TIMESTAMP_RE.match(cleaned):
+        raise FestivalBundleError(
+            f"--generated-at must be an explicit UTC ISO-8601 timestamp ending in 'Z' or '+00:00' (got {raw_ts!r}).",
+            violations=[
+                BundleViolation(
+                    "strict_finite_json",
+                    "INVALID_GENERATED_AT",
+                    "--generated-at",
+                    f"Expected UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ), got {raw_ts!r}.",
+                )
+            ],
+            exit_code=2,
+        )
+    iso_norm = cleaned[:-1] + "+00:00" if cleaned.endswith("Z") else cleaned
     try:
-        return json.loads(raw_text, parse_constant=_reject_non_finite_json)
+        parsed = datetime.datetime.fromisoformat(iso_norm)
+    except ValueError as exc:
+        raise FestivalBundleError(
+            f"--generated-at is not a valid calendar UTC timestamp ({raw_ts!r}): {exc}",
+            violations=[
+                BundleViolation(
+                    "strict_finite_json",
+                    "INVALID_GENERATED_AT",
+                    "--generated-at",
+                    str(exc),
+                )
+            ],
+            exit_code=2,
+        ) from exc
+    return parsed.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_json_strict(raw_text: str, label: str) -> Any:
+    """Parse JSON strictly, rejecting NaN, Infinity, -Infinity, and duplicate object keys."""
+    try:
+        return json.loads(
+            raw_text,
+            parse_constant=_reject_non_finite_json,
+            object_pairs_hook=_reject_duplicate_json_keys,
+        )
     except (json.JSONDecodeError, ValueError) as exc:
+        code = "DUPLICATE_JSON_KEY" if "Duplicate JSON object key" in str(exc) else "INVALID_OR_NON_FINITE_JSON"
         raise FestivalBundleError(
             f"Invalid or non-finite JSON ({label}): {exc}",
             violations=[
                 BundleViolation(
                     gate="strict_finite_json",
-                    code="INVALID_OR_NON_FINITE_JSON",
+                    code=code,
                     location=label,
                     message=str(exc),
                 )
@@ -526,7 +677,7 @@ def _read_text_nofollow_chain(path: Path, label: str) -> str:
     fd: int | None = None
     try:
         try:
-            fd = os.open(safe_path.name, os.O_RDONLY | _O_NOFOLLOW, dir_fd=parent_fd)
+            fd = os.open(safe_path.name, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=parent_fd)
         except FileNotFoundError as exc:
             raise FestivalBundleError(
                 f"{label} not found: {safe_path}",
@@ -592,7 +743,8 @@ def _validate_output_target(
             exit_code=2,
         ) from exc
 
-    abs_dest = Path(os.path.abspath(os.fspath(safe_dest)))
+    # Safe to canonicalize after _validate_output_path_nofollow proved zero symlinks in dest chain
+    abs_dest = Path(os.path.realpath(os.fspath(safe_dest)))
     if output_root is not None:
         root_resolved = _validate_dir_chain_nofollow(output_root, "--output-root")
         if not abs_dest.is_relative_to(root_resolved):
@@ -645,7 +797,8 @@ def _validate_out_dir_target(
         finally:
             os.close(dir_fd)
 
-    abs_dir = Path(os.path.abspath(os.fspath(safe_dir)))
+    # Safe to canonicalize after _open_dir_chain_nofollow proved zero symlinks in out_dir chain
+    abs_dir = Path(os.path.realpath(os.fspath(safe_dir)))
     if output_root is not None:
         root_resolved = _validate_dir_chain_nofollow(output_root, "--output-root")
         if not abs_dir.is_relative_to(root_resolved):
@@ -720,6 +873,12 @@ def _hash_relative_asset_in_root(
             violations=[BundleViolation("path_safety", "ASSET_PATH_TRAVERSAL", location, f"Forbidden '..' in {raw!r}")],
             exit_code=2,
         )
+    if "\\" in raw or "\\" in decoded:
+        raise FestivalBundleError(
+            f"{location}: asset path must use POSIX '/' separators (backslash forbidden): {raw!r}",
+            violations=[BundleViolation("path_safety", "ASSET_BACKSLASH_PATH", location, f"Backslash forbidden in {raw!r}")],
+            exit_code=2,
+        )
     rel_parts = [p for p in raw_segs if p and p != "."]
     if not rel_parts:
         raise FestivalBundleError(
@@ -728,7 +887,7 @@ def _hash_relative_asset_in_root(
             exit_code=2,
         )
 
-    root_resolved = asset_root.resolve(strict=True)
+    root_resolved = _validate_dir_chain_nofollow(asset_root, "--asset-root")
     cur_fd = os.open(os.fspath(root_resolved), os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
     walked_parts: list[str] = []
     file_fd: int | None = None
@@ -795,7 +954,7 @@ def _hash_relative_asset_in_root(
 
         leaf = rel_parts[-1]
         try:
-            file_fd = os.open(leaf, os.O_RDONLY | _O_NOFOLLOW, dir_fd=cur_fd)
+            file_fd = os.open(leaf, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK, dir_fd=cur_fd)
         except FileNotFoundError as exc:
             raise FestivalBundleError(
                 f"{location}: referenced asset file not found: {'/'.join(rel_parts)}",
@@ -855,6 +1014,20 @@ def _hash_relative_asset_in_root(
                         "ASSET_OUT_OF_ROOT",
                         location,
                         f"Asset escapes allowed root: {'/'.join(rel_parts)}",
+                    )
+                ],
+                exit_code=2,
+            )
+        st_resolved = os.stat(resolved)
+        if (st.st_dev, st.st_ino) != (st_resolved.st_dev, st_resolved.st_ino):
+            raise FestivalBundleError(
+                f"{location}: concurrent path modification detected while opening asset: {'/'.join(rel_parts)}",
+                violations=[
+                    BundleViolation(
+                        "path_safety",
+                        "ASSET_RACE_DETECTED",
+                        location,
+                        f"Inode mismatch detected for {'/'.join(rel_parts)}",
                     )
                 ],
                 exit_code=2,
