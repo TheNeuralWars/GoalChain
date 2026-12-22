@@ -164,7 +164,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "goalworld-site": {
         "kind": "consolidated_bundle",
         "merge_order": 1,
-        "head_sha": "dcea8ffc",
+        "head_sha": "3e71bc09",
         "pr_title": "feat(site): consolidate GoalWorld Site, Living Canon v7.1 & EN/ES Reader Wave (2026-12-22)",
         "merge_rationale": (
             "Merge #1 — establishes the locked Canon v7.1 source of truth "
@@ -197,7 +197,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "summary": (
             "Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain "
-            "into a single verified PR (`dcea8ffc`) spanning 18 built pages and 12 literary surfaces: "
+            "into a single verified PR (`3e71bc09`) spanning 18 built pages and 12 literary surfaces: "
             "Bilingual EN/ES Spoiler-Free 15-Chapter + Epilogue Companion Index "
             "(`chapter-guide.json`, `chapter-guide.js` cookie-free `localStorage` bookmarking "
             "with no-JS fallback, semantic HTML/CSS & `@media print` rules on `/book` and "
@@ -234,7 +234,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "allowlist & XSS-safe deck escaping), Studio Pulse gate, strict Bilingual EN/ES "
             "SEO/hreflang/sitemap/JSON-LD parity + Press-Kit/Intent-Queue EN/ES/Kit 10366763 integrity "
             "suites, bilingual editorial parity verification, and unified strict site CI "
-            "(268 site unit tests across 4/4 strict CI gates PASS, 0 errors, 0 warnings + 14 editorial parity tests = 282 verified tests)."
+            "(272 site unit tests across 4/4 strict CI gates PASS, 0 errors, 0 warnings + 14 editorial parity tests = 286 verified tests)."
         ),
         "included_branches": (
             "feat/book-funnel-brand-sep-20261221",
@@ -256,7 +256,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 "scope": "build",
             },
             {
-                "label": "Run full GoalWorld Site & Canon unittest suite (268 tests, 4/4 strict CI gates PASS)",
+                "label": "Run full GoalWorld Site & Canon unittest suite (272 tests, 4/4 strict CI gates PASS)",
                 "command": "python3 -m unittest discover -s goalworld_site/tools/tests -v",
                 "scope": "unit_tests",
             },
@@ -267,14 +267,14 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 282,
+            "total": 286,
             "runner": (
                 "python3 -m unittest discover -s goalworld_site/tools/tests -v && "
                 "python3 -m unittest discover -s scripts/editorial_suite/tests -v"
             ),
             "suites": (
                 {"file": "goalworld_site/tools/tests/test_bilingual_seo_schema.py", "count": 8},
-                {"file": "goalworld_site/tools/tests/test_book_chapter_companion.py", "count": 6},
+                {"file": "goalworld_site/tools/tests/test_book_chapter_companion.py", "count": 10},
                 {"file": "goalworld_site/tools/tests/test_book_faq_and_jsonld.py", "count": 9},
                 {"file": "goalworld_site/tools/tests/test_book_funnel.py", "count": 8},
                 {"file": "goalworld_site/tools/tests/test_book_roadmap_and_quotes.py", "count": 6},
@@ -297,7 +297,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             ),
         },
         "checklist": (
-            "Verified head `dcea8ffc`: 268 site unit tests (4/4 strict CI gates PASS, 0 errors, 0 warnings) + 14 editorial parity tests (`282` total, including Bilingual EN/ES Spoiler-Free 15-Chapter + Epilogue Companion Index [`chapter-guide.json`, `chapter-guide.js` cookie-free `localStorage` bookmarking with no-JS fallback, semantic HTML/CSS & `@media print` rules on `/book` and `/es/book`, XSS/prototype-pollution & Canon v7.1 guards in `test_book_chapter_companion.py` [6 tests] + `test_bilingual_parity.py` [14 tests]], cross-account peer-review hardened Bilingual EN/ES Canon v7.1 Glossary & Universe Timeline [`universe-glossary.json`, `universe-glossary.js`, `build.mjs`, `site.css`, `print-dossier.css`: semantic `<dl>`/`<ol>`, XSS/HTML/script-closing escaping, prototype-pollution & URL filter fallback, strict EN/ES key & order parity, Canon v7.1 drift, ARIA 1.2/no-JS fallback/print CSS on `/universe` and `/es/universe` in `test_universe_glossary_and_timeline.py` [10 tests, including 4 peer-review regression tests]], cross-account peer-review hardened Accessible bilingual EN/ES Canon-Safe Reader & Press FAQ [`book-faq.json`, native `<details>`/`<summary>`, print/a11y CSS] + hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 guards on `/book` and `/es/book` built deterministically via `build.mjs` in `test_book_faq_and_jsonld.py` [9 tests], cross-account peer-review hardened Deterministic bilingual EN/ES Press-Room Machine-Readable JSON Exports [`press-pack-en.json` / `press-pack-es.json`, full array schema parity & timezone determinism] & print-ready dossier stylesheet [`print-dossier.css`, `@media print`] linked across `/press`, `/dossier`, `/book`, and `/es/book` with strict Canon v7.1 guards in `test_press_pack_export_and_print_css.py` [9 tests], cross-account peer-review hardened Bilingual EN/ES Honest '2027' Launch Milestone Roadmap & `book-quotes.js` XSS/prototype-pollution/hash deep-link/ARIA guards in `book-quotes.js` / `book.html` / `es-book.html` / `site.css` / `build.mjs` / `test_book_roadmap_and_quotes.py` [6 tests], plus cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
+            "Verified head `3e71bc09`: 272 site unit tests (4/4 strict CI gates PASS, 0 errors, 0 warnings) + 14 editorial parity tests (`286` total, including peer-review hardened Bilingual EN/ES Spoiler-Free 15-Chapter + Epilogue Companion Index [`chapter-guide.json`, `chapter-guide.js` cookie-free `localStorage` bookmarking with no-JS fallback, semantic HTML/CSS & `@media print` rules on `/book` and `/es/book`, XSS/JSON-LD escaping, prototype-pollution, disabled/quota-exceeded/corrupted localStorage fallback, keyboard roving tabindex, print CSS & Canon v7.1 guards in `test_book_chapter_companion.py` [10 tests, including 4 peer-review hardening tests] + `test_bilingual_parity.py` [14 tests]], cross-account peer-review hardened Bilingual EN/ES Canon v7.1 Glossary & Universe Timeline [`universe-glossary.json`, `universe-glossary.js`, `build.mjs`, `site.css`, `print-dossier.css`: semantic `<dl>`/`<ol>`, XSS/HTML/script-closing escaping, prototype-pollution & URL filter fallback, strict EN/ES key & order parity, Canon v7.1 drift, ARIA 1.2/no-JS fallback/print CSS on `/universe` and `/es/universe` in `test_universe_glossary_and_timeline.py` [10 tests, including 4 peer-review regression tests]], cross-account peer-review hardened Accessible bilingual EN/ES Canon-Safe Reader & Press FAQ [`book-faq.json`, native `<details>`/`<summary>`, print/a11y CSS] + hardened `FAQPage` JSON-LD escaping, EN/ES parity & Canon v7.1 guards on `/book` and `/es/book` built deterministically via `build.mjs` in `test_book_faq_and_jsonld.py` [9 tests], cross-account peer-review hardened Deterministic bilingual EN/ES Press-Room Machine-Readable JSON Exports [`press-pack-en.json` / `press-pack-es.json`, full array schema parity & timezone determinism] & print-ready dossier stylesheet [`print-dossier.css`, `@media print`] linked across `/press`, `/dossier`, `/book`, and `/es/book` with strict Canon v7.1 guards in `test_press_pack_export_and_print_css.py` [9 tests], cross-account peer-review hardened Bilingual EN/ES Honest '2027' Launch Milestone Roadmap & `book-quotes.js` XSS/prototype-pollution/hash deep-link/ARIA guards in `book-quotes.js` / `book.html` / `es-book.html` / `site.css` / `build.mjs` / `test_book_roadmap_and_quotes.py` [6 tests], plus cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
             "Canon v7.1 locked facts verified: 15 chapters + epilogue, $0.99 launch week / $3.99 regular, Neo-Citania, 432 Hz / 528 Hz resonance.",
             "Public release window strictly `2027` only (zero exact day/month/quarter launch dates, zero unverified retailer/store names, waitlist-only Kit form 10366763).",
             "Character relationship invariant verified: Kora Vega is Mileo Chen's partner / pareja (zero Book 1 ending spoilers).",
@@ -693,7 +693,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Python 3 stdlib only; zero external network calls, zero destructive git ops, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py` + `verify_all_bundles.py`, 59 ops unit tests green).",
             "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal, trailing-slash/FIFO rejection, and atomic temp+replace writes verified on `--out-md`, `--out-json`, `--verify-json`, and `--bundle-status`.",
             "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term, secret, and offline-command guards; strict finite RFC 8259 JSON (`allow_nan=False`) and fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
-            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`dcea8ffc`, `1ee5f7bb`, `48c0640b`) + standalone ops branch (`4/4` branches, 693 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
+            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`3e71bc09`, `1ee5f7bb`, `48c0640b`) + standalone ops branch (`4/4` branches, 697 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",

@@ -89,15 +89,15 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 693)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 697)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
-        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "dcea8ffc")
+        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "3e71bc09")
         self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "1ee5f7bb")
         self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "48c0640b")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
-        self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 282)
+        self.assertEqual(pr_by_id["goalworld-site"]["test_counts"]["total"], 286)
         self.assertEqual(pr_by_id["film-pipeline"]["test_counts"]["total"], 201)
         self.assertEqual(pr_by_id["goalchain-devnet"]["test_counts"]["total"], 151)
         self.assertEqual(pr_by_id["peer-qa-relay"]["test_counts"]["total"], 59)
@@ -107,12 +107,12 @@ class TestPrBundleManifest(unittest.TestCase):
                 pr["test_counts"]["total"],
                 msg=f"Suite sum mismatch for {pr['bundle_id']}",
             )
-        for sha in ("dcea8ffc", "1ee5f7bb", "48c0640b"):
+        for sha in ("3e71bc09", "1ee5f7bb", "48c0640b"):
             self.assertIn(sha, markdown)
         site_suites = {s["file"]: s["count"] for s in pr_by_id["goalworld-site"]["test_counts"]["suites"]}
         film_suites = {s["file"]: s["count"] for s in pr_by_id["film-pipeline"]["test_counts"]["suites"]}
         gc_suites = {s["file"]: s["count"] for s in pr_by_id["goalchain-devnet"]["test_counts"]["suites"]}
-        self.assertEqual(site_suites["goalworld_site/tools/tests/test_book_chapter_companion.py"], 6)
+        self.assertEqual(site_suites["goalworld_site/tools/tests/test_book_chapter_companion.py"], 10)
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_universe_canon_explorer.py"], 9)
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_universe_glossary_and_timeline.py"], 10)
         self.assertEqual(site_suites["goalworld_site/tools/tests/test_book_roadmap_and_quotes.py"], 6)
