@@ -300,6 +300,7 @@ function buildJsonLd(slug, canonical, meta, body) {
       name: "Fractured Code — Character & World Dossier",
       description: meta.description,
       inLanguage: "en",
+      isPartOf: { "@id": SITE_ID },
       about: {
         "@type": "Book",
         "@id": `${ORIGIN}/book.html#book`,
@@ -321,6 +322,16 @@ function buildJsonLd(slug, canonical, meta, body) {
     });
   }
   if (slug === "universe") {
+    graph.push({
+      "@type": "CollectionPage",
+      "@id": `${canonical}#collection`,
+      url: canonical,
+      name: "The Neural Wars Universe · Canonical Atlas v7.1",
+      description: meta.description,
+      inLanguage: "en",
+      isPartOf: { "@id": SITE_ID },
+      about: { "@id": `${canonical}#series` },
+    });
     graph.push({
       "@type": "BookSeries",
       "@id": `${canonical}#series`,
@@ -511,7 +522,13 @@ function build() {
     console.log(`  dossier-snippets.json  (${entityKeys.length} entities, ${(dsSize / 1024).toFixed(2)} KB)`);
   }
 
-  // sitemap
+  // sitemap (deterministically ordered and deduplicated)
+  sitemap.sort((a, b) => a.loc.localeCompare(b.loc));
+  const seenLocs = new Set();
+  for (const u of sitemap) {
+    if (seenLocs.has(u.loc)) throw new Error(`duplicate sitemap.xml <loc>: ${u.loc}`);
+    seenLocs.add(u.loc);
+  }
   const urls = sitemap
     .map((u) => `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${BUILD_DATE}</lastmod>\n    <priority>${u.priority}</priority>\n  </url>`)
     .join("\n");
@@ -569,8 +586,24 @@ function build() {
     if (!webPage || webPage.url !== canonicalHref) {
       throw new Error(`WebPage url != canonical in ${f}: ${webPage && webPage.url} vs ${canonicalHref}`);
     }
+    if (f === "book.html") {
+      if (!/<html\s+lang="en"/.test(html)) throw new Error(`book.html missing <html lang="en">`);
+      if (!/property="og:locale"\s+content="en_US"/.test(html)) throw new Error(`book.html missing og:locale="en_US"`);
+      const bookNode = graph.find((n) => n["@type"] === "Book");
+      if (!bookNode || bookNode.inLanguage !== "en") {
+        throw new Error(`book.html missing Book JSON-LD node with inLanguage="en"`);
+      }
+      if (
+        !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/book\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/book\.html"/.test(html) ||
+        !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/book\.html"/.test(html)
+      ) {
+        throw new Error(`book.html missing bidirectional hreflang links (en/es/x-default)`);
+      }
+    }
     if (f === "es/book.html") {
       if (!/<html\s+lang="es"/.test(html)) throw new Error(`es/book.html missing <html lang="es">`);
+      if (!/property="og:locale"\s+content="es_419"/.test(html)) throw new Error(`es/book.html missing og:locale="es_419"`);
       const bookNode = graph.find((n) => n["@type"] === "Book");
       if (!bookNode || bookNode.inLanguage !== "es") {
         throw new Error(`es/book.html missing Book JSON-LD node with inLanguage="es"`);
@@ -585,6 +618,7 @@ function build() {
     }
     if (f === "es/universe.html") {
       if (!/<html\s+lang="es"/.test(html)) throw new Error(`es/universe.html missing <html lang="es">`);
+      if (!/property="og:locale"\s+content="es_419"/.test(html)) throw new Error(`es/universe.html missing og:locale="es_419"`);
       const collNode = graph.find((n) => n["@type"] === "CollectionPage");
       if (!collNode || collNode.inLanguage !== "es") {
         throw new Error(`es/universe.html missing CollectionPage JSON-LD node with inLanguage="es"`);
@@ -598,6 +632,16 @@ function build() {
       }
     }
     if (f === "universe.html") {
+      if (!/<html\s+lang="en"/.test(html)) throw new Error(`universe.html missing <html lang="en">`);
+      if (!/property="og:locale"\s+content="en_US"/.test(html)) throw new Error(`universe.html missing og:locale="en_US"`);
+      const collNode = graph.find((n) => n["@type"] === "CollectionPage");
+      if (!collNode || collNode.inLanguage !== "en") {
+        throw new Error(`universe.html missing CollectionPage JSON-LD node with inLanguage="en"`);
+      }
+      const seriesNode = graph.find((n) => n["@type"] === "BookSeries");
+      if (!seriesNode || seriesNode.inLanguage !== "en") {
+        throw new Error(`universe.html missing BookSeries JSON-LD node with inLanguage="en"`);
+      }
       if (
         !/rel="alternate"\s+hreflang="en"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html) ||
         !/rel="alternate"\s+hreflang="es"\s+href="https:\/\/goalworld\.fun\/es\/universe\.html"/.test(html) ||
