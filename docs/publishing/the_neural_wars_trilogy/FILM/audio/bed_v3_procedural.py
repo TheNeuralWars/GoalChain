@@ -13,6 +13,7 @@ Default OUT: same dir / bed_v3_procedural.wav ; default SECONDS=386
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import wave
@@ -21,14 +22,61 @@ import numpy as np
 
 SR = 44100
 XFADE_S = 3.0  # loopable ends
+_LP_BLOCK_SIZE = 4096
 
 
-def _one_pole_lp(x: np.ndarray, a: float) -> np.ndarray:
-    """Causal one-pole lowpass via scipy; a closer to 1 = darker."""
-    from scipy.signal import lfilter
-    bcoef = np.array([1.0 - a])
-    acoef = np.array([1.0, -a])
-    return lfilter(bcoef, acoef, x)
+def _one_pole_lp(x: np.ndarray, a: float, *, block_size: int = _LP_BLOCK_SIZE) -> np.ndarray:
+    """Exact pure-NumPy causal one-pole lowpass; a closer to 1 = darker.
+
+    Implements y[n] = (1 - a) * x[n] + a * y[n - 1] with y[-1] = 0 via
+    blockwise acyclic FFT convolution plus exact boundary carry propagation,
+    matching the canonical IIR recurrence to float64 machine precision with
+    zero external DSP libraries.
+    """
+    if not math.isfinite(a) or a <= -1.0 or a > 1.0:
+        raise ValueError(f"Pole coefficient 'a' must be finite in (-1.0, 1.0] (got {a!r}).")
+    arr = np.asarray(x, dtype=np.float64)
+    if arr.ndim != 1:
+        raise ValueError(f"_one_pole_lp expects a 1-D array (got shape {arr.shape}).")
+    n = arr.shape[0]
+    if n == 0 or a == 0.0:
+        return arr.copy()
+    if a == 1.0:
+        return np.zeros(n, dtype=np.float64)
+
+    bsize = min(max(1, int(block_size)), n)
+    k = np.arange(bsize, dtype=np.float64)
+    h = (1.0 - a) * (a ** k)
+    n_fft = 1 << (2 * bsize - 1).bit_length()
+    H = np.fft.rfft(h, n=n_fft)
+
+    n_blocks = (n + bsize - 1) // bsize
+    pad = n_blocks * bsize - n
+    xb = np.pad(arr, (0, pad)) if pad else arr
+    xb = xb.reshape(n_blocks, bsize)
+
+    zb = np.fft.irfft(
+        np.fft.rfft(xb, n=n_fft, axis=1) * H[None, :],
+        n=n_fft,
+        axis=1,
+    )[:, :bsize]
+
+    if n_blocks == 1:
+        return zb[0, :n].copy()
+
+    # Exact infinite-impulse carry across block boundaries
+    a_block = a ** bsize
+    ends = zb[:, -1]
+    carry = np.empty(n_blocks - 1, dtype=np.float64)
+    prev = float(ends[0])
+    carry[0] = prev
+    for m in range(1, n_blocks - 1):
+        prev = float(ends[m]) + a_block * prev
+        carry[m] = prev
+
+    decay = a ** np.arange(1, bsize + 1, dtype=np.float64)
+    zb[1:] += carry[:, None] * decay[None, :]
+    return zb.reshape(-1)[:n].copy()
 
 
 def _one_pole_hp(x: np.ndarray, a: float) -> np.ndarray:
@@ -54,9 +102,13 @@ def _env_exp(n: int, attack: int, decay: int) -> np.ndarray:
 
 def build(seconds: float, sr: int = SR, seed: int = 20260915) -> np.ndarray:
     """Return float64 stereo (n, 2) in ~[-1, 1] before final peak scale."""
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"seconds must be a finite positive number (got {seconds!r}).")
+    if sr <= 0:
+        raise ValueError(f"sample rate sr must be positive (got {sr!r}).")
     # Extra head for loop crossfade construction
-    xf = int(XFADE_S * sr)
-    n_core = int(round(seconds * sr))
+    n_core = max(1, int(round(seconds * sr)))
+    xf = min(int(XFADE_S * sr), n_core)
     n = n_core + xf  # synthesize a bit long, then stitch
     t = np.arange(n, dtype=np.float64) / sr
     rng = np.random.default_rng(seed)
@@ -200,28 +252,25 @@ def build(seconds: float, sr: int = SR, seed: int = 20260915) -> np.ndarray:
     R = _one_pole_hp(R, 0.995) + 0.85 * _one_pole_lp(R, 0.995)
 
     # --- Loopable ends: equal-power crossfade last xf with first xf ---
-    # Take first n_core samples after crossfading the wrap region into the start
-    head = np.stack([L[:xf], R[:xf]], axis=1)
-    tail = np.stack([L[n_core : n_core + xf], R[n_core : n_core + xf]], axis=1)
-    # If we synthesized n = n_core + xf, the tail slice is the "extra" that
-    # continues the phase; blend into the beginning for seam-free loop.
-    fade_out = np.cos(0.5 * np.pi * np.linspace(0.0, 1.0, xf))[:, None]
-    fade_in = np.sin(0.5 * np.pi * np.linspace(0.0, 1.0, xf))[:, None]
     # Rebuild core: samples [0, n_core)
     core_L = L[:n_core].copy()
     core_R = R[:n_core].copy()
-    # Crossfade region at the *end* of the core: morph last xf toward first xf
-    # so when looping end->start the seam is continuous.
-    # Also apply same blend at start for symmetry when file is played once.
-    blend = fade_out * tail + fade_in * head
-    # Put blended material at the end of the core
-    core_L[-xf:] = blend[:, 0]
-    core_R[-xf:] = blend[:, 1]
-    # Soft in/out 2s for film start/end (in addition to loopability)
-    fade2 = int(2.0 * sr)
+    if xf > 0:
+        head = np.stack([L[:xf], R[:xf]], axis=1)
+        tail = np.stack([L[n_core : n_core + xf], R[n_core : n_core + xf]], axis=1)
+        # If we synthesized n = n_core + xf, the tail slice is the "extra" that
+        # continues the phase; blend into the end for seam-free loop.
+        fade_out = np.cos(0.5 * np.pi * np.linspace(0.0, 1.0, xf))[:, None]
+        fade_in = np.sin(0.5 * np.pi * np.linspace(0.0, 1.0, xf))[:, None]
+        blend = fade_out * tail + fade_in * head
+        core_L[-xf:] = blend[:, 0]
+        core_R[-xf:] = blend[:, 1]
+    # Soft in/out 2s for film start/end (capped for short clips < 4s)
+    fade2 = min(int(2.0 * sr), n_core // 2)
     env = np.ones(n_core)
-    env[:fade2] = np.linspace(0.0, 1.0, fade2)
-    env[-fade2:] = np.linspace(1.0, 0.0, fade2)
+    if fade2 > 0:
+        env[:fade2] = np.linspace(0.0, 1.0, fade2)
+        env[-fade2:] = np.linspace(1.0, 0.0, fade2)
     core_L *= env
     core_R *= env
 

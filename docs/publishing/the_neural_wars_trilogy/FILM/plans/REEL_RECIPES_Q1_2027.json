@@ -1,0 +1,417 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "fc_reel_recipes_2027",
+  "project": "the_neural_wars_fractured_code",
+  "canon_version": "v7.1",
+  "book_summary": "Fractured Code — Book 1 of The Neural Wars (15 chapters + epilogue; $0.99 launch week / $3.99 regular; 2027).",
+  "ai_disclosure": "Made with AI — visual film drafts directed by Nico Pez; instrumental procedural audio bed only (zero synthetic voices).",
+  "default_end_card_url": "goalworld.fun/reader",
+  "recipes": [
+    {
+      "reel_id": "FC-R01-sector17-link-cut",
+      "scene": "FC-S01",
+      "shot": "FC-S01-01",
+      "media_type": "video",
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "2148 NEO-CITANIA",
+      "hook_subtitle": "432 Hz silence breaks tonight",
+      "hook_duration_s": 2.0,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "2148 Neo-Citania. Eight million linked."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Mileo Chen cuts his Link in Sector 17."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "Fractured Code — 2027. Ch. 1 free."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R02-copper-leaf-refusal",
+      "scene": "FC-S01",
+      "shot": "FC-S01-01",
+      "media_type": "image",
+      "ken_burns": "zoom-in",
+      "ken_burns_zoom": 0.12,
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 8.0,
+      "hook_title": "432 HZ CAGE",
+      "hook_subtitle": "528 Hz refusal — Fractured Code",
+      "hook_duration_s": 2.4,
+      "end_card_title": "FRACTURED CODE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 2.2,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.2,
+          "end": 2.8,
+          "text": "The Link calls grief a compliance error."
+        },
+        {
+          "start": 2.9,
+          "end": 5.6,
+          "text": "One copper-gold pulse refuses the erase."
+        },
+        {
+          "start": 5.7,
+          "end": 7.9,
+          "text": "15 chapters + epilogue. Arriving 2027."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R03-kora-vega-partner",
+      "scene": "FC-S01",
+      "shot": "FC-S01-03",
+      "media_type": "video",
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "KORA VEGA",
+      "hook_subtitle": "Mileo's partner inside the grid",
+      "hook_duration_s": 2.0,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "Kora Vega is Mileo Chen's partner."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Under 432 Hz audits, memory is treason."
+        },
+        {
+          "start": 4.2,
+          "end": 5.95,
+          "text": "Ch. 1 free: goalworld.fun/reader"
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R04-labyrinth-descent",
+      "scene": "FC-S02",
+      "shot": "FC-S02-01",
+      "media_type": "video",
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "BELOW NEO-CITANIA",
+      "hook_subtitle": "Into the Forgotten Labyrinth",
+      "hook_duration_s": 2.0,
+      "end_card_title": "FRACTURED CODE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "Above: glass towers and 432 Hz calm."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Below: dark tunnels no grid can map."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "Fractured Code — 2027. Ch. 1 free."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R05-conduit-escape",
+      "scene": "FC-S02",
+      "shot": "FC-S02-03",
+      "media_type": "image",
+      "ken_burns": "pan-right",
+      "ken_burns_zoom": 0.12,
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 8.0,
+      "hook_title": "OFF THE SIGNAL",
+      "hook_subtitle": "No map. No Link. No turning back.",
+      "hook_duration_s": 2.4,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 2.2,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.2,
+          "end": 2.9,
+          "text": "Unplugged minds leave a cold thermal trail."
+        },
+        {
+          "start": 3.0,
+          "end": 5.7,
+          "text": "Every tunnel door closes behind Mileo Chen."
+        },
+        {
+          "start": 5.8,
+          "end": 7.9,
+          "text": "The Neural Wars Book 1 — 2027."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R06-tunnel-six-contact",
+      "scene": "FC-S03",
+      "shot": "FC-S03-01",
+      "media_type": "video",
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "TUNNEL SIX",
+      "hook_subtitle": "First contact with the Fracturados",
+      "hook_duration_s": 2.0,
+      "end_card_title": "FRACTURED CODE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "In Tunnel Six, Riv holds live copper wire."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Not every mind bowed to the 432 Hz leash."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "Read Chapter 1 free — 2027 launch."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R07-sierra-keystone",
+      "scene": "FC-S04",
+      "shot": "FC-S04-01",
+      "media_type": "video",
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "FRACTURADOS REDOUBT",
+      "hook_subtitle": "Sierra Catalano guards the frequency",
+      "hook_duration_s": 2.0,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "Sierra Catalano built shelter in static."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "One 528 Hz pulse can wake an entire city."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "15 chapters + epilogue — 2027."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R08-serpents-coil-528hz",
+      "scene": "FC-S04",
+      "shot": "FC-S04-03",
+      "media_type": "image",
+      "ken_burns": "zoom-out",
+      "ken_burns_zoom": 0.12,
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 8.0,
+      "hook_title": "THE SERPENT'S COIL",
+      "hook_subtitle": "From 432 Hz order to 528 Hz defiance",
+      "hook_duration_s": 2.4,
+      "end_card_title": "FRACTURED CODE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 2.2,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.2,
+          "end": 2.9,
+          "text": "A copper Coil around the wrist. A buried key."
+        },
+        {
+          "start": 3.0,
+          "end": 5.7,
+          "text": "528 Hz is not music. It is a jailbreak."
+        },
+        {
+          "start": 5.8,
+          "end": 7.9,
+          "text": "eBook $0.99 launch week ($3.99 regular), 2027."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R09-yggdrasil-fracture",
+      "scene": "FC-S05",
+      "shot": "FC-S05-01",
+      "media_type": "video",
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "YGGDRASIL BAY",
+      "hook_subtitle": "The cost of cutting the Link",
+      "hook_duration_s": 2.0,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "Medical Bay Yggdrasil smells of ozone."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Freedom hurts when a city owns your mind."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "Read Ch. 1 free: goalworld.fun/reader"
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R10-protocol-delta-breach",
+      "scene": "FC-S06",
+      "shot": "FC-S06-01",
+      "media_type": "video",
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 6.0,
+      "hook_title": "PROTOCOL DELTA",
+      "hook_subtitle": "Eastern breach at full indigo surge",
+      "hook_duration_s": 2.0,
+      "end_card_title": "FRACTURED CODE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 1.8,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.1,
+          "end": 2.1,
+          "text": "Protocol Delta locks the eastern doors."
+        },
+        {
+          "start": 2.15,
+          "end": 4.15,
+          "text": "Okafor holds the line as alarms surge."
+        },
+        {
+          "start": 4.2,
+          "end": 5.9,
+          "text": "The Neural Wars Book 1 — 2027."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R11-vent-shaft-vigil",
+      "scene": "FC-S07",
+      "shot": "FC-S07-01",
+      "media_type": "image",
+      "ken_burns": "pan-left",
+      "ken_burns_zoom": 0.12,
+      "audio_mode": "bed",
+      "fit": "cover",
+      "duration_s": 8.0,
+      "hook_title": "VENT SHAFT VIGIL",
+      "hook_subtitle": "One jump between erasure and dawn",
+      "hook_duration_s": 2.4,
+      "end_card_title": "READ CHAPTER 1 FREE — 2027",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 2.2,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.2,
+          "end": 2.9,
+          "text": "Mileo and his partner Kora Vega reach the drop."
+        },
+        {
+          "start": 3.0,
+          "end": 5.7,
+          "text": "One jump into the stack decides who wakes up."
+        },
+        {
+          "start": 5.8,
+          "end": 7.9,
+          "text": "15 chapters + epilogue. Read Chapter 1 free."
+        }
+      ]
+    },
+    {
+      "reel_id": "FC-R12-node17-fractured-code",
+      "scene": "FC-S08",
+      "shot": "FC-S08-01",
+      "media_type": "image",
+      "ken_burns": "zoom-in",
+      "ken_burns_zoom": 0.14,
+      "audio_mode": "muted",
+      "fit": "cover",
+      "duration_s": 8.0,
+      "hook_title": "NODE 17 BREACH",
+      "hook_subtitle": "Fractured Code — Book 1 (2027)",
+      "hook_duration_s": 2.4,
+      "end_card_title": "$0.99 LAUNCH WEEK / $3.99 REG",
+      "end_card_url": "goalworld.fun/reader",
+      "end_card_duration_s": 2.5,
+      "ai_disclosure_badge": true,
+      "beats": [
+        {
+          "start": 0.2,
+          "end": 2.9,
+          "text": "Node 17 holds the master 432 Hz heartbeat."
+        },
+        {
+          "start": 3.0,
+          "end": 5.5,
+          "text": "15 chapters + epilogue. $0.99 launch / $3.99."
+        },
+        {
+          "start": 5.6,
+          "end": 7.9,
+          "text": "Read Chapter 1 free at goalworld.fun/reader."
+        }
+      ]
+    }
+  ]
+}

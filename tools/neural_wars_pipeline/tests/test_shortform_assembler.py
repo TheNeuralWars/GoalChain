@@ -2,20 +2,43 @@
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import io
 import json
 import shutil
 import subprocess
 import tempfile
 import unittest
+import wave
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
+
+import numpy as np
 
 from tools.neural_wars_pipeline import __main__ as pkg_main
 from tools.neural_wars_pipeline import shortform_assembler as sfa
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+BED_V3_PATH = (
+    REPO_ROOT
+    / "docs"
+    / "publishing"
+    / "the_neural_wars_trilogy"
+    / "FILM"
+    / "audio"
+    / "bed_v3_procedural.py"
+)
+REEL_RECIPES_PATH = (
+    REPO_ROOT
+    / "docs"
+    / "publishing"
+    / "the_neural_wars_trilogy"
+    / "FILM"
+    / "plans"
+    / "REEL_RECIPES_Q1_2027.json"
+)
 
 
 class TestSrtValidationAndBeats(unittest.TestCase):
@@ -425,6 +448,539 @@ class TestShortformHardeningAndSubprocessErrors(unittest.TestCase):
             self.assertFalse(info["has_audio"])  # muted-first policy verified!
             self.assertEqual(info["width"], 360)
             self.assertEqual(info["height"], 640)
+
+
+class TestAssetToReelFactoryAndGuards(unittest.TestCase):
+    @staticmethod
+    def _sample_manifest(root: Path) -> dict[str, object]:
+        return {
+            "assets": [
+                {
+                    "id": "FC-S01__FC-S01-01.mp4",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.mp4",
+                    "rel_path": "FC-S01/FC-S01-01.mp4",
+                    "media_type": "video",
+                    "status": "PASS",
+                    "keeper": False,
+                },
+                {
+                    "id": "FC-S01__FC-S01-01.png",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.png",
+                    "rel_path": "FC-S01/FC-S01-01.png",
+                    "media_type": "image",
+                    "status": "PASS",
+                    "keeper": True,
+                },
+                {
+                    "id": "FC-S02__FC-S02-01.mp4",
+                    "scene": "FC-S02",
+                    "shot": "FC-S02-01",
+                    "filename": "FC-S02-01.mp4",
+                    "rel_path": "FC-S02/FC-S02-01.mp4",
+                    "media_type": "video",
+                    "status": "FAIL",
+                    "keeper": True,
+                },
+                {
+                    "id": "FC-S03__FC-S03-01.mp4",
+                    "scene": "FC-S03",
+                    "shot": "FC-S03-01",
+                    "filename": "FC-S03-01.mp4",
+                    "rel_path": "FC-S03/FC-S03-01.mp4",
+                    "media_type": "video",
+                    "status": "UNREVIEWED",
+                    "keeper": False,
+                },
+                {
+                    "id": "FC-S04__FC-S04-01.mp4",
+                    "scene": "FC-S04",
+                    "shot": "FC-S04-01",
+                    "filename": "FC-S04-01.mp4",
+                    "rel_path": "FC-S04/FC-S04-01.mp4",
+                    "media_type": "video",
+                    "status": "PASS_WITH_NOTES",
+                    "keeper": False,
+                },
+            ],
+            "root": str(root),
+        }
+
+    def test_batch_from_manifest_pass_only_filtering_and_rejects_fail(self) -> None:
+        # Verdict parser defaults to PASS, accepts PASS_WITH_NOTES, strictly rejects FAIL
+        self.assertEqual(sfa.parse_only_verdicts(None), ("PASS",))
+        self.assertEqual(
+            sfa.parse_only_verdicts(["PASS,PASS_WITH_NOTES"]),
+            ("PASS", "PASS_WITH_NOTES"),
+        )
+        for bad in (["FAIL"], ["PASS,FAIL"], ["UNREVIEWED"]):
+            with self.subTest(bad_verdict=bad):
+                with self.assertRaises(ValueError):
+                    sfa.parse_only_verdicts(bad)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets_root = root / "renders"
+            out_dir = root / "out"
+            manifest = self._sample_manifest(assets_root)
+            for asset in manifest["assets"]:
+                p = assets_root / str(asset["rel_path"])
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"stub-media-bytes")
+
+            recipes = {
+                "recipes": [
+                    {
+                        "reel_id": "FC-R01-pass-nonkeeper",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                        "duration_s": 6.0,
+                        "beats": [{"start": 0.1, "end": 2.5, "text": "2148 Neo-Citania."}],
+                    },
+                    {
+                        "reel_id": "FC-R02-pass-keeper-still",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "media_type": "image",
+                        "ken_burns": "zoom-in",
+                        "audio_mode": "muted",
+                        "duration_s": 8.0,
+                        "beats": [{"start": 0.2, "end": 3.0, "text": "528 Hz refusal."}],
+                    },
+                    {
+                        "reel_id": "FC-R04-fail-asset",
+                        "scene": "FC-S02",
+                        "shot": "FC-S02-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                    },
+                    {
+                        "reel_id": "FC-R06-unreviewed-asset",
+                        "scene": "FC-S03",
+                        "shot": "FC-S03-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                    },
+                    {
+                        "reel_id": "FC-R07-pass-with-notes",
+                        "scene": "FC-S04",
+                        "shot": "FC-S04-01",
+                        "media_type": "video",
+                        "audio_mode": "muted",
+                    },
+                ]
+            }
+
+            plan = sfa.plan_batch_from_manifest(
+                manifest,
+                recipes,
+                output_dir=out_dir,
+                assets_root=assets_root,
+                keepers_first=True,
+            )
+            self.assertEqual(plan.errors, [])
+            # Only the 2 PASS assets are planned; keeper=True sorts first
+            self.assertEqual(
+                [it.reel_id for it in plan.items],
+                ["FC-R02-pass-keeper-still", "FC-R01-pass-nonkeeper"],
+            )
+            self.assertEqual(len(plan.rejected_assets), 3)
+            rejected_statuses = {r["id"]: r["status"] for r in plan.rejected_assets}
+            self.assertEqual(rejected_statuses["FC-S02__FC-S02-01.mp4"], "FAIL")
+            self.assertEqual(rejected_statuses["FC-S03__FC-S03-01.mp4"], "UNREVIEWED")
+            self.assertEqual(rejected_statuses["FC-S04__FC-S04-01.mp4"], "PASS_WITH_NOTES")
+
+            skipped_by_id = {s["reel_id"]: s for s in plan.skipped_recipes}
+            self.assertEqual(
+                skipped_by_id["FC-R04-fail-asset"]["reason"],
+                "matched_asset_rejected_by_qc_verdict",
+            )
+            self.assertEqual(
+                skipped_by_id["FC-R04-fail-asset"]["rejected_matches"][0]["status"],
+                "FAIL",
+            )
+
+            # --keepers-only restricts strictly to keeper=True PASS assets
+            plan_keepers = sfa.plan_batch_from_manifest(
+                manifest,
+                recipes,
+                output_dir=out_dir,
+                assets_root=assets_root,
+                keepers_only=True,
+            )
+            self.assertEqual([it.reel_id for it in plan_keepers.items], ["FC-R02-pass-keeper-still"])
+
+            # CLI rejects --only-verdict FAIL with exit code 2; dry-run JSON succeeds against real recipes
+            manifest_path = root / "manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertTrue(REEL_RECIPES_PATH.is_file(), f"Missing recipes file: {REEL_RECIPES_PATH}")
+
+            err_fail = io.StringIO()
+            with redirect_stderr(err_fail):
+                rc_fail = sfa.main([
+                    "batch-from-manifest",
+                    "--manifest", str(manifest_path),
+                    "--recipes", str(REEL_RECIPES_PATH),
+                    "--output-dir", str(out_dir),
+                    "--assets-root", str(assets_root),
+                    "--only-verdict", "FAIL",
+                    "--dry-run",
+                ])
+            self.assertEqual(rc_fail, 2)
+            self.assertIn("FAIL", err_fail.getvalue())
+
+            out_json = io.StringIO()
+            with redirect_stdout(out_json):
+                rc_ok = sfa.main([
+                    "batch-from-manifest",
+                    "--manifest", str(manifest_path),
+                    "--recipes", str(REEL_RECIPES_PATH),
+                    "--output-dir", str(out_dir),
+                    "--assets-root", str(assets_root),
+                    "--keepers-first",
+                    "--dry-run",
+                    "--command-format", "json",
+                ])
+            self.assertEqual(rc_ok, 0)
+            payload = json.loads(out_json.getvalue())
+            self.assertTrue(payload["dry_run"])
+            self.assertEqual(payload["planned_count"], 2)
+            self.assertFalse(out_dir.exists())  # dry-run must not mutate output-dir
+
+            # Traversal under --assets-root is caught as a batch error
+            traversal_manifest = {
+                "assets": [
+                    {
+                        "id": "escape__shot.mp4",
+                        "scene": "FC-S01",
+                        "shot": "FC-S01-01",
+                        "filename": "FC-S01-01.mp4",
+                        "rel_path": "../../etc/passwd",
+                        "media_type": "video",
+                        "status": "PASS",
+                        "keeper": True,
+                    }
+                ]
+            }
+            bad_plan = sfa.plan_batch_from_manifest(
+                traversal_manifest,
+                [recipes["recipes"][0]],
+                output_dir=out_dir,
+                assets_root=assets_root,
+                check_files_exist=False,
+            )
+            self.assertEqual(bad_plan.items, [])
+            self.assertTrue(any("escapes --assets-root" in e for e in bad_plan.errors))
+
+    def test_still_image_zoompan_argv_construction_and_end_card(self) -> None:
+        motions = ("zoom-in", "zoom-out", "pan-left", "pan-right")
+        for motion in motions:
+            with self.subTest(motion=motion):
+                spec = sfa.AssemblySpec(
+                    input_video=Path("/tmp/FC-S01-01.png"),
+                    output_video=Path("/tmp/out_still.mp4"),
+                    fit="cover" if motion != "pan-left" else "contain",
+                    duration_s=8.0,
+                    ken_burns_motion=motion,
+                    ken_burns_zoom=0.12,
+                    audio_bed=Path("/tmp/bed_528hz_sample.wav"),
+                    end_card=True,
+                    ai_disclosure_badge=True,
+                )
+                cmd = sfa.build_ffmpeg_command(spec)
+                vf = cmd[cmd.index("-vf") + 1]
+                # 1.5x working canvas (1620x2880) + zoompan 240 frames (8s * 30fps) + format=yuv420p
+                self.assertIn("scale=1620:2880", vf)
+                if spec.fit == "cover":
+                    self.assertIn("crop=1620:2880", vf)
+                else:
+                    self.assertIn("pad=1620:2880", vf)
+                self.assertIn("zoompan=z=", vf)
+                self.assertIn(":d=240:s=1080x1920:fps=30", vf)
+                self.assertIn("setsar=1", vf)
+                self.assertIn("format=yuv420p", vf)
+                # End-card + copper-gold bar + URL + mandatory badge
+                self.assertIn("0xB87333@0.95", vf)
+                self.assertIn("goalworld.fun/reader", vf)
+                self.assertIn("gte(t,5.50)", vf)
+                self.assertIn("Made with AI", vf)
+                # Explicit duration + looped instrumental bed with fade-out at 6.800s
+                self.assertEqual(cmd[cmd.index("-t") + 1], "8.000")
+                self.assertIn("-stream_loop", cmd)
+                self.assertIn("-shortest", cmd)
+                af = cmd[cmd.index("-af") + 1]
+                self.assertIn("afade=t=out:st=6.800:d=1.200", af)
+
+        # Invalid Ken Burns params and keep_source_audio on still image rejected
+        bad_still_specs = [
+            sfa.AssemblySpec(
+                input_video=Path("/tmp/still.png"),
+                output_video=Path("/tmp/out.mp4"),
+                ken_burns_motion="spin",
+            ),
+            sfa.AssemblySpec(
+                input_video=Path("/tmp/still.png"),
+                output_video=Path("/tmp/out.mp4"),
+                ken_burns_zoom=0.75,
+            ),
+            sfa.AssemblySpec(
+                input_video=Path("/tmp/still.png"),
+                output_video=Path("/tmp/out.mp4"),
+                keep_source_audio=True,
+            ),
+        ]
+        for spec in bad_still_specs:
+            with self.subTest(bad_spec=spec):
+                with self.assertRaises(ValueError):
+                    sfa.build_ffmpeg_command(spec)
+
+    def test_mandatory_made_with_ai_enforcement(self) -> None:
+        manifest = {
+            "assets": [
+                {
+                    "id": "FC-S01__FC-S01-01.mp4",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.mp4",
+                    "rel_path": "FC-S01/FC-S01-01.mp4",
+                    "media_type": "video",
+                    "status": "PASS",
+                    "keeper": True,
+                }
+            ]
+        }
+
+        # Omitting ai_disclosure_badge still forces badge ON in batch plan & ffmpeg vf
+        omitted_recipe = [
+            {
+                "reel_id": "FC-R01-implicit-badge",
+                "scene": "FC-S01",
+                "shot": "FC-S01-01",
+                "media_type": "video",
+                "audio_mode": "muted",
+            }
+        ]
+        plan_ok = sfa.plan_batch_from_manifest(
+            manifest,
+            omitted_recipe,
+            output_dir=Path("/tmp/out_ai"),
+            check_files_exist=False,
+        )
+        self.assertEqual(plan_ok.errors, [])
+        self.assertEqual(len(plan_ok.items), 1)
+        self.assertTrue(plan_ok.items[0].spec.ai_disclosure_badge)
+        vf = plan_ok.items[0].argv[plan_ok.items[0].argv.index("-vf") + 1]
+        self.assertIn("text='Made with AI'", vf)
+
+        # Explicitly attempting to disable 'Made with AI' is hard-rejected
+        disable_attempts = [
+            {"ai_disclosure_badge": False},
+            {"ai_disclosure_badge": 0},
+            {"made_with_ai": "false"},
+            {"ai_disclosure": "off"},
+        ]
+        for attempt in disable_attempts:
+            with self.subTest(attempt=attempt):
+                bad_recipe = [{
+                    "reel_id": "FC-R01-no-badge",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "video",
+                    "audio_mode": "muted",
+                    **attempt,
+                }]
+                plan_bad = sfa.plan_batch_from_manifest(
+                    manifest,
+                    bad_recipe,
+                    output_dir=Path("/tmp/out_ai"),
+                    check_files_exist=False,
+                )
+                self.assertEqual(plan_bad.items, [])
+                self.assertTrue(any("Made with AI" in e for e in plan_bad.errors))
+
+        # CLI returns exit code 1 when a recipe disables 'Made with AI'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            m_path = root / "m.json"
+            r_path = root / "r.json"
+            m_path.write_text(json.dumps(manifest), encoding="utf-8")
+            r_path.write_text(
+                json.dumps([{
+                    "reel_id": "FC-R01-no-badge",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "video",
+                    "audio_mode": "muted",
+                    "ai_disclosure_badge": False,
+                }]),
+                encoding="utf-8",
+            )
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc = sfa.main([
+                    "batch-from-manifest",
+                    "--manifest", str(m_path),
+                    "--recipes", str(r_path),
+                    "--output-dir", str(root / "out"),
+                    "--no-check-files",
+                    "--dry-run",
+                ])
+            self.assertEqual(rc, 1)
+            self.assertIn("Made with AI", err.getvalue())
+
+    def test_no_ai_voice_guard(self) -> None:
+        # Forbidden AI-voice/TTS filenames rejected at command builder level
+        forbidden_beds = (
+            Path("/tmp/ai_voice.wav"),
+            Path("/tmp/tts_hook.wav"),
+            Path("/tmp/elevenlabs_narrator.wav"),
+            Path("/tmp/voiceover_ch1.wav"),
+            Path("/tmp/cloned_voice_take.wav"),
+        )
+        for bad_bed in forbidden_beds:
+            with self.subTest(bad_bed=bad_bed):
+                spec = sfa.AssemblySpec(
+                    input_video=Path("/tmp/in.mp4"),
+                    output_video=Path("/tmp/out.mp4"),
+                    audio_bed=bad_bed,
+                )
+                with self.assertRaises(ValueError):
+                    sfa.build_ffmpeg_command(spec)
+
+        # Clean procedural instrumental bed passes
+        ok_cmd = sfa.build_ffmpeg_command(
+            sfa.AssemblySpec(
+                input_video=Path("/tmp/in.mp4"),
+                output_video=Path("/tmp/out.mp4"),
+                audio_bed=Path("/tmp/bed_528hz_sample.wav"),
+            )
+        )
+        self.assertIn("/tmp/bed_528hz_sample.wav", ok_cmd)
+
+        manifest = {
+            "assets": [
+                {
+                    "id": "FC-S01__FC-S01-01.mp4",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "filename": "FC-S01-01.mp4",
+                    "rel_path": "FC-S01/FC-S01-01.mp4",
+                    "media_type": "video",
+                    "status": "PASS",
+                    "keeper": True,
+                }
+            ]
+        }
+
+        # Forbidden recipe voice keys & non-muted/bed audio modes rejected
+        bad_voice_recipes = [
+            {"ai_voice": True},
+            {"tts_engine": "neural-tts"},
+            {"voiceover_path": "/tmp/vo.wav"},
+            {"narration_audio": "ch1.wav"},
+            {"audio_mode": "voice"},
+            {"audio_mode": "source"},
+        ]
+        for override in bad_voice_recipes:
+            with self.subTest(override=override):
+                recipe = {
+                    "reel_id": "FC-R01-voice-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "video",
+                    "audio_mode": "muted",
+                    **override,
+                }
+                plan = sfa.plan_batch_from_manifest(
+                    manifest,
+                    [recipe],
+                    output_dir=Path("/tmp/out_voice"),
+                    check_files_exist=False,
+                )
+                self.assertEqual(plan.items, [])
+                self.assertTrue(plan.errors)
+
+        # Default audio bed with forbidden voice filename rejected at batch planning level
+        with self.assertRaises(ValueError):
+            sfa.plan_batch_from_manifest(
+                manifest,
+                [{
+                    "reel_id": "FC-R01-ok",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "video",
+                    "audio_mode": "bed",
+                }],
+                output_dir=Path("/tmp/out_voice"),
+                default_audio_bed=Path("/tmp/synthetic_voice_bed.wav"),
+                check_files_exist=False,
+            )
+
+    def test_bed_v3_procedural_pure_numpy_smoke_and_iir_accuracy(self) -> None:
+        self.assertTrue(BED_V3_PATH.is_file(), f"Missing procedural bed script: {BED_V3_PATH}")
+
+        # Verify pure-NumPy: AST imports must never reference scipy
+        tree = ast.parse(BED_V3_PATH.read_text(encoding="utf-8"))
+        imported_roots: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_roots.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported_roots.add(node.module.split(".")[0])
+        self.assertIn("numpy", imported_roots)
+        self.assertNotIn("scipy", imported_roots)
+
+        # Dynamically load module from disk without mutating sys.path
+        mod_spec = importlib.util.spec_from_file_location("bed_v3_procedural_smoke", BED_V3_PATH)
+        assert mod_spec is not None and mod_spec.loader is not None
+        bed_mod = importlib.util.module_from_spec(mod_spec)
+        mod_spec.loader.exec_module(bed_mod)
+
+        # Verify exact causal one-pole IIR lowpass equivalence across block boundaries
+        rng = np.random.default_rng(12345)
+        x = rng.standard_normal(517)
+        a = 0.96
+        y_vec = bed_mod._one_pole_lp(x, a, block_size=64)
+        y_ref = np.empty_like(x)
+        prev = 0.0
+        for i, sample in enumerate(x):
+            prev = (1.0 - a) * float(sample) + a * prev
+            y_ref[i] = prev
+        self.assertTrue(np.allclose(y_vec, y_ref, atol=1e-11, rtol=1e-11))
+
+        # Smoke-test build() + write_wav() with fast sample rate
+        sr = 8000
+        secs = 1.5
+        st = bed_mod.build(seconds=secs, sr=sr, seed=20260915)
+        self.assertEqual(st.shape, (int(round(secs * sr)), 2))
+        self.assertEqual(st.dtype, np.float64)
+        self.assertTrue(np.all(np.isfinite(st)))
+        peak = float(np.max(np.abs(st)))
+        self.assertAlmostEqual(peak, 0.45, places=5)
+        # Confirm stereo decorrelation (L != R)
+        self.assertGreater(float(np.max(np.abs(st[:, 0] - st[:, 1]))), 1e-3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_out = Path(tmp) / "smoke_bed.wav"
+            bed_mod.write_wav(str(wav_out), st, sr=sr)
+            self.assertTrue(wav_out.is_file())
+            with wave.open(str(wav_out), "rb") as w:
+                self.assertEqual(w.getnchannels(), 2)
+                self.assertEqual(w.getsampwidth(), 2)
+                self.assertEqual(w.getframerate(), sr)
+                self.assertEqual(w.getnframes(), st.shape[0])
+
+        # Input validation guards
+        with self.assertRaises(ValueError):
+            bed_mod.build(seconds=0.0)
+        with self.assertRaises(ValueError):
+            bed_mod._one_pole_lp(x, 1.5)
 
 
 if __name__ == "__main__":
