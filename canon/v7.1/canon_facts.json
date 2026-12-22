@@ -27,7 +27,7 @@
     "required_pattern": "\\b15\\s+chapters\\s*\\+\\s*epilogue\\b|\\bfifteen\\s+chapters\\s+and\\s+an\\s+epilogue\\b",
     "approximate_word_count": 74000,
     "timeline_days": "Days 1-20 + Day 23 (Epilogue)",
-    "forbidden_chapter_count_pattern": "\\b(?:(?:[1-9]|1[0-4]|1[6-9]|2\\d)\\s+chapters?\\b|(?:ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)\\s+chapters?\\b)"
+    "forbidden_chapter_count_pattern": "\\b(?:(?:[1-9]|1[0-4]|1[6-9]|[2-9]\\d)\\s+chapters?\\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|sixteen|seventeen|eighteen|nineteen|twenty)\\s+chapters?\\b|(?:[1-9]|1[0-4]|1[6-9]|[2-9]\\d)\\s+cap[ií]tulos\\b)"
   },
   "pricing": {
     "currency": "USD",
@@ -41,7 +41,7 @@
       "$0.99",
       "$3.99"
     ],
-    "forbidden_price_pattern": "\\$(?!0\\.99\\b|3\\.99\\b)\\d+\\.\\d{2}\\b"
+    "forbidden_price_pattern": "[$€£]\\s?(?!0[.,]99\\b|3[.,]99\\b)\\d+(?:[.,]\\d{1,2})?|\\b(?!0[.,]99\\b|3[.,]99\\b)\\d+[.,]\\d{2}\\s?(?:USD|EUR|GBP|dollars?|d[oó]lares|euros?)\\b"
   },
   "release": {
     "window": "2027",
@@ -60,7 +60,7 @@
     "forbidden_exact_date_rules": [
       {
         "id": "release-exact-month-day-2027",
-        "pattern": "(?:\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+2027\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?),?\\s+2027\\b)",
+        "pattern": "(?:\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+2027\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?,?\\s+2027\\b|\\b\\d{1,2}\\s+de\\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)(?:\\s+de)?\\s+2027\\b)",
         "reason": "Canon v7.1 release window is '2027' only; exact day/month launch dates are forbidden"
       },
       {
@@ -69,13 +69,18 @@
         "reason": "Canon v7.1 release window is '2027' only; exact ISO launch dates are forbidden"
       },
       {
+        "id": "release-exact-numeric-2027",
+        "pattern": "\\b\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]2027\\b|\\b2027[/.](?:0?[1-9]|1[0-2])(?:[/.]\\d{1,2})?\\b",
+        "reason": "Canon v7.1 release window is '2027' only; numeric DD/MM/2027, MM/DD/2027 or 2027/MM launch dates are forbidden"
+      },
+      {
         "id": "release-exact-quarter-2027",
-        "pattern": "\\bQ[1-4]\\s+2027\\b",
+        "pattern": "\\b(?:Q|T)[1-4]\\s+(?:of\\s+|de\\s+)?2027\\b|\\bH[12]\\s+2027\\b|\\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\\s+quarter\\s+(?:of\\s+)?2027\\b|\\b(?:early|mid|late|end\\s+of|finales\\s+de|principios\\s+de|mediados\\s+de)[-\\s]+2027\\b",
         "reason": "Canon v7.1 release window is '2027' only; quarter launch commitments are forbidden"
       },
       {
         "id": "release-exact-month-2027",
-        "pattern": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\\s+2027\\b",
+        "pattern": "\\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|spring|summer|fall|autumn|winter)\\.?\\s+(?:of\\s+)?2027\\b|\\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre|primavera|verano|oto[ñn]o|invierno)\\s+(?:de\\s+|del\\s+)?2027\\b",
         "reason": "Canon v7.1 release window is '2027' only; month or season launch commitments are forbidden"
       },
       {
@@ -134,12 +139,12 @@
     "forbidden_claim_rules": [
       {
         "id": "claim-preorder",
-        "pattern": "\\bpre-?order\\b|\\bprerreserva\\b",
+        "pattern": "\\bpre[-\\s]?orders?\\b|\\bpre[-\\s]?ordering\\b|\\bpre[-\\s]?venta\\b|\\bprerreservas?\\b|\\breserva\\s+ya\\b",
         "reason": "Unverified pre-order claim forbidden before live listings"
       },
       {
         "id": "claim-available-now",
-        "pattern": "\\bavailable\\s+now\\b",
+        "pattern": "\\bavailable\\s+(?:now|today)\\b|\\bout\\s+now\\b|\\bya\\s+disponible\\b|\\bdisponible\\s+(?:ya|ahora)\\b",
         "reason": "Unverified 'available now' claim forbidden before 2027 release"
       }
     ]
@@ -153,9 +158,10 @@
       "population": 8000000,
       "forbidden_drifts": [
         "Neo-Veridia",
-        "Neo Veridia"
+        "Neo Veridia",
+        "NeoVeridia"
       ],
-      "forbidden_pattern": "Neo[- ]Veridia"
+      "forbidden_pattern": "\\bNeo[\\s\\-_.]*Veridia\\b"
     },
     "frequencies": {
       "control": {
@@ -283,12 +289,14 @@
       "canonical_relation": "partner",
       "description": "Kora Vega is Mileo Chen's partner in the resistance (never Mileo's sister or 'Kora Chen').",
       "required_pattern": "Kora\\s+Vega[^.!?\\n]{0,140}\\bpartner\\b|\\bpartner\\b[^.!?\\n]{0,140}Kora\\s+Vega",
+      "required_negation_guard_pattern": "\\b(?:not|never|no\\s+longer|isn['’]t|wasn['’]t|former|ex)\\b",
       "forbidden_drifts": [
         "sister",
         "sibling",
         "Kora Chen"
       ],
-      "forbidden_pattern": "Kora(?:\\s+Vega)?[^.!?\\n]{0,120}\\b(?:sister|sibling)\\b|\\b(?:sister|sibling)\\b[^.!?\\n]{0,120}\\bKora\\b|\\bKora\\s+Chen\\b"
+      "forbidden_pattern": "\\bKora(?:\\s+Vega)?\\b[^.!?\\n]{0,120}(?:[.!?]+\\s*[^.!?\\n]{0,120})?\\b(?:sisters?|siblings?)\\b|\\b(?:sisters?|siblings?)\\b[^.!?\\n]{0,120}(?:[.!?]+\\s*[^.!?\\n]{0,120})?\\bKora\\b|\\bMileo(?:\\s+Chen)?['’]s\\s+(?:(?:little|younger|older|big|baby|kid|twin)\\s+)?(?:sister|sibling)\\b|\\bKora[\\s\\-_.]*Chen\\b",
+      "negated_relation_pattern": "\\bKora(?:\\s+Vega)?\\b,?\\s+(?:is|was|has\\s+been|remains)(?:\\s+(?:not|never|no\\s+longer)|n['’]t)\\s+(?:(?:really|truly|actually|his|her|Mileo(?:\\s+Chen)?['’]s|a|an|the)\\s+){0,3}partners?\\b|\\bKora(?:\\s+Vega)?\\b[^.!?\\n]{0,60}\\b(?:ex-?\\s?partner|former\\s+partner)\\b"
     }
   ],
   "disclosures": {
@@ -329,7 +337,7 @@
       "forbidden_rules": [
         {
           "id": "brand-goalchain",
-          "pattern": "\\bGoalChain\\b",
+          "pattern": "\\bGoal[\\s\\-_.]?Chain\\b",
           "reason": "GoalChain term leak on literary surface"
         },
         {
@@ -339,12 +347,12 @@
         },
         {
           "id": "brand-crypto",
-          "pattern": "\\bcrypto(?:currency)?\\b",
+          "pattern": "\\bcrypto(?:currenc(?:y|ies)|s)?\\b|\\bcripto(?:monedas?|s)?\\b",
           "reason": "Crypto term leak on literary surface"
         },
         {
           "id": "brand-wallet",
-          "pattern": "\\bwallet\\b",
+          "pattern": "\\bwallets?\\b|\\bbilleteras?\\s+(?:digitales?|cripto)\\b",
           "reason": "Wallet term leak on literary surface"
         },
         {
@@ -354,7 +362,7 @@
         },
         {
           "id": "brand-web3",
-          "pattern": "\\bweb3\\b",
+          "pattern": "\\bweb[\\s\\-]?3(?:\\.0)?\\b",
           "reason": "Web3 term leak on literary surface"
         },
         {
@@ -369,7 +377,7 @@
         },
         {
           "id": "brand-onchain",
-          "pattern": "\\bon-?chain\\b",
+          "pattern": "\\bon[\\s\\-]?chain\\b",
           "reason": "On-chain term leak on literary surface"
         },
         {
@@ -404,7 +412,7 @@
         },
         {
           "id": "brand-play-url",
-          "pattern": "play\\.goalworld\\.fun",
+          "pattern": "\\bplay\\s*(?:\\.|\\[\\.\\]|\\(\\.\\)|\\bdot\\b)\\s*goalworld\\s*(?:\\.|\\[\\.\\]|\\(\\.\\)|\\bdot\\b)\\s*fun\\b",
           "reason": "play.goalworld.fun link leak on literary surface"
         }
       ]
@@ -417,7 +425,7 @@
       ],
       "network_policy": "Solana Devnet only (no mainnet SOL, no real money)",
       "description": "GoalChain Play surfaces must have ZERO investment, presale, mainnet-SOL, revenue-share, buyback, yield, or play-to-earn claims.",
-      "allow_if_preceded_by": "(?:never|not|no|nor|nothing|without|zero)\\b[^,;:.!?\\n]{0,45}$",
+      "allow_if_preceded_by": "\\b(?:never|not|no|nor|without|zero)\\s+(?:(?:as|an?|any|the|real|for|financial|official|token)\\s+){0,3}$",
       "forbidden_rules": [
         {
           "id": "play-investment",

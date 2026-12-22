@@ -126,4 +126,41 @@ python3 goalworld_site/tools/living_canon_compiler.py --strict --json --emit-man
 
 ---
 
+## 5. Opus+Neon Adversarial Peer Review & Hardening (`v1.1.0`, `2026-12-22`)
+
+An adversarial two-pass peer review (Opus hardening pass + Neon verification, bug-catch, and regression-lock pass) audited `canon/v7.1/canon_facts.json` and `goalworld_site/tools/living_canon_compiler.py` against Unicode obfuscation, HTML/JSON decoding evasion, relationship-negation bypasses, regex neutering, and filesystem symlink escapes.
+
+### Findings & Fixes
+
+1. **[P1 · Fixed] Unicode homoglyph, fullwidth, dash, and zero-width evasion (`living_canon_compiler.py`)**
+   - *Finding:* Fullwidth characters, soft hyphens/zero-width joiners, non-ASCII dashes, and Cyrillic/Greek confusables could split or disguise forbidden brand/lore terms without altering visual rendering.
+   - *Fix:* Added `normalize_for_scan()` (NFKC normalization → strip invisible/format code points → fold Unicode dashes to `-` → fold high-confidence Cyrillic/Greek homoglyphs via `CONFUSABLES_TABLE`) before every `_scan_rules()` pass.
+2. **[P1 · Fixed] HTML inline-tag, comment-split, entity, percent-encoding, and JSON escape evasion (`living_canon_compiler.py`)**
+   - *Finding (Opus):* Splitting tokens across inline tags (`Goal<span>Chain</span>`), HTML entities (`&#97;`, `&#46;`), URL percent-encoding (`%53`), `<noscript>`/`<template>` blocks, form attributes (`placeholder`/`value`), or JSON `\uXXXX` escapes could evade plain-text scanning.
+   - *Finding (Neon):* `LiteraryHtmlInspector.handle_comment()` initially appended comment text inline into `glued_parts`, allowing a non-empty comment (`Sol<!-- split -->ana`) to insert text between adjacent rendered runs and bypass `brand-solana` even though browsers render HTML comments as zero characters.
+   - *Fix:* Implemented `glued_text` (inline tags glued, block tags spaced, `<noscript>`/`<template>` and `GLUED_TEXT_ATTRS` included), separate `comment_text` capture so comments never break adjacent rendered text while comment bodies are still scanned, `_decoded_markup_variants()` (raw + HTML-unescaped + URL-unquoted), `json_text_blob()` for decoded JSON/JSON-LD scanning, and de-duplicated `_scan_variants()`. Removed unused `tempfile` import.
+3. **[P1 · Fixed] Kora Vega partner-negation & cross-sentence drift bypass (`canon_facts.json`, `living_canon_compiler.py`)**
+   - *Finding:* Negated phrasing (`Kora Vega is not Mileo's partner` / `former partner` / `ex-partner`) could satisfy the affirmative `required_pattern` regex, and cross-sentence sibling drift could evade single-sentence windows.
+   - *Fix:* Added `required_negation_guard_pattern` and `negated_relation_pattern` (`canon-kora-negated-partner`), enforced affirmative matching via `kora_partner_affirmed()` / `_affirmative_search()`, and widened cross-sentence relationship drift coverage.
+4. **[P1 · Fixed] Silent rule neutering, permissive allow-lists, and bilingual/numeric drift gaps (`canon_facts.json`, `living_canon_compiler.py`)**
+   - *Finding:* A syntactically valid but empty-matching, duplicate, or overly tight regex—or a loose Play `allow_if_preceded_by` disclaimer—could fail-open silently; Spanish/bilingual variants, numeric `2027` launch-date formats, and obfuscated Play URL delimiters were also under-covered.
+   - *Fix:* Added fail-closed schema checks (`_degenerate_rule_reason`, `_permissive_allow_reason`, duplicate rule-ID detection), **43 built-in rule canaries** (`_run_rule_canaries`), tightened `goalchain_play.allow_if_preceded_by`, added `release-exact-numeric-2027`, and broadened bilingual/delimiter patterns in `canon/v7.1/canon_facts.json` (total compiled rules: `49` → **`51`**).
+5. **[P2 · Fixed] Dist surface path traversal & symlink escape (`living_canon_compiler.py`)**
+   - *Finding:* Tampered `live_dist_*_surfaces` entries or symlinks inside `dist/` pointing outside `dist/` were not explicitly confined.
+   - *Fix:* Enforced `_safe_rel_surface()` during `canon_schema` validation (`canon-surface-path-unsafe`) and `_is_within(full_path, dist_dir)` fail-closed exit-`2` checks on both required and optional `dist/` surfaces.
+
+### Post-Hardening Verification & Exact Counts (`2026-12-22`)
+
+- **`canon/v7.1/canon_facts.json`:** `18,597` bytes (`501` lines), SHA-256 `86f21d984a5835c74553e60b5973c3126cd548aef02a3ddaf0cb1296a299350a`
+- **`goalworld_site/tools/living_canon_compiler.py`:** `v1.1.0` (`2,444` lines, `102,804` bytes)
+- **`node goalworld_site/build.mjs`:** exit `0` — `14` pages (`26` HTML files), `sitemap.xml` (`13` URLs), `press-kit.zip` (`767 KB`), `0` banned-claims violations across `34` output files
+- **`python3 goalworld_site/tools/living_canon_compiler.py --strict`:** exit `0` — `VERDICT: PASS (6/6 targets passed, 0 errors, 0 warnings, 512 ms)` · **`51` rules compiled** (`6` exact-date/stale-year, `9` retailer/distributor, `2` premature-claim, `1` lore-drift, `16` literary brand-boundary, `7` Play brand-boundary, `3` Universe spoiler, `7` core scalar/pattern guards) · **`43` built-in rule canaries passed** · `9` verified manifest artifacts
+- **`python3 goalworld_site/tools/site_ci_runner.py --strict`:** exit `0` — `VERDICT: PASS (4/4 gates passed, 0 errors, 0 warnings, 32772 ms)`
+  - `build`: `PASS` (`26` HTML files, `0` unresolved placeholders)
+  - `launch_readiness`: `PASS` (`7/7` sub-gates)
+  - `reader_a11y_canon`: `PASS` (`2` pages, `8/8` AA, `7` AAA)
+  - `unittests`: `PASS` — **`117` tests OK** (`29` in `test_living_canon_compiler.py`, including `8` adversarial hardening tests in `TestLivingCanonCompilerAdversarialHardening`; `0` failures, `0` errors, `0` skipped)
+
+---
+
 `REVIEW: approved`

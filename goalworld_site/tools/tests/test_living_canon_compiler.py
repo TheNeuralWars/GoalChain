@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tempfile
@@ -510,6 +512,159 @@ class TestLivingCanonCompilerExitCode2(WorkspaceFixtureMixin, unittest.TestCase)
 
         rc_flag, _, _ = _run_cli(["--unknown-flag-xyz"])
         self.assertEqual(rc_flag, 2)
+
+
+class TestLivingCanonCompilerAdversarialHardening(WorkspaceFixtureMixin, unittest.TestCase):
+    """Regression locks for the Opus+Neon adversarial hardening (Unicode, entities, negation, symlink, canaries)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        res, rs = lcc.compile_canon_schema(_read_json(REAL_CANON), "canon/v7.1/canon_facts.json")
+        assert rs is not None and res.status == "PASS", res.to_dict()
+        cls.rs = rs
+
+    def _hits(self, text: str, rules) -> set[str]:
+        return {f.code for f in lcc._scan_rules(text, rules, target="t", rel_path="p")}
+
+    def test_unicode_normalization_defeats_obfuscation(self) -> None:
+        self.assertEqual(lcc.normalize_for_scan("Ｎｅｏ\u2014Ｖｅｒｉｄｉａ"), "Neo-Veridia")
+        self.assertEqual(lcc.normalize_for_scan("Go\u200balCh\u00adain"), "GoalChain")
+        self.assertEqual(lcc.normalize_for_scan("S\u043el\u0430na"), "Solana")  # Cyrillic о/а homoglyphs
+        self.assertEqual(lcc.normalize_for_scan("N\u0435\u03bf-Veridia"), "Neo-Veridia")  # Cyrillic е + Greek ο
+        self.assertEqual(lcc.normalize_for_scan(""), "")
+        for obf in ("Ｎｅｏ-Ｖｅｒｉｄｉａ", "Neo\u2011Veridia", "N\u200beo-Veridia", "N\u0435\u03bf-Veridia"):
+            self.assertTrue(self._hits(obf, [self.rs.city_drift_rule]), obf)
+        for obf in ("Ｓｏｌａｎａ", "S\u043el\u0430na", "G\u043e\u0430l\u0421hain"):
+            self.assertTrue(self._hits(obf, self.rs.literary_brand_rules), obf)
+        self.assertFalse(self._hits("Neo-Citania", [self.rs.city_drift_rule]))
+
+    def test_html_entity_and_percent_decoding_variants(self) -> None:
+        variants = lcc._decoded_markup_variants("Go&#97;lCh&#x61;in %53olana")
+        self.assertIn("GoalChain %53olana", variants)
+        self.assertIn("GoalChain Solana", variants)
+        hits = lcc._scan_variants(variants, self.rs.literary_brand_rules, target="t", rel_path="p")
+        self.assertGreaterEqual(len(hits), 2)
+        self.assertEqual(len({(f.code, f.message.lower()) for f in hits}), len(hits))  # de-duplicated
+        self.assertIn("GoalChain", lcc.json_text_blob({"k": ["Go\u0061lChain", {"x": 1}]}))
+
+    def test_html_glued_inline_comment_entity_and_jsonld_evasion_blocked(self) -> None:
+        evasive_html = (
+            "<html><body>"
+            "<p>Goal<span>Chain</span></p>"
+            "<p>Sol<!-- split -->ana</p>"
+            "<!-- hidden devnet note -->"
+            "<a href='https://play&#46;goalworld&#46;fun/app'>link</a>"
+            "<noscript>Neo&#45;Veridia</noscript>"
+            "<input placeholder='w&#97;llet'>"
+            "<script type='application/ld+json'>{\"note\": \"\\u0063rypto\"}</script>"
+            "</body></html>"
+        )
+        findings, _ = lcc._scan_literary_html_surface(
+            raw_html=evasive_html,
+            rel_path="evasion.html",
+            surface_kind="extra",
+            ruleset=self.rs,
+            ucanon_expected=None,
+        )
+        codes = {f.code for f in findings}
+        for expected in (
+            "brand-goalchain",
+            "brand-solana",
+            "brand-devnet",
+            "brand-play-url",
+            "canon-neo-veridia-drift",
+            "brand-wallet",
+            "brand-crypto",
+        ):
+            self.assertIn(expected, codes)
+
+    def test_kora_negation_cannot_satisfy_partner_requirement(self) -> None:
+        self.assertTrue(self.rs.kora_partner_affirmed("Kora Vega, his partner in the resistance."))
+        self.assertFalse(self.rs.kora_partner_affirmed("Kora Vega is not Mileo's partner."))
+        self.assertFalse(self.rs.kora_partner_affirmed("Kora Vega was never his partner."))
+        self.assertFalse(self.rs.kora_partner_affirmed("Kora Vega, Mileo's former partner."))
+        self.assertIn("canon-kora-negated-partner", self._hits("Kora Vega is not Mileo's partner.", self.rs.kora_rules))
+        self.assertIn("canon-kora-negated-partner", self._hits("Kora Vega is his ex-partner.", self.rs.kora_rules))
+        self.assertTrue(self._hits("Kora Vega leads the raid. She is Mileo's sister.", self.rs.kora_rules))
+        self.assertFalse(self._hits("Kora Vega, Mileo Chen's partner in the resistance.", self.rs.kora_rules))
+
+        findings, _ = lcc._scan_literary_html_surface(
+            raw_html="<main><p>15 chapters + epilogue. Kora Vega is not Mileo's partner.</p></main>",
+            rel_path="book.html",
+            surface_kind="book",
+            ruleset=self.rs,
+            ucanon_expected=None,
+        )
+        codes = {f.code for f in findings}
+        self.assertIn("canon-kora-negated-partner", codes)
+        self.assertIn("canon-missing-kora-partner", codes)
+
+    def test_builtin_canaries_pass_and_neutered_or_noisy_rule_fails_closed(self) -> None:
+        findings, passed = lcc._run_rule_canaries(self.rs, "canon.json")
+        self.assertEqual(findings, [])
+        self.assertGreaterEqual(passed, 43)
+        neutered = dataclasses.replace(
+            self.rs,
+            city_drift_rule=dataclasses.replace(self.rs.city_drift_rule, regex=re.compile(r"(?!x)x")),
+        )
+        bad, _ = lcc._run_rule_canaries(neutered, "canon.json")
+        self.assertIn("canon-rule-canary-missed", {f.code for f in bad})
+
+        noisy = dataclasses.replace(
+            self.rs,
+            city_drift_rule=dataclasses.replace(self.rs.city_drift_rule, regex=re.compile(r"Neo-Citania|Neo-Veridia")),
+        )
+        fp, _ = lcc._run_rule_canaries(noisy, "canon.json")
+        self.assertIn("canon-rule-canary-false-positive", {f.code for f in fp})
+
+    def test_schema_rejects_degenerate_duplicate_permissive_and_unsafe_paths(self) -> None:
+        canon = _read_json(REAL_CANON)
+        canon["brand_boundaries"]["literary"]["live_dist_optional_surfaces"].append("../escape.html")
+        canon["brand_boundaries"]["literary"]["forbidden_rules"].extend(
+            [
+                {"id": "brand-solana", "pattern": "\\bduplicate\\b", "reason": "dup"},
+                {"id": "brand-empty", "pattern": ".*", "reason": "degenerate"},
+            ]
+        )
+        canon["brand_boundaries"]["goalchain_play"]["allow_if_preceded_by"] = ".*"
+        res, _ = lcc.compile_canon_schema(canon, "canon.json")
+        codes = {f.code for f in res.findings}
+        self.assertEqual(res.status, "FAIL")
+        self.assertIn("canon-surface-path-unsafe", codes)
+        self.assertIn("canon-schema-rule-duplicate-id", codes)
+        self.assertIn("canon-schema-rule-degenerate", codes)
+        self.assertIn("canon-play-allow-permissive", codes)
+
+        self.assertIn("play-presale", self._hits("No fees, just a huge presale", self.rs.play_brand_rules))
+        self.assertFalse(self._hits("No presale, never an investment.", self.rs.play_brand_rules))
+
+    def test_unsafe_surface_paths_rejected(self) -> None:
+        for rel in ("../etc/passwd.html", "/abs.html", "a\\b.html", "C:x.html", "a//b.html", "x.js", None, ""):
+            self.assertFalse(lcc._safe_rel_surface(rel), rel)
+        self.assertTrue(lcc._safe_rel_surface("book/index.html"))
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks unsupported")
+    def test_symlinked_surface_escaping_dist_exits_2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            paths = self._clone_workspace(tmpdir)
+            outside = os.path.join(tmpdir, "outside_book.html")
+            book_p = os.path.join(paths["dist"], "book.html")
+            shutil.move(book_p, outside)
+            os.symlink(outside, book_p)
+            self.assertFalse(lcc._is_within(book_p, paths["dist"]))
+            rc, report = self._run_on_workspace(paths)
+            self.assertEqual(rc, 2)
+            self.assertEqual(report["exit_code"], 2)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            paths = self._clone_workspace(tmpdir)
+            outside_m = os.path.join(tmpdir, "outside_mirror.html")
+            mirror_p = os.path.join(paths["dist"], "book", "index.html")
+            shutil.move(mirror_p, outside_m)
+            os.symlink(outside_m, mirror_p)
+            rc_m, report_m = self._run_on_workspace(paths)
+            self.assertEqual(rc_m, 2)
+            self.assertEqual(report_m["exit_code"], 2)
 
 
 if __name__ == "__main__":

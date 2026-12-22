@@ -46,18 +46,51 @@ import os
 import re
 import sys
 import time
+import unicodedata
+import urllib.parse
 import zipfile
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SITE_DIR = os.path.dirname(TOOLS_DIR)
 DEFAULT_REPO_ROOT = os.path.dirname(DEFAULT_SITE_DIR)
 
-COMPILER_VERSION = "1.0.0"
+COMPILER_VERSION = "1.1.0"
 MANIFEST_VERSION = "1.0.0"
 
 SKIP_HTML_TEXT_TAGS = frozenset({"script", "style", "noscript", "template"})
+# Raw-text tags whose content never renders (glued scan still covers noscript/template, which ship publicly).
+NON_RENDERED_TAGS = frozenset({"script", "style"})
+# Inline phrasing tags: browsers render adjacent text runs contiguously ("Goal<span>Chain</span>" => "GoalChain").
+INLINE_HTML_TAGS = frozenset(
+    {
+        "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins",
+        "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "tt", "u",
+        "var", "wbr",
+    }
+)
+GLUED_TEXT_ATTRS = ("alt", "title", "aria-label", "aria-description", "placeholder", "aria-placeholder", "label", "value")
 HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+# Invisible / format characters used to split forbidden words without changing rendering
+# (soft hyphen, ZW space/joiners, LRM/RLM, bidi embeddings/isolates, word joiner, BOM, variation selectors, tags).
+INVISIBLE_CHARS_RE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+    "\u2060-\u2064\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e007f]"
+)
+UNICODE_DASHES_RE = re.compile("[\u2010-\u2015\u2043\u2212\u2e3a\u2e3b\ufe58\ufe63\uff0d]")
+# High-confidence Cyrillic/Greek -> Latin confusables (UTS #39 subset) for mixed-script homoglyph evasion.
+CONFUSABLES_TABLE = str.maketrans(
+    {
+        "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+        "\u0456": "i", "\u0458": "j", "\u0455": "s", "\u0501": "d", "\u04cf": "l", "\u051b": "q", "\u051d": "w",
+        "\u0261": "g", "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H",
+        "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0406": "I", "\u0408": "J",
+        "\u0405": "S", "\u04c0": "I", "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+        "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T",
+        "\u03a5": "Y", "\u03a7": "X", "\u03bf": "o", "\u03b1": "a", "\u03b9": "i", "\u03ba": "k", "\u03c1": "p",
+        "\u03bd": "v",
+    }
+)
 PLAY_SCAN_EXTENSIONS = frozenset({".html", ".htm", ".md", ".txt", ".json", ".ts", ".tsx", ".js", ".jsx"})
 ZIP_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".json", ".html", ".htm", ".svg", ".xml", ".csv", ".yaml", ".yml"})
 MAX_ZIP_TEXT_BYTES = 5 * 1024 * 1024
@@ -65,6 +98,37 @@ MAX_ZIP_TEXT_BYTES = 5 * 1024 * 1024
 
 class InputError(Exception):
     """Raised on missing required files, invalid paths, malformed JSON, or bad CLI args (exit 2)."""
+
+
+def normalize_for_scan(text: str) -> str:
+    """Canonicalize text before forbidden-rule scanning so rendering-equivalent obfuscation cannot false-green.
+
+    NFKC (fullwidth/math letters, NBSP, ligatures) -> strip invisible format chars -> fold Unicode dashes
+    to '-' -> fold high-confidence Cyrillic/Greek homoglyphs to Latin.
+    """
+    if not text:
+        return text
+    out = unicodedata.normalize("NFKC", text)
+    out = INVISIBLE_CHARS_RE.sub("", out)
+    out = UNICODE_DASHES_RE.sub("-", out)
+    return out.translate(CONFUSABLES_TABLE)
+
+
+def json_text_blob(obj: Any) -> str:
+    """Newline-joined decoded JSON keys + string values (defeats \\uXXXX escapes in raw JSON source)."""
+    parts: list[str] = []
+    stack: list[Any] = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str):
+            parts.append(cur)
+        elif isinstance(cur, Mapping):
+            for k, v in cur.items():
+                parts.append(str(k))
+                stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(reversed(cur))
+    return "\n".join(parts)
 
 
 @dataclasses.dataclass
@@ -153,6 +217,12 @@ class LiteraryHtmlInspector(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.text_parts: list[str] = []
+        # Rendering-accurate text: inline runs glued, block boundaries spaced, includes noscript/template
+        # and form-ish attributes (placeholder/value/label). Comments are captured separately so a non-empty
+        # comment ("Sol<!-- split -->ana") cannot break adjacent rendered text while still being scanned.
+        self.glued_parts: list[str] = []
+        self.comment_parts: list[str] = []
+        self._non_rendered_depth = 0
         self.forms: list[dict[str, str]] = []
         self.jsonld_blocks: list[str] = []
         self.universe_bootstrap_raw: str | None = None
@@ -181,6 +251,10 @@ class LiteraryHtmlInspector(HTMLParser):
 
         if tag_l in SKIP_HTML_TEXT_TAGS:
             self._skip_depth += 1
+        if tag_l in NON_RENDERED_TAGS:
+            self._non_rendered_depth += 1
+        if tag_l not in INLINE_HTML_TAGS:
+            self.glued_parts.append(" ")
 
         if tag_l == "form":
             self.forms.append(attr_map)
@@ -189,6 +263,10 @@ class LiteraryHtmlInspector(HTMLParser):
             val = attr_map.get(key)
             if val:
                 self.text_parts.append(val)
+        for key in GLUED_TEXT_ATTRS:
+            val = attr_map.get(key)
+            if val:
+                self.glued_parts.append(f" {val} ")
 
         if tag_l == "meta":
             mname = attr_map.get("name", "").lower()
@@ -201,6 +279,9 @@ class LiteraryHtmlInspector(HTMLParser):
                 content = attr_map.get("content", "")
                 if content:
                     self.text_parts.append(content)
+            content_any = attr_map.get("content", "")
+            if content_any:
+                self.glued_parts.append(f" {content_any} ")
 
     def handle_endtag(self, tag: str) -> None:
         tag_l = tag.lower()
@@ -214,17 +295,46 @@ class LiteraryHtmlInspector(HTMLParser):
             self._script_buf = []
         if tag_l in SKIP_HTML_TEXT_TAGS and self._skip_depth > 0:
             self._skip_depth -= 1
+        if tag_l in NON_RENDERED_TAGS and self._non_rendered_depth > 0:
+            self._non_rendered_depth -= 1
+        if tag_l not in INLINE_HTML_TAGS:
+            self.glued_parts.append(" ")
 
     def handle_data(self, data: str) -> None:
         if self._capture_script is not None:
             self._script_buf.append(data)
         if self._skip_depth == 0:
             self.text_parts.append(data)
+        if self._non_rendered_depth == 0:
+            self.glued_parts.append(data)
+
+    def handle_comment(self, data: str) -> None:
+        # Comments ship in public page source, but render as zero characters between adjacent text runs;
+        # capture them separately so "Sol<!-- split -->ana" still glues to "Solana" while comments are scanned too.
+        self.comment_parts.append(data)
 
     @property
     def visible_text(self) -> str:
         raw = " ".join(self.text_parts)
         return re.sub(r"\s+", " ", html.unescape(raw)).strip()
+
+    @property
+    def glued_text(self) -> str:
+        return re.sub(r"\s+", " ", html.unescape("".join(self.glued_parts))).strip()
+
+    @property
+    def comment_text(self) -> str:
+        return re.sub(r"\s+", " ", html.unescape(" ".join(self.comment_parts))).strip()
+
+    @property
+    def jsonld_decoded_text(self) -> str:
+        out: list[str] = []
+        for block in self.jsonld_blocks:
+            try:
+                out.append(json_text_blob(json.loads(block)))
+            except (json.JSONDecodeError, ValueError):
+                out.append(block)
+        return "\n".join(out)
 
 
 def inspect_html(markup: str) -> LiteraryHtmlInspector:
@@ -298,6 +408,7 @@ def _compile_rule_list(
         )
         return compiled, findings
 
+    seen_ids: set[str] = set()
     for idx, entry in enumerate(raw_rules):
         if not isinstance(entry, Mapping):
             findings.append(
@@ -328,11 +439,23 @@ def _compile_rule_list(
                 Finding("canon_schema", "error", "canon-schema-rule-reason", f"{section}.{rid}", "Rule missing 'reason'")
             )
             continue
+        if rid in seen_ids:
+            findings.append(
+                Finding("canon_schema", "error", "canon-schema-rule-duplicate-id", f"{section}.{rid}", f"Duplicate rule id {rid!r} (shadowing risk)")
+            )
+            continue
+        seen_ids.add(rid)
         try:
             rx = re.compile(pat, re.IGNORECASE)
         except re.error as exc:
             findings.append(
                 Finding("canon_schema", "error", "canon-schema-rule-regex", f"{section}.{rid}", f"Invalid regex: {exc}")
+            )
+            continue
+        degenerate = _degenerate_rule_reason(rx)
+        if degenerate:
+            findings.append(
+                Finding("canon_schema", "error", "canon-schema-rule-degenerate", f"{section}.{rid}", degenerate)
             )
             continue
         allow_rx = default_allow
@@ -350,8 +473,31 @@ def _compile_rule_list(
                     )
                 )
                 continue
+            permissive = _permissive_allow_reason(allow_rx)
+            if permissive:
+                findings.append(
+                    Finding("canon_schema", "error", "canon-schema-allow-permissive", f"{section}.{rid}", permissive)
+                )
+                continue
         compiled.append(CompiledRule(id=rid, pattern=pat, reason=reason, regex=rx, allow_regex=allow_rx))
     return compiled, findings
+
+
+# Neutral, non-negated prefixes an allow-list must never accept (otherwise the rule is silently disabled).
+ALLOW_LIST_NEUTRAL_PREFIXES = ("", "Buy now: ", "A huge ", "Official ", "No fees, just a huge ", "nothing beats this ")
+
+
+def _degenerate_rule_reason(rx: re.Pattern[str]) -> str | None:
+    if rx.search("") is not None:
+        return f"Regex {rx.pattern!r} matches the empty string (malformed alternation/quantifier)"
+    return None
+
+
+def _permissive_allow_reason(rx: re.Pattern[str]) -> str | None:
+    for prefix in ALLOW_LIST_NEUTRAL_PREFIXES:
+        if rx.search(prefix) is not None:
+            return f"allow_if_preceded_by {rx.pattern!r} accepts non-negated prefix {prefix!r} (bypass)"
+    return None
 
 
 def _snippet(text: str, start: int, end: int, radius: int = 48) -> str:
@@ -372,6 +518,7 @@ def _scan_rules(
 ) -> list[Finding]:
     findings: list[Finding] = []
     seen_codes: set[tuple[str, str]] = set()
+    text = normalize_for_scan(text)
     for rule in rules:
         for match in rule.regex.finditer(text):
             if rule.allow_regex is not None:
@@ -395,6 +542,61 @@ def _scan_rules(
                 )
             )
     return findings
+
+
+def _scan_variants(
+    variants: Sequence[str],
+    rules: Sequence[CompiledRule],
+    *,
+    target: str,
+    rel_path: str,
+    seen: set[tuple[str, str]] | None = None,
+) -> list[Finding]:
+    """Scan several decoded renderings of one surface; de-duplicate by (code, message)."""
+    seen = set() if seen is None else seen
+    out: list[Finding] = []
+    done: set[str] = set()
+    for text in variants:
+        if not text or text in done:
+            continue
+        done.add(text)
+        for f in _scan_rules(text, rules, target=target, rel_path=rel_path):
+            key = (f.code, f.message.lower())
+            if key not in seen:
+                seen.add(key)
+                out.append(f)
+    return out
+
+
+def _decoded_markup_variants(raw: str) -> list[str]:
+    """Raw markup + entity-decoded + percent-decoded renderings (href/src/attr obfuscation)."""
+    unescaped = html.unescape(raw)
+    return [raw, unescaped, urllib.parse.unquote(unescaped)]
+
+
+def _affirmative_search(rx: re.Pattern[str], text: str, negation_rx: re.Pattern[str] | None) -> bool:
+    """True iff ``rx`` matches somewhere WITHOUT a negation token inside the matched span."""
+    for m in rx.finditer(text):
+        if negation_rx is None or not negation_rx.search(m.group(0)):
+            return True
+    return False
+
+
+def _safe_rel_surface(rel: Any) -> bool:
+    if not isinstance(rel, str) or not rel or "\\" in rel or "\x00" in rel:
+        return False
+    if rel.startswith("/") or os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel):
+        return False
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    return rel.lower().endswith((".html", ".htm"))
+
+
+def _is_within(path: str, root: str) -> bool:
+    real_path = os.path.realpath(path)
+    real_root = os.path.realpath(root)
+    return real_path == real_root or real_path.startswith(real_root.rstrip(os.sep) + os.sep)
 
 
 def _finalize_target(
@@ -453,6 +655,104 @@ class CompiledCanonRuleset:
     literary_brand_rules: list[CompiledRule]
     play_brand_rules: list[CompiledRule]
     universe_spoiler_rules: list[CompiledRule]
+    kora_negation_rule: CompiledRule | None = None
+    kora_negation_guard_re: re.Pattern[str] | None = None
+
+    @property
+    def kora_rules(self) -> list[CompiledRule]:
+        return [self.kora_drift_rule] + ([self.kora_negation_rule] if self.kora_negation_rule else [])
+
+    def kora_partner_affirmed(self, text: str) -> bool:
+        return _affirmative_search(self.kora_required_re, text, self.kora_negation_guard_re)
+
+
+# Built-in canaries: every core compiled rule must fire on its drift sample and stay silent on canonical copy.
+# A regex that compiles but is neutered (typo, over-tight anchor) is a silent false-green; this fails it closed.
+RuleGetter = Callable[["CompiledCanonRuleset"], Sequence[CompiledRule]]
+RULE_CANARIES: tuple[tuple[str, RuleGetter, tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        "kora",
+        lambda rs: rs.kora_rules,
+        (
+            "Kora Vega is Mileo's sister.",
+            "Kora Chen",
+            "Kora Vega leads the raid. She is Mileo's sister.",
+            "Kora Vega is not Mileo's partner.",
+        ),
+        ("Kora Vega, Mileo Chen's partner in the resistance.", "Sierra, the sister beneath the commander."),
+    ),
+    ("city", lambda rs: [rs.city_drift_rule], ("Neo-Veridia", "Neo Veridia", "NeoVeridia"), ("Neo-Citania",)),
+    ("chapters", lambda rs: [rs.chapter_drift_rule], ("12 chapters", "twelve chapters"), ("15 chapters + epilogue",)),
+    ("pricing", lambda rs: [rs.pricing_drift_rule], ("$4.99", "$5", "4.99 USD"), ("$0.99 launch week, $3.99 regular",)),
+    ("ai-voice", lambda rs: [rs.ai_voice_rule], ("narrated with AI voices",), ("Made with AI",)),
+    ("17k-74k", lambda rs: [rs.expansion_boast_rule], ("from 17k to 74k words",), ("~74,000 words",)),
+    (
+        "exact-date",
+        lambda rs: rs.exact_date_rules,
+        ("March 15, 2027", "2027-03-15", "Q1 2027", "15/03/2027"),
+        ("Releasing in 2027.",),
+    ),
+    ("claims", lambda rs: rs.claim_rules, ("Pre-order now", "available now"), ("Join the 2027 waitlist",)),
+    (
+        "literary-brand",
+        lambda rs: rs.literary_brand_rules,
+        ("GoalChain", "Solana", "crypto", "wallet", "play.goalworld.fun"),
+        ("A dystopian biopunk techno-thriller set in Neo-Citania.",),
+    ),
+    (
+        "play-brand",
+        lambda rs: rs.play_brand_rules,
+        ("a great investment", "presale now open", "send mainnet SOL", "No real money, official presale"),
+        ("Never an investment. No presale. No mainnet SOL. No yield.",),
+    ),
+)
+KORA_REQUIRED_CANARIES: tuple[tuple[str, bool], ...] = (
+    ("Kora Vega, his partner in the resistance.", True),
+    ("Kora Vega is not Mileo's partner.", False),
+    ("Kora Vega was never his partner.", False),
+)
+
+
+def _run_rule_canaries(rs: "CompiledCanonRuleset", canon_rel: str) -> tuple[list[Finding], int]:
+    findings: list[Finding] = []
+    passed = 0
+    for name, getter, positives, negatives in RULE_CANARIES:
+        rules = list(getter(rs))
+        for sample in positives:
+            if _scan_rules(sample, rules, target="canon_schema", rel_path=canon_rel):
+                passed += 1
+            else:
+                findings.append(
+                    Finding("canon_schema", "error", "canon-rule-canary-missed", canon_rel, f"{name} rules failed to flag drift canary {sample!r}")
+                )
+        for sample in negatives:
+            hits = _scan_rules(sample, rules, target="canon_schema", rel_path=canon_rel)
+            if not hits:
+                passed += 1
+            else:
+                findings.append(
+                    Finding(
+                        "canon_schema",
+                        "error",
+                        "canon-rule-canary-false-positive",
+                        canon_rel,
+                        f"{name} rules flagged canonical copy {sample!r} ({', '.join(sorted({h.code for h in hits}))})",
+                    )
+                )
+    for sample, expected in KORA_REQUIRED_CANARIES:
+        if rs.kora_partner_affirmed(sample) == expected:
+            passed += 1
+        else:
+            findings.append(
+                Finding(
+                    "canon_schema",
+                    "error",
+                    "canon-kora-required-canary",
+                    canon_rel,
+                    f"Kora partner affirmation check on {sample!r}: expected {expected}, got {not expected}",
+                )
+            )
+    return findings, passed
 
 
 def compile_canon_schema(
@@ -577,6 +877,35 @@ def compile_canon_schema(
             )
         )
 
+    # Dist surface paths: safe relative .html paths only (no traversal/absolute escape), book+universe mandatory
+    req_dist = req_path(canon, "brand_boundaries", "literary", "live_dist_required_surfaces")
+    opt_dist = req_path(canon, "brand_boundaries", "literary", "live_dist_optional_surfaces")
+    if not isinstance(req_dist, list) or not {"book.html", "universe.html"} <= set(x for x in req_dist if isinstance(x, str)):
+        findings.append(
+            Finding(
+                "canon_schema",
+                "error",
+                "canon-dist-required-surfaces",
+                canon_rel,
+                "brand_boundaries.literary.live_dist_required_surfaces must include 'book.html' and 'universe.html'",
+            )
+        )
+    if opt_dist is not None and not isinstance(opt_dist, list):
+        findings.append(
+            Finding("canon_schema", "error", "canon-dist-optional-surfaces", canon_rel, "live_dist_optional_surfaces must be a list")
+        )
+    for rel in list(req_dist if isinstance(req_dist, list) else []) + list(opt_dist if isinstance(opt_dist, list) else []):
+        if not _safe_rel_surface(rel):
+            findings.append(
+                Finding(
+                    "canon_schema",
+                    "error",
+                    "canon-surface-path-unsafe",
+                    canon_rel,
+                    f"Unsafe dist surface path {rel!r} (must be relative .html, no '..', no absolute/backslash)",
+                )
+            )
+
     # Compile all rule lists
     exact_date_rules, f1 = _compile_rule_list(req_path(canon, "release", "forbidden_exact_date_rules"), "release.forbidden_exact_date_rules")
     store_rules, f2 = _compile_rule_list(req_path(canon, "release", "forbidden_store_rules"), "release.forbidden_store_rules")
@@ -596,6 +925,11 @@ def compile_canon_schema(
             findings.append(
                 Finding("canon_schema", "error", "canon-play-allow-regex", canon_rel, f"Invalid goalchain_play.allow_if_preceded_by: {exc}")
             )
+        else:
+            permissive = _permissive_allow_reason(play_allow_rx)
+            if permissive:
+                findings.append(Finding("canon_schema", "error", "canon-play-allow-permissive", canon_rel, permissive))
+                play_allow_rx = None
 
     play_brand_rules, f6 = _compile_rule_list(
         req_path(canon, "brand_boundaries", "goalchain_play", "forbidden_rules"),
@@ -632,6 +966,10 @@ def compile_canon_schema(
         except re.error as exc:
             findings.append(Finding("canon_schema", "error", f"canon-bad-regex-{code}", canon_rel, f"Invalid regex at {field_name}: {exc}"))
             return None
+        degenerate = _degenerate_rule_reason(rx)
+        if degenerate:
+            findings.append(Finding("canon_schema", "error", f"canon-degenerate-regex-{code}", canon_rel, f"{field_name}: {degenerate}"))
+            return None
         return CompiledRule(id=code, pattern=pat, reason=reason, regex=rx)
 
     def compile_rx(pat: Any, field_name: str) -> re.Pattern[str] | None:
@@ -639,10 +977,15 @@ def compile_canon_schema(
             findings.append(Finding("canon_schema", "error", "canon-missing-regex", canon_rel, f"Missing regex at {field_name}"))
             return None
         try:
-            return re.compile(pat, re.IGNORECASE)
+            rx = re.compile(pat, re.IGNORECASE)
         except re.error as exc:
             findings.append(Finding("canon_schema", "error", "canon-invalid-regex", canon_rel, f"Invalid regex at {field_name}: {exc}"))
             return None
+        degenerate = _degenerate_rule_reason(rx)
+        if degenerate:
+            findings.append(Finding("canon_schema", "error", "canon-degenerate-regex", canon_rel, f"{field_name}: {degenerate}"))
+            return None
+        return rx
 
     chapter_required_re = compile_rx(req_path(canon, "structure", "required_pattern"), "structure.required_pattern")
     chapter_drift_rule = compile_single(
@@ -663,6 +1006,16 @@ def compile_canon_schema(
         "canon-kora-sister-or-name-drift",
         "Canon v7.1 violation: Kora Vega is Mileo Chen's partner (never sister or 'Kora Chen')",
         "relationships[kora_vega].forbidden_pattern",
+    )
+    kora_negation_rule = compile_single(
+        kora_rel.get("negated_relation_pattern") if kora_rel else None,
+        "canon-kora-negated-partner",
+        "Canon v7.1 violation: Kora Vega IS Mileo Chen's partner (negated/former-partner drift)",
+        "relationships[kora_vega].negated_relation_pattern",
+    )
+    kora_negation_guard_re = compile_rx(
+        kora_rel.get("required_negation_guard_pattern") if kora_rel else None,
+        "relationships[kora_vega].required_negation_guard_pattern",
     )
     city_drift_rule = compile_single(
         req_path(canon, "world", "city", "forbidden_pattern"),
@@ -691,7 +1044,7 @@ def compile_canon_schema(
         + len(literary_brand_rules)
         + len(play_brand_rules)
         + len(universe_spoiler_rules)
-        + 6
+        + 7
     )
     metrics = {
         "canon_version": canon.get("canon_version"),
@@ -708,6 +1061,8 @@ def compile_canon_schema(
         or pricing_drift_rule is None
         or kora_required_re is None
         or kora_drift_rule is None
+        or kora_negation_rule is None
+        or kora_negation_guard_re is None
         or city_drift_rule is None
         or ai_voice_rule is None
         or expansion_boast_rule is None
@@ -732,14 +1087,19 @@ def compile_canon_schema(
         literary_brand_rules=literary_brand_rules,
         play_brand_rules=play_brand_rules,
         universe_spoiler_rules=universe_spoiler_rules,
+        kora_negation_rule=kora_negation_rule,
+        kora_negation_guard_re=kora_negation_guard_re,
     )
+    canary_findings, canaries_passed = _run_rule_canaries(ruleset, canon_rel)
+    findings.extend(canary_findings)
+    metrics["rule_canaries_passed"] = canaries_passed
     res = _finalize_target(
         "canon_schema",
         "Canon v7.1 Knowledge Graph Schema",
         t0,
         findings,
         metrics,
-        f"v{canon.get('canon_version')} valid, {total_rules} rules compiled",
+        f"v{canon.get('canon_version')} valid, {total_rules} rules compiled, {canaries_passed} canaries passed",
     )
     return res, ruleset
 
@@ -886,12 +1246,16 @@ def validate_world_tokens(
     # Forbidden drift & literary brand-boundary scan across WORLD_TOKENS.json
     drift_rules = [
         ruleset.city_drift_rule,
-        ruleset.kora_drift_rule,
+        *ruleset.kora_rules,
         *ruleset.lore_drift_rules,
         *ruleset.store_rules,
         *ruleset.literary_brand_rules,
     ]
-    findings.extend(_scan_rules(raw_text, drift_rules, target="world_tokens", rel_path=rel_path))
+    findings.extend(
+        _scan_variants(
+            [raw_text, json_text_blob(world_tokens)], drift_rules, target="world_tokens", rel_path=rel_path
+        )
+    )
 
     metrics = {
         "characters_verified": checked_chars,
@@ -1038,7 +1402,8 @@ def validate_universe_canon(
             )
 
     # Kora partner invariant & Made with AI disclosure
-    if not ruleset.kora_required_re.search(raw_text):
+    uc_blob = json_text_blob(ucanon)
+    if not ruleset.kora_partner_affirmed(uc_blob):
         findings.append(
             Finding("universe_canon", "error", "uc-kora-partner-missing", rel_path, "universe-canon.json must explicitly identify Kora Vega as Mileo's partner")
         )
@@ -1095,7 +1460,7 @@ def validate_universe_canon(
     # Full forbidden drift, spoiler, store, exact-date, pricing, chapter & brand-boundary scan
     scan_rules = [
         ruleset.city_drift_rule,
-        ruleset.kora_drift_rule,
+        *ruleset.kora_rules,
         ruleset.chapter_drift_rule,
         ruleset.pricing_drift_rule,
         ruleset.ai_voice_rule,
@@ -1107,7 +1472,11 @@ def validate_universe_canon(
         *ruleset.universe_spoiler_rules,
         *ruleset.literary_brand_rules,
     ]
-    findings.extend(_scan_rules(raw_text, scan_rules, target="universe_canon", rel_path=rel_path))
+    findings.extend(
+        _scan_variants(
+            [raw_text, uc_blob, html.unescape(uc_blob)], scan_rules, target="universe_canon", rel_path=rel_path
+        )
+    )
 
     metrics = {
         "version": ucanon.get("version"),
@@ -1262,25 +1631,34 @@ def _scan_literary_html_surface(
     canon = ruleset.canon
     inspector = inspect_html(raw_html)
     vis = inspector.visible_text
-    raw_no_comments = HTML_COMMENT_RE.sub(" ", raw_html)
+    glued = inspector.glued_text
+    comments = inspector.comment_text
+    jsonld_decoded = inspector.jsonld_decoded_text
+    # Raw markup INCLUDING comments (they ship in public page source), plus entity- and percent-decoded
+    # renderings so href/attr obfuscation (play&#46;goalworld&#46;fun, %2E) cannot leak past the gate.
+    raw_variants = _decoded_markup_variants(raw_html)
     # Combine visible text + JSON-LD payloads for canonical text checks
     jsonld_joined = " ".join(inspector.jsonld_blocks)
     combined_text = f"{vis} {jsonld_joined}".strip()
+    seen: set[tuple[str, str]] = set()
 
     # 1. Mechanical brand-boundary separation: ZERO GoalChain/Solana/crypto/wallet terms
-    # Scan BOTH raw HTML (minus comments) and visible text so links/attrs/hrefs cannot leak either.
-    brand_hits_vis = _scan_rules(vis, ruleset.literary_brand_rules, target="dist_literary_surfaces", rel_path=rel_path)
-    seen_brand = {(f.code, f.path) for f in brand_hits_vis}
-    findings.extend(brand_hits_vis)
-    for f in _scan_rules(raw_no_comments, ruleset.literary_brand_rules, target="dist_literary_surfaces", rel_path=rel_path):
-        if (f.code, f.path) not in seen_brand:
-            seen_brand.add((f.code, f.path))
-            findings.append(f)
+    # Visible text, rendering-accurate glued text (inline-tag/comment splits, noscript/template,
+    # placeholder/value attrs), HTML comments, decoded JSON-LD, and raw/decoded markup are all scanned.
+    findings.extend(
+        _scan_variants(
+            [vis, glued, comments, jsonld_decoded, *raw_variants],
+            ruleset.literary_brand_rules,
+            target="dist_literary_surfaces",
+            rel_path=rel_path,
+            seen=seen,
+        )
+    )
 
     # 2. Forbidden canon drifts, store names, exact launch dates, chapter/price drifts
     drift_rules: list[CompiledRule] = [
         ruleset.city_drift_rule,
-        ruleset.kora_drift_rule,
+        *ruleset.kora_rules,
         ruleset.chapter_drift_rule,
         ruleset.pricing_drift_rule,
         ruleset.ai_voice_rule,
@@ -1293,13 +1671,24 @@ def _scan_literary_html_surface(
     if surface_kind == "universe":
         drift_rules.extend(ruleset.universe_spoiler_rules)
 
-    drift_hits_vis = _scan_rules(combined_text, drift_rules, target="dist_literary_surfaces", rel_path=rel_path)
-    seen_drift = {(f.code, f.path) for f in drift_hits_vis}
-    findings.extend(drift_hits_vis)
-    for f in _scan_rules(raw_no_comments, [ruleset.city_drift_rule, ruleset.kora_drift_rule, *ruleset.store_rules], target="dist_literary_surfaces", rel_path=rel_path):
-        if (f.code, f.path) not in seen_drift:
-            seen_drift.add((f.code, f.path))
-            findings.append(f)
+    findings.extend(
+        _scan_variants(
+            [combined_text, glued, comments, jsonld_decoded],
+            drift_rules,
+            target="dist_literary_surfaces",
+            rel_path=rel_path,
+            seen=seen,
+        )
+    )
+    findings.extend(
+        _scan_variants(
+            raw_variants,
+            [ruleset.city_drift_rule, *ruleset.kora_rules, *ruleset.store_rules],
+            target="dist_literary_surfaces",
+            rel_path=rel_path,
+            seen=seen,
+        )
+    )
 
     # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book & universe)
     info: dict[str, Any] = {
@@ -1312,7 +1701,7 @@ def _scan_literary_html_surface(
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical '15 chapters + epilogue' structure")
             )
-        if not ruleset.kora_required_re.search(vis):
+        if not ruleset.kora_partner_affirmed(vis):
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical relationship: Kora Vega as Mileo's partner")
             )
@@ -1429,7 +1818,7 @@ def _scan_press_zip_if_present(
     findings: list[Finding] = []
     scan_rules = [
         ruleset.city_drift_rule,
-        ruleset.kora_drift_rule,
+        *ruleset.kora_rules,
         *ruleset.store_rules,
         *ruleset.claim_rules,
         *ruleset.literary_brand_rules,
@@ -1499,6 +1888,8 @@ def validate_dist_literary_surfaces(
     # Required built literary pages (book.html, universe.html)
     for rel_in_dist in required_pages:
         full_path = os.path.join(dist_dir, rel_in_dist)
+        if os.path.exists(full_path) and not _is_within(full_path, dist_dir):
+            raise InputError(f"built literary surface {rel_in_dist} resolves outside dist (symlink escape): {full_path}")
         raw_bytes = _require_file_bytes(full_path, f"built literary surface {rel_in_dist}")
         canonical_bytes[rel_in_dist] = raw_bytes
         rel_display = _rel_display(full_path, repo_root)
@@ -1532,6 +1923,8 @@ def validate_dist_literary_surfaces(
         full_path = os.path.join(dist_dir, rel_in_dist)
         if not os.path.isfile(full_path):
             continue
+        if not _is_within(full_path, dist_dir):
+            raise InputError(f"optional literary surface {rel_in_dist} resolves outside dist (symlink escape): {full_path}")
         raw_bytes = _require_file_bytes(full_path, f"optional literary surface {rel_in_dist}")
         rel_display = _rel_display(full_path, repo_root)
         page_findings: list[Finding] = []
