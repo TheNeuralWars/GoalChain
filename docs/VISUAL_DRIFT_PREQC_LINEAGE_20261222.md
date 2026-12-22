@@ -18,9 +18,9 @@
 
 | Component | Path | Responsibility |
 |---|---|---|
-| Core CLI & Library | `tools/neural_wars_pipeline/visual_drift_preqc.py` | `scan` visual-drift engine (`ffprobe` + `ffmpeg` raw RGB24 pipe + `numpy`), `lineage` Canon v7.1 graph builder + JSON/Mermaid exporter, and `review-sheet` self-contained dark-theme HTML Visual-QC Review Board |
-| Package Dispatch | `tools/neural_wars_pipeline/__main__.py` | Registers `python3 -m tools.neural_wars_pipeline preqc <scan\|lineage\|review-sheet>` alongside `lint`, `continuity`, `qc`, and `shortform` |
-| Offline Unit Suite | `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | 28 deterministic offline tests covering palette buckets, luma/motion, aspect ratios, muted/audio, missing/corrupt fallback, non-destructive human verdict preservation, lineage integrity, and `review-sheet` HTML board escaping & `O_NOFOLLOW` safety |
+| Core CLI & Library | `tools/neural_wars_pipeline/visual_drift_preqc.py` | `scan` visual-drift engine (`ffprobe` + `ffmpeg` raw RGB24 pipe + `numpy`), `lineage` Canon v7.1 graph builder + JSON/Mermaid exporter, `review-sheet` dark-theme HTML Visual-QC Review Board, and `director-pack` deterministic JSON + Markdown shot-card pack (with SHA-256 digest) |
+| Package Dispatch | `tools/neural_wars_pipeline/__main__.py` | Registers `python3 -m tools.neural_wars_pipeline preqc <scan\|lineage\|review-sheet\|director-pack>` alongside `lint`, `continuity`, `qc`, and `shortform` |
+| Offline Unit Suite | `tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py` | 36 deterministic offline tests covering palette buckets, luma/motion, aspect ratios, muted/audio, missing/corrupt fallback, non-destructive human verdict preservation, lineage integrity, `review-sheet` HTML board escaping/WCAG/resilience, and `director-pack` SHA-256 determinism, craft gates, `O_NOFOLLOW` safety & Markdown escaping |
 
 ```mermaid
 flowchart LR
@@ -115,10 +115,19 @@ python3 -m tools.neural_wars_pipeline preqc review-sheet \
   --out-html /tmp/preqc_review_board.html \
   --strict
 
-# 4. Unified package CLI dispatch
+# 4. Director Neural & Obra Shot-Card Pack (deterministic JSON + Markdown + SHA-256, advisory only)
+python3 -m tools.neural_wars_pipeline preqc director-pack \
+  --film-dir docs/publishing/the_neural_wars_trilogy/FILM \
+  --world-tokens docs/publishing/the_neural_wars_trilogy/FILM/WORLD_TOKENS.json \
+  --limit 6 \
+  --out-json /tmp/director_pack.json \
+  --out-md /tmp/director_pack.md \
+  --strict
+
+# 5. Unified package CLI dispatch
 python3 -m tools.neural_wars_pipeline preqc --version
 
-# 5. Full pipeline test suite (stdlib unittest)
+# 6. Full pipeline test suite (stdlib unittest)
 python3 -m unittest discover -s tools/neural_wars_pipeline -v
 ```
 
@@ -194,3 +203,16 @@ Command: `python3 -m unittest discover -s tools/neural_wars_pipeline -v`
 - **WCAG / ARIA Accessibility:** Added `role="toolbar"`, roving `tabindex`, `aria-pressed`, keyboard `ArrowLeft`/`ArrowRight`/`Home`/`End` navigation, visible `:focus-visible` outlines, and `aria-live="polite"` count status across `<header>`/`<main>`/`<section>` landmarks.
 - **Resilience & Escaping:** Hardened `build_palette_model`, `build_review_sheet_data`, and `render_review_sheet_html` against empty `FILM/renders/` (`EMPTY_RENDERS`), missing recipe shots (`MISSING_SHOT`/`MISSING_MEDIA`), and malformed `WORLD_TOKENS.json` hexes (`PALETTE_TOKEN_FALLBACK`/`INVALID_HEX_FALLBACK`, normalized `style="background:..."`), with strict HTML/JSON escaping (`<`, `>`, `&`, quotes, `\u2028`, `\u2029`) across recipe titles, scene IDs, and character names.
 - **Verification:** Added 3 regression tests (`test_review_sheet_wcag_aria_toolbar_and_landmarks`, `test_review_sheet_resilience_empty_renders_missing_shot_and_bad_hex`, `test_review_sheet_xss_escaping_recipe_titles_scene_ids_and_characters`); `python3 -m unittest discover -s tools/neural_wars_pipeline -v` -> **109 / 109 PASS (`OK`)** and `review-sheet --limit 6` -> `/tmp/preqc_review_board.html` (`exit 0`).
+
+---
+
+## 9. `director-pack` Deterministic Shot-Card Production Pack (`feat/agy-bundle-film-pipeline-20261222`)
+
+- **Command:** `python3 -m tools.neural_wars_pipeline preqc director-pack --film-dir docs/publishing/the_neural_wars_trilogy/FILM --limit 6 --out-json /tmp/director_pack.json --out-md /tmp/director_pack.md --strict`
+- **Features:**
+  - Produces a byte-for-byte deterministic JSON + Markdown shot-card pack with canonical `pack_sha256` (`sha256` over sorted canonical JSON payload) for Director Neural & Obra.
+  - Combines all 12 verified reel recipes (`FC-R01..FC-R12`), full shot lineage (`Chapter -> Scene -> Shot -> Character/Location locks`), `WORLD_TOKENS.json` locked hex swatches (`#708090` Neo-Citania steel, `#B87333`/`#FFD700` copper-gold, `#4B0082` Cascade indigo), advisory Pre-QC scores & badges (`--limit` bounds media probing while keeping all 12 shot-cards), explicit **`Made with AI`** and **`Zero AI Voice`** craft gates, and a ready-to-paste Director Neural / Obra production checklist.
+  - Strictly read-only / advisory-only (never overwrites human or Director Neural QC verdicts; supports optional `--qc-manifest`), enforces `O_NOFOLLOW` symlink refusal on `--out-json` and `--out-md`, and escapes untrusted shot notes against Markdown/HTML injection (pipes, newlines, headings/checkboxes, links/images, `<script>`/`<img>`, BiDi/line-separator control chars).
+  - `--strict` exits `0` when all craft gates (`Made with AI`, `Zero AI Voice`, Canon v7.1), lineage checks, and pixel/media integrity pass (treating raw Grok `AUDIO_DETECTED` as an advisory `-an` strip hint), and exits `1` on any craft-gate failure, lineage violation/warning, missing/probe error, or critical visual drift (`BLACK_FRAME`, `FROZEN_FRAME`, `ASPECT_DRIFT`, `PALETTE_DRIFT`).
+- **Real Smoke Check (`--limit 6 --strict`):** `[preqc:director-pack] reels=12 scanned=6 ok=2 advisory_warnings=4 critical_drift=0 missing=0 errors=0 mean_score=90.0 lineage=PASS craft_gates=PASS sha256=9d017c2b3a64f4a9b79d01be3cf7d6fcc198bf83c4f107580791298f1c331e22 out_json=/tmp/director_pack.json out_md=/tmp/director_pack.md` (exit `0`).
+- **Updated Test Count:** Added 5 unit tests in `tests/test_visual_drift_preqc.py` (`TestDirectorPack`, bringing `test_visual_drift_preqc.py` to **36** tests) -> **`114 / 114 PASS (OK)`** across `python3 -m unittest discover -s tools/neural_wars_pipeline -v`.

@@ -1319,5 +1319,323 @@ class TestReviewSheetBoard(unittest.TestCase):
         self.assertEqual(kora_locks, [char_xss])
 
 
+class TestDirectorPack(unittest.TestCase):
+    """Offline tests for the `director-pack` deterministic JSON + Markdown shot-card pack."""
+
+    def _build_director_pack_fixture(
+        self,
+        root: Path,
+        *,
+        shot_notes: str = "Clean establishing beat.",
+        audio_mode: str = "muted",
+        ai_disclosure_badge: bool = True,
+        plan_ai_disclosure: str = "Made with AI — instrumental bed only (zero synthetic voices).",
+    ) -> Path:
+        film = root / "FILM"
+        (film / "plans").mkdir(parents=True)
+        (film / "scenes").mkdir(parents=True)
+        (film / "renders" / "FC-S01").mkdir(parents=True)
+        (film / "locks" / "locations").mkdir(parents=True)
+
+        tokens = {
+            "version": 1,
+            "palette": {
+                "neo_citania": ["#708090", "#C0C0C0"],
+                "copper_gold_accents": ["#B87333", "#FFD700"],
+                "cascade": ["#4B0082", "#0080FF"],
+                "atmosphere": ["#000000"],
+            },
+            "aspect": {"canon_feel": "2.39", "interim_pipeline": "16:9"},
+            "characters": {
+                "mileo_chen": {
+                    "id": "mileo_chen",
+                    "display_name": "Mileo Chen",
+                    "lock_sheet": "locks/LOCK_SHEET_MILEO_CHEN.md",
+                    "lock_sheet_id": "LOCK_SHEET_MILEO_CHEN",
+                    "hex_accents": ["#4B0082"],
+                    "reference_images": [],
+                },
+                "kora_vega": {
+                    "id": "kora_vega",
+                    "display_name": "Kora Vega",
+                    "lock_sheet": "locks/LOCK_SHEET_KORA_VEGA.md",
+                    "lock_sheet_id": "LOCK_SHEET_KORA_VEGA",
+                    "hex_accents": ["#B87333"],
+                    "reference_images": [],
+                },
+            },
+            "locations": {
+                "underbelly_alley": {
+                    "id": "underbelly_alley",
+                    "lock": "locks/locations/UNDERBELLY_ALLEY.md",
+                    "palette_hex": ["#708090", "#B87333"],
+                    "aliases": ["Sector 17 alley"],
+                },
+            },
+        }
+        (film / "WORLD_TOKENS.json").write_text(json.dumps(tokens), encoding="utf-8")
+        (film / "locks/LOCK_SHEET_MILEO_CHEN.md").write_text("# Mileo\n", encoding="utf-8")
+        (film / "locks/LOCK_SHEET_KORA_VEGA.md").write_text("# Kora Vega (partner)\n", encoding="utf-8")
+        (film / "locks/locations/UNDERBELLY_ALLEY.md").write_text("# Alley\n", encoding="utf-8")
+
+        scene = {
+            "scene_id": "FC-S01",
+            "title": "Sector 17 Link Cut",
+            "chapter": "Cap.1",
+            "shots": [
+                {
+                    "id": "FC-S01-01",
+                    "characters": ["Mileo Chen", "Kora Vega"],
+                    "location": "Sector 17 alley",
+                    "action": "Mileo and his partner Kora Vega cut the Link.",
+                    "notes": shot_notes,
+                },
+            ],
+        }
+        (film / "scenes/FC-S01.json").write_text(json.dumps(scene), encoding="utf-8")
+        _write_synthetic_image(
+            film / "renders/FC-S01/FC-S01-01.png", color="0x708090", size="320x180"
+        )
+
+        recipes = {
+            "schema_version": "1.0.0",
+            "plan_id": "fc_director_pack_test",
+            "canon_version": "v7.1",
+            "book_summary": "Fractured Code — 15 chapters + epilogue; 2027.",
+            "ai_disclosure": plan_ai_disclosure,
+            "recipes": [
+                {
+                    "reel_id": "FC-R01-director-test",
+                    "scene": "FC-S01",
+                    "shot": "FC-S01-01",
+                    "media_type": "image",
+                    "audio_mode": audio_mode,
+                    "duration_s": 6.0,
+                    "hook_title": "2148 NEO-CITANIA",
+                    "hook_subtitle": "528 Hz refusal",
+                    "end_card_title": "READ CHAPTER 1 FREE — 2027",
+                    "end_card_url": "goalworld.fun/reader",
+                    "ai_disclosure_badge": ai_disclosure_badge,
+                    "beats": [{"start": 0.1, "end": 2.0, "text": "Kora Vega is Mileo's partner."}],
+                },
+            ],
+        }
+        (film / "plans/REEL_RECIPES_Q1_2027.json").write_text(
+            json.dumps(recipes), encoding="utf-8"
+        )
+        return film
+
+    def test_director_pack_deterministic_sha256_digest(self) -> None:
+        pack_a = preqc.build_director_pack_data(
+            REAL_FILM_DIR,
+            world_tokens_path=REAL_WORLD_TOKENS,
+            limit=3,
+        )
+        pack_b = preqc.build_director_pack_data(
+            REAL_FILM_DIR,
+            world_tokens_path=REAL_WORLD_TOKENS,
+            limit=3,
+        )
+        digest_a = pack_a["pack_sha256"]
+        self.assertRegex(digest_a, r"^[0-9a-f]{64}$")
+        self.assertEqual(digest_a, pack_b["pack_sha256"])
+        self.assertEqual(digest_a, preqc.compute_director_pack_sha256(pack_a))
+        self.assertEqual(
+            json.dumps(pack_a, sort_keys=True),
+            json.dumps(pack_b, sort_keys=True),
+        )
+        self.assertEqual(
+            preqc.render_director_pack_markdown(pack_a),
+            preqc.render_director_pack_markdown(pack_b),
+        )
+
+        # Mutating any shot card payload changes the SHA-256 digest
+        tampered = copy.deepcopy(pack_a)
+        tampered["shot_cards"][0]["hook_title"] = "TAMPERED"
+        self.assertNotEqual(preqc.compute_director_pack_sha256(tampered), digest_a)
+
+    def test_director_pack_all_12_reel_cards_and_craft_gates(self) -> None:
+        human_manifest: dict[str, Any] = {
+            "schema_version": "1.0.0",
+            "assets": [
+                {
+                    "id": "FC-S01__FC-S01-01.mp4",
+                    "filename": "FC-S01-01.mp4",
+                    "rel_path": "FC-S01/FC-S01-01.mp4",
+                    "status": "PASS",
+                    "verdict": "PASS",
+                    "keeper": True,
+                    "notes": "Director Neural locked opening shot.",
+                    "reviewer": "Director Neural",
+                    "updated_at": "2026-12-22T09:00:00Z",
+                },
+            ],
+        }
+        snapshot_before = copy.deepcopy(human_manifest)
+        pack = preqc.build_director_pack_data(
+            REAL_FILM_DIR,
+            world_tokens_path=REAL_WORLD_TOKENS,
+            qc_manifest=human_manifest,
+            limit=6,
+        )
+        md = preqc.render_director_pack_markdown(pack)
+
+        # Human QC manifest never mutated
+        self.assertEqual(human_manifest, snapshot_before)
+        self.assertTrue(pack["advisory_only"])
+        self.assertFalse(pack["human_verdict_mutated"])
+        self.assertEqual(pack["shot_cards"][0]["human_qc"]["verdict"], "PASS")
+        self.assertTrue(pack["shot_cards"][0]["human_qc"]["keeper"])
+
+        # All 12 verified reel recipes FC-R01..FC-R12 + lineage + swatches + craft gates + checklist
+        self.assertEqual(len(pack["shot_cards"]), 12)
+        self.assertEqual(pack["scan_summary"]["total_scanned"], 6)
+        for idx in range(1, 13):
+            prefix = f"FC-R{idx:02d}-"
+            self.assertTrue(
+                any(c["reel_id"].startswith(prefix) for c in pack["shot_cards"]),
+                f"Missing reel card {prefix}",
+            )
+            self.assertIn(prefix, md)
+
+        self.assertTrue(pack["craft_gates"]["made_with_ai"]["passed"])
+        self.assertTrue(pack["craft_gates"]["zero_ai_voice"]["passed"])
+        self.assertTrue(pack["craft_gates"]["canon_v7_1_verified"]["passed"])
+        self.assertTrue(pack["craft_gates"]["all_passed"])
+        for marker in (
+            "Made with AI",
+            "Zero AI Voice",
+            "#708090",
+            "#B87333",
+            "#4B0082",
+            "Director Neural / Obra Production Checklist",
+            "- [ ] ",
+            pack["pack_sha256"],
+        ):
+            self.assertIn(marker, md)
+
+    def test_director_pack_symlink_refusal_out_json_and_out_md(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_sym_") as tmp:
+            root = Path(tmp)
+            sentinel_j = root / "sentinel.json"
+            sentinel_m = root / "sentinel.md"
+            sentinel_j.write_text("DO_NOT_OVERWRITE_JSON", encoding="utf-8")
+            sentinel_m.write_text("DO_NOT_OVERWRITE_MD", encoding="utf-8")
+
+            sym_json = root / "pack_link.json"
+            sym_json.symlink_to(sentinel_j)
+            sym_md = root / "pack_link.md"
+            sym_md.symlink_to(sentinel_m)
+
+            real_sub = root / "real_sub"
+            real_sub.mkdir()
+            sym_dir = root / "sym_dir"
+            sym_dir.symlink_to(real_sub)
+
+            rc_j = preqc.main([
+                "director-pack",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "1",
+                "--out-json", str(sym_json),
+            ])
+            rc_m = preqc.main([
+                "director-pack",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "1",
+                "--out-md", str(sym_md),
+            ])
+            rc_dir = preqc.main([
+                "director-pack",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "1",
+                "--out-json", str(sym_dir / "pack.json"),
+                "--out-md", str(sym_dir / "pack.md"),
+            ])
+            self.assertEqual(rc_j, 2)
+            self.assertEqual(rc_m, 2)
+            self.assertEqual(rc_dir, 2)
+            self.assertEqual(sentinel_j.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE_JSON")
+            self.assertEqual(sentinel_m.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE_MD")
+            self.assertFalse((real_sub / "pack.json").exists())
+            self.assertFalse((real_sub / "pack.md").exists())
+
+    def test_director_pack_markdown_injection_escaping_untrusted_shot_notes(self) -> None:
+        payload = (
+            'Evil | cell\n# Forged Heading\n- [x] Forged Approval\n'
+            '<script>alert(1)</script><img src=x onerror="pwn()"> '
+            '[click](javascript:alert(1)) ![px](https://evil.test/x.png) ```sh\u2028\u2029\u202e'
+        )
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_esc_") as tmp:
+            film = self._build_director_pack_fixture(Path(tmp), shot_notes=payload)
+            pack = preqc.build_director_pack_data(film)
+            md = preqc.render_director_pack_markdown(pack)
+
+        # No raw HTML/script, no newline-injected headings or checkboxes, no BiDi/line separators
+        self.assertNotIn("<script>alert(1)</script>", md)
+        self.assertNotIn("<img src=x", md)
+        self.assertNotIn("\n# Forged Heading", md)
+        self.assertNotIn("\n- [x] Forged Approval", md)
+        self.assertNotIn("[click](javascript:alert(1))", md)
+        self.assertNotIn("![px](https://evil.test/x.png)", md)
+        self.assertNotIn("\u2028", md)
+        self.assertNotIn("\u2029", md)
+        self.assertNotIn("\u202e", md)
+
+        # Escaped equivalents safely present and lossless in JSON
+        self.assertIn("&lt;script&gt;alert\\(1\\)&lt;/script&gt;", md)
+        self.assertIn("Evil \\| cell", md)
+        self.assertIn("\\[click\\]\\(javascript:alert\\(1\\)\\)", md)
+        self.assertIn(payload, pack["shot_cards"][0]["lineage"]["shot_notes"])
+
+    def test_director_pack_cli_strict_end_to_end(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="preqc_dp_cli_") as tmp:
+            root = Path(tmp)
+            out_json = root / "director_pack.json"
+            out_md = root / "director_pack.md"
+
+            rc_ok = pipeline_cli.main([
+                "preqc",
+                "director-pack",
+                "--film-dir", str(REAL_FILM_DIR),
+                "--world-tokens", str(REAL_WORLD_TOKENS),
+                "--limit", "6",
+                "--out-json", str(out_json),
+                "--out-md", str(out_md),
+                "--strict",
+            ])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(out_json.is_file())
+            self.assertTrue(out_md.is_file())
+
+            payload = json.loads(out_json.read_text(encoding="utf-8"))
+            md_text = out_md.read_text(encoding="utf-8")
+            self.assertEqual(len(payload["shot_cards"]), 12)
+            self.assertEqual(payload["scan_summary"]["total_scanned"], 6)
+            self.assertTrue(payload["craft_gates"]["all_passed"])
+            self.assertEqual(
+                payload["pack_sha256"],
+                preqc.compute_director_pack_sha256(payload),
+            )
+            self.assertIn(payload["pack_sha256"], md_text)
+
+            # Craft-gate failure (forbidden AI voice + missing Made with AI) fails --strict with exit 1
+            bad_film = self._build_director_pack_fixture(
+                root / "bad_craft",
+                audio_mode="ai_voice",
+                ai_disclosure_badge=False,
+                plan_ai_disclosure="",
+            )
+            rc_fail = pipeline_cli.main([
+                "preqc",
+                "director-pack",
+                "--film-dir", str(bad_film),
+                "--strict",
+            ])
+            self.assertEqual(rc_fail, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,12 @@ Subcommands:
   review-sheet  Generate a self-contained dark-theme HTML Visual-QC Review Board
                 combining Pre-QC scan badges, Chapter-to-Shot lineage, 12 verified
                 reel recipes, and WORLD_TOKENS.json palette swatches (advisory only).
+  director-pack Export a deterministic JSON + Markdown shot-card production pack
+                (with SHA-256 digest) for Director Neural & Obra combining all 12
+                verified reel recipes (FC-R01..FC-R12), Chapter->Scene->Shot->Lock
+                lineage, WORLD_TOKENS.json swatches, advisory Pre-QC scores/badges,
+                'Made with AI' & 'Zero AI Voice' craft gates, and a ready-to-paste
+                Director Neural / Obra production checklist.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ import copy
 import dataclasses
 import datetime as dt
 import errno
+import hashlib
 import html
 import json
 import math
@@ -3641,6 +3648,815 @@ def render_review_sheet_html(board_data: Mapping[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Director Neural / Obra Deterministic Shot-Card Pack (director-pack subcommand)
+# ---------------------------------------------------------------------------
+
+ALLOWED_ZERO_AI_VOICE_MODES: frozenset[str] = frozenset({
+    "muted",
+    "bed",
+    "nico_voice",
+    "captions_only",
+})
+_FORBIDDEN_AI_VOICE_RE = re.compile(
+    r"(?:\bai[\s_-]*voice\b|\btts\b|\bsynthetic[\s_-]*voice\b|\bvoice[\s_-]*clone\b|\belevenlabs\b|\bplayht\b|\bmurf\b)",
+    re.IGNORECASE,
+)
+DIRECTOR_PACK_CRITICAL_BADGES: frozenset[str] = frozenset({
+    "MISSING_MEDIA",
+    "MISSING_SHOT",
+    "PROBE_ERROR",
+    "BLACK_FRAME",
+    "FROZEN_FRAME",
+    "ASPECT_DRIFT",
+    "PALETTE_DRIFT",
+})
+_MD_CONTROL_STRIP_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u2028\u2029\u202a-\u202e\u2066-\u2069]"
+)
+_MD_ESCAPE_CHARS_RE = re.compile(r"([\\|`*\[\]()#_~!])")
+_SAFE_MD_CODE_RE = re.compile(r"^[A-Za-z0-9._/:@#+-]+$")
+
+
+def escape_markdown_text(value: Any) -> str:
+    """Escape untrusted text for safe inline/table Markdown output.
+
+    Neutralizes raw HTML tags (`&`, `<`, `>`), Markdown links/images/checkboxes/
+    headings/table-cell breakouts/code fences (`\\`, `|`, `` ` ``, `*`, `[`, `]`,
+    `(`, `)`, `#`, `_`, `~`, `!`), newlines, and Unicode BiDi/line-separator
+    control characters so untrusted shot notes cannot inject Markdown or HTML.
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    text = _MD_CONTROL_STRIP_RE.sub(" ", text)
+    text = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    text = re.sub(r" {2,}", " ", text).strip()
+    # Escape HTML first so raw tags (<script>, <img>, etc.) cannot render
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # Escape Markdown structural/formatting punctuation
+    text = _MD_ESCAPE_CHARS_RE.sub(r"\\\1", text)
+    return text
+
+
+def _format_markdown_code(value: Any) -> str:
+    """Render an identifier/path as inline Markdown code when safe, else escaped text."""
+    raw = "" if value is None else str(value).strip()
+    if not raw:
+        return "—"
+    if _SAFE_MD_CODE_RE.match(raw):
+        return f"`{raw}`"
+    return escape_markdown_text(raw)
+
+
+def compute_director_pack_sha256(pack_data: Mapping[str, Any]) -> str:
+    """Compute canonical deterministic SHA-256 digest over a director-pack payload.
+
+    Excludes the top-level `pack_sha256` field itself so the digest can be stored
+    inside the pack JSON and independently recomputed/verified.
+    """
+    canonical_body = {k: v for k, v in pack_data.items() if k != "pack_sha256"}
+    encoded = json.dumps(
+        canonical_body,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _check_recipe_made_with_ai(
+    raw_recipe: Mapping[str, Any],
+    plan_ai_disclosure: str,
+) -> tuple[bool, str]:
+    """Verify explicit 'Made with AI' craft gate for a single reel recipe."""
+    badge_flag = raw_recipe.get("ai_disclosure_badge")
+    if badge_flag is False:
+        return False, "ai_disclosure_badge explicitly set to false"
+    if badge_flag is True:
+        return True, "ai_disclosure_badge=true"
+    if "made with ai" in normalize_canon_text(plan_ai_disclosure).lower():
+        return True, "plan-level 'Made with AI' disclosure present"
+    return False, "missing ai_disclosure_badge=true and plan 'Made with AI' disclosure"
+
+
+def _check_recipe_zero_ai_voice(
+    raw_recipe: Mapping[str, Any],
+    audio_mode: str,
+) -> tuple[bool, str]:
+    """Verify explicit 'Zero AI Voice' craft gate (muted, instrumental bed, or Nico voice only)."""
+    norm_mode = normalize_canon_text(str(audio_mode or "")).strip().lower()
+    voice_source = normalize_canon_text(str(raw_recipe.get("voice_source") or "")).strip()
+    if raw_recipe.get("ai_voice") is True or raw_recipe.get("tts_voice"):
+        return False, "recipe declares forbidden synthetic/AI voice flag"
+    if _FORBIDDEN_AI_VOICE_RE.search(norm_mode) or _FORBIDDEN_AI_VOICE_RE.search(voice_source):
+        return False, f"forbidden AI/synthetic voice mode ({norm_mode or voice_source})"
+    if norm_mode not in ALLOWED_ZERO_AI_VOICE_MODES:
+        return False, f"audio_mode={norm_mode!r} not in allowed Zero-AI-Voice modes"
+    return True, f"audio_mode={norm_mode} (zero AI voice)"
+
+
+def build_director_pack_data(
+    film_dir: Path,
+    *,
+    world_tokens_path: Path | None = None,
+    recipes_path: Path | None = None,
+    book_dir: Path | None = None,
+    qc_manifest: Mapping[str, Any] | None = None,
+    limit: int | None = None,
+    sample_frames: int = DEFAULT_SAMPLE_FRAMES,
+    palette_drift_threshold: float = DEFAULT_PALETTE_DRIFT_THRESHOLD,
+    subprocess_timeout_s: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Build deterministic Director Neural & Obra shot-card pack with SHA-256 digest.
+
+    GUARANTEES:
+      - Zero image/video generation; pure local stdlib + numpy/ffprobe analysis.
+      - Advisory-only Pre-QC; NEVER mutates or overwrites human/Director Neural verdicts.
+      - Byte-for-byte deterministic payload and SHA-256 digest across repeated runs.
+    """
+    _validate_dir_nofollow(film_dir, "--film-dir")
+    if limit is not None and limit < 0:
+        raise ValueError(f"--limit must be >= 0 (got {limit})")
+    bounded_timeout = _bounded_timeout(subprocess_timeout_s)
+
+    wt_path = _resolve_world_tokens_path(film_dir, world_tokens_path)
+    world_tokens = load_world_tokens(wt_path)
+    palette_model = build_palette_model(world_tokens)
+
+    rec_path = recipes_path or (film_dir / DEFAULT_RECIPES_RELPATH)
+    rec_raw = _read_text_nofollow(rec_path, "--recipes")
+    try:
+        recipes_doc = json.loads(rec_raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid reel recipes JSON ({rec_path}): {exc}") from exc
+    if not isinstance(recipes_doc, dict) or not isinstance(recipes_doc.get("recipes"), list):
+        raise ValueError(f"Reel recipes JSON must contain a 'recipes' list: {rec_path}")
+
+    qc_snapshot_before = (
+        copy.deepcopy(dict(qc_manifest)) if isinstance(qc_manifest, Mapping) else None
+    )
+    qc_by_id, qc_by_rel, qc_by_name = _index_human_qc(qc_manifest)
+
+    lineage_graph = build_lineage_graph(
+        film_dir,
+        world_tokens_path=wt_path,
+        recipes_path=rec_path,
+        book_dir=book_dir,
+    )
+    nodes = lineage_graph["nodes"]
+    chapters_by_id = {str(ch["id"]): ch for ch in nodes.get("chapters", []) or []}
+    scenes_by_id = {str(sc["id"]).upper(): sc for sc in nodes.get("scenes", []) or []}
+    shots_by_id = {str(sh["id"]).upper(): sh for sh in nodes.get("shots", []) or []}
+    chars_by_id = {str(c["id"]): c for c in nodes.get("characters", []) or []}
+    locs_by_id = {str(l["id"]): l for l in nodes.get("locations", []) or []}
+    chars_raw = world_tokens.get("characters") or {}
+    locs_raw = world_tokens.get("locations") or {}
+
+    raw_recipes_list = [r for r in recipes_doc.get("recipes", []) if isinstance(r, Mapping)]
+    raw_recipes_by_id = {
+        str(r.get("reel_id") or f"REEL_{i:02d}"): r
+        for i, r in enumerate(raw_recipes_list)
+    }
+    plan_ai_disclosure = str(recipes_doc.get("ai_disclosure") or "").strip()
+
+    # Compile locked WORLD_TOKENS.json palette swatches
+    palette_swatches: list[dict[str, Any]] = []
+    for bname in palette_model.bucket_names:
+        swatches = []
+        for hex_val in palette_model.bucket_hexes[bname]:
+            safe_hex = _normalize_safe_hex(hex_val)
+            if safe_hex is not None:
+                swatches.append({
+                    "hex": safe_hex,
+                    "note": _HEX_SWATCH_NOTES.get(safe_hex, ""),
+                })
+        palette_swatches.append({
+            "bucket": bname,
+            "label": _format_palette_bucket_label(bname),
+            "swatches": swatches,
+            "fallback": palette_model.used_fallback_palette,
+        })
+
+    # Build deterministic shot cards across all verified reel recipes (FC-R01..FC-R12)
+    shot_cards: list[dict[str, Any]] = []
+    badge_counts: Counter[str] = Counter()
+    audio_mode_counts: Counter[str] = Counter()
+    scanned_count = 0
+    unscanned_by_limit = 0
+    ok_count = 0
+    advisory_warning_count = 0
+    critical_drift_count = 0
+    audio_strip_recommended_count = 0
+    missing_count = 0
+    error_count = 0
+    scanned_scores: list[int] = []
+    preserved_verdicts_count = 0
+    made_with_ai_failures: list[str] = []
+    zero_ai_voice_failures: list[str] = []
+
+    film_root_resolved = film_dir.resolve()
+
+    for idx, rl in enumerate(nodes.get("reels", []) or [], start=1):
+        reel_id = str(rl["id"])
+        raw_recipe = raw_recipes_by_id.get(reel_id, {})
+        scene_id = str(rl.get("scene_id") or "").upper()
+        shot_id = str(rl.get("shot_id") or "").upper()
+        media_type = str(rl.get("media_type") or "video").lower()
+        audio_mode = str(rl.get("audio_mode") or "muted").lower()
+        audio_mode_counts[audio_mode] += 1
+
+        target_render = str(rl.get("target_render") or "")
+        target_exists = bool(rl.get("target_render_exists"))
+        shot_missing = (not shot_id) or (shot_id not in shots_by_id)
+        shot_node = shots_by_id.get(shot_id, {})
+        scene_node = scenes_by_id.get(scene_id, {})
+        ch_id = str(rl.get("chapter_id") or shot_node.get("chapter_id") or "UNLINKED")
+        ch_node = chapters_by_id.get(ch_id, {})
+
+        # Match optional read-only human QC verdict
+        rel_under_renders = (
+            target_render[len("renders/"):] if target_render.startswith("renders/") else target_render
+        )
+        asset_id_key = rel_under_renders.replace("/", "__") if rel_under_renders else ""
+        fname_key = Path(target_render).name if target_render else ""
+        human_snap = (
+            qc_by_id.get(asset_id_key)
+            or qc_by_rel.get(rel_under_renders)
+            or qc_by_rel.get(target_render)
+            or qc_by_name.get(fname_key)
+        )
+        human_qc = copy.deepcopy(human_snap) if human_snap is not None else None
+        if human_qc is not None:
+            preserved_verdicts_count += 1
+
+        # Probe media deterministically up to --limit
+        scan_result: dict[str, Any] | None = None
+        if target_exists and target_render and (limit is None or scanned_count < limit):
+            media_path = film_dir / target_render
+            scan_result = scan_media_asset(
+                media_path,
+                palette_model,
+                rel_path=target_render,
+                recipe_meta=raw_recipe,
+                human_qc_snapshot=human_qc,
+                sample_frames=sample_frames,
+                palette_drift_threshold=palette_drift_threshold,
+                muted_reel_target=True,
+                timeout_s=bounded_timeout,
+                root_dir=film_root_resolved,
+            )
+            scanned_count += 1
+            advisory_status = str(scan_result["advisory_status"])
+            advisory_score: int | None = int(scan_result["advisory_score"])
+            advisory_badges = list(scan_result["advisory_badges"])
+            warning_badges = list(scan_result["warning_badges"])
+            metrics = scan_result.get("metrics")
+            probe_error = scan_result.get("error")
+            scanned_scores.append(advisory_score)
+            if advisory_status == "OK":
+                ok_count += 1
+            elif advisory_status == "ADVISORY_WARNING":
+                advisory_warning_count += 1
+            elif advisory_status == "MISSING":
+                missing_count += 1
+            elif advisory_status == "ERROR":
+                error_count += 1
+        elif shot_missing:
+            advisory_status = "MISSING"
+            advisory_score = 0
+            advisory_badges = ["MISSING_SHOT", "MISSING_MEDIA"]
+            warning_badges = list(advisory_badges)
+            metrics = None
+            probe_error = f"Shot {shot_id!r} missing from storyboard/renders."
+            missing_count += 1
+        elif not target_exists:
+            advisory_status = "MISSING"
+            advisory_score = 0
+            advisory_badges = ["MISSING_MEDIA"]
+            warning_badges = list(advisory_badges)
+            metrics = None
+            probe_error = f"Required {media_type} render missing for shot {shot_id!r}."
+            missing_count += 1
+        else:
+            advisory_status = "PENDING_LIMIT"
+            advisory_score = None
+            advisory_badges = ["UNSCANNED_LIMIT"]
+            warning_badges = []
+            metrics = None
+            probe_error = None
+            unscanned_by_limit += 1
+
+        for b in advisory_badges:
+            badge_counts[b] += 1
+
+        has_critical_drift = any(b in DIRECTOR_PACK_CRITICAL_BADGES for b in advisory_badges)
+        if has_critical_drift:
+            critical_drift_count += 1
+
+        strip_audio_recommended = (
+            "AUDIO_DETECTED" in advisory_badges and audio_mode in ("muted", "bed")
+        )
+        if strip_audio_recommended:
+            audio_strip_recommended_count += 1
+
+        # Character & Location lock enrichment from WORLD_TOKENS.json
+        char_locks: list[dict[str, Any]] = []
+        for cid in rl.get("character_ids", []) or []:
+            cmeta = chars_by_id.get(cid, {})
+            craw = chars_raw.get(cid, {}) if isinstance(chars_raw, Mapping) else {}
+            safe_accents = [
+                h
+                for raw_h in (craw.get("hex_accents") or cmeta.get("hex_accents") or [])
+                if (h := _normalize_safe_hex(raw_h)) is not None
+            ]
+            char_locks.append({
+                "id": cid,
+                "display_name": str(cmeta.get("display_name") or cid),
+                "lock_sheet_id": cmeta.get("lock_sheet_id"),
+                "lock_sheet": cmeta.get("lock_sheet"),
+                "lock_sheet_exists": bool(cmeta.get("lock_sheet_exists")),
+                "canon_relation": "partner" if cid == "kora_vega" else None,
+                "hex_accents": safe_accents,
+                "invariants": [str(x) for x in (craw.get("invariants") or [])],
+                "scars": [str(x) for x in (craw.get("scars") or [])],
+            })
+
+        loc_id = rl.get("location_id") or shot_node.get("location_id")
+        loc_meta = locs_by_id.get(str(loc_id), {}) if loc_id else {}
+        loc_raw = locs_raw.get(str(loc_id), {}) if (loc_id and isinstance(locs_raw, Mapping)) else {}
+        loc_palette: list[str] = []
+        for raw_h in (loc_meta.get("palette_hex") or []):
+            safe_h = _normalize_safe_hex(raw_h)
+            if safe_h is not None:
+                loc_palette.append(safe_h)
+        location_lock: dict[str, Any] | None = (
+            {
+                "id": str(loc_id),
+                "lock": loc_meta.get("lock"),
+                "lock_exists": bool(loc_meta.get("lock_exists")),
+                "fog": str(loc_raw.get("fog") or ""),
+                "palette_hex": loc_palette,
+            }
+            if loc_id
+            else None
+        )
+
+        # Explicit craft gates per shot card
+        made_ai_ok, made_ai_detail = _check_recipe_made_with_ai(raw_recipe, plan_ai_disclosure)
+        zero_voice_ok, zero_voice_detail = _check_recipe_zero_ai_voice(raw_recipe, audio_mode)
+        if not made_ai_ok:
+            made_with_ai_failures.append(f"{reel_id}: {made_ai_detail}")
+        if not zero_voice_ok:
+            zero_ai_voice_failures.append(f"{reel_id}: {zero_voice_detail}")
+
+        beats_norm: list[dict[str, Any]] = []
+        for b in raw_recipe.get("beats", []) or []:
+            if isinstance(b, Mapping):
+                beats_norm.append({
+                    "start": b.get("start"),
+                    "end": b.get("end"),
+                    "text": str(b.get("text") or ""),
+                })
+
+        lineage_chain = f"{ch_id} -> {scene_id} -> {shot_id}"
+        shot_cards.append({
+            "card_index": idx,
+            "reel_id": reel_id,
+            "recipe_title": str(rl.get("title") or ""),
+            "hook_title": str(rl.get("hook_title") or ""),
+            "hook_subtitle": str(rl.get("hook_subtitle") or ""),
+            "end_card_title": str(rl.get("end_card_title") or ""),
+            "end_card_url": str(
+                raw_recipe.get("end_card_url") or recipes_doc.get("default_end_card_url") or ""
+            ),
+            "duration_s": raw_recipe.get("duration_s"),
+            "media_type": media_type,
+            "audio_mode": audio_mode,
+            "fit": str(raw_recipe.get("fit") or ""),
+            "ken_burns": raw_recipe.get("ken_burns"),
+            "ai_disclosure_badge": bool(raw_recipe.get("ai_disclosure_badge", False)),
+            "beats": beats_norm,
+            "lineage": {
+                "chain": lineage_chain,
+                "chapter_id": ch_id,
+                "chapter_title": str(ch_node.get("title") or ch_id),
+                "scene_id": scene_id,
+                "scene_title": str(scene_node.get("title") or scene_id),
+                "shot_id": shot_id,
+                "shot_missing": shot_missing,
+                "orphan": bool(rl.get("orphan")),
+                "target_render": target_render,
+                "target_render_exists": target_exists,
+                "character_locks": char_locks,
+                "location_lock": location_lock,
+                "camera": str(shot_node.get("camera") or ""),
+                "location_text": str(shot_node.get("location_text") or ""),
+                "shot_action": str(rl.get("shot_action") or ""),
+                "shot_notes": _join_shot_notes(
+                    rl.get("shot_notes"),
+                    rl.get("shot_action"),
+                    rl.get("recipe_notes"),
+                ),
+            },
+            "preqc_advisory": {
+                "advisory_only": True,
+                "human_verdict_mutated": False,
+                "scanned": scan_result is not None,
+                "advisory_status": advisory_status,
+                "advisory_score": advisory_score,
+                "advisory_badges": advisory_badges,
+                "warning_badges": warning_badges,
+                "has_critical_drift": has_critical_drift,
+                "strip_audio_recommended": strip_audio_recommended,
+                "metrics": metrics,
+                "error": probe_error,
+            },
+            "craft_gates": {
+                "made_with_ai": made_ai_ok,
+                "made_with_ai_detail": made_ai_detail,
+                "zero_ai_voice": zero_voice_ok,
+                "zero_ai_voice_detail": zero_voice_detail,
+                "lineage_verified": (not bool(rl.get("orphan"))) and target_exists and (not shot_missing),
+                "human_qc_preserved": True,
+            },
+            "human_qc": human_qc,
+        })
+
+    # Verify read-only contract: human QC manifest never mutated
+    if isinstance(qc_manifest, Mapping) and dict(qc_manifest) != qc_snapshot_before:
+        raise AssertionError("Input human QC manifest was unexpectedly mutated!")
+
+    lin_s = lineage_graph["summary"]
+    canon_checks = lineage_graph["canon_checks"]
+    made_with_ai_all_ok = len(shot_cards) > 0 and len(made_with_ai_failures) == 0
+    zero_ai_voice_all_ok = len(shot_cards) > 0 and len(zero_ai_voice_failures) == 0
+    canon_all_ok = (
+        lin_s["status"] == "PASS"
+        and bool(canon_checks.get("kora_vega_partner"))
+        and bool(canon_checks.get("chapter_count_15_plus_epilogue"))
+        and bool(canon_checks.get("zero_orphan_recipe_shots"))
+        and bool(canon_checks.get("zero_duplicate_recipe_shots"))
+    )
+
+    craft_gates = {
+        "made_with_ai": {
+            "label": "Made with AI",
+            "passed": made_with_ai_all_ok,
+            "status": "PASS" if made_with_ai_all_ok else "FAIL",
+            "disclosure_text": plan_ai_disclosure or "Made with AI",
+            "verified_recipes": len(shot_cards) - len(made_with_ai_failures),
+            "total_recipes": len(shot_cards),
+            "failures": made_with_ai_failures,
+        },
+        "zero_ai_voice": {
+            "label": "Zero AI Voice",
+            "passed": zero_ai_voice_all_ok,
+            "status": "PASS" if zero_ai_voice_all_ok else "FAIL",
+            "policy": (
+                "Zero AI Voice — muted (-an), procedural instrumental bed, or Nico "
+                "human voice + captions only (zero synthetic/TTS voices)."
+            ),
+            "allowed_audio_modes": sorted(ALLOWED_ZERO_AI_VOICE_MODES),
+            "audio_mode_counts": dict(sorted(audio_mode_counts.items())),
+            "verified_recipes": len(shot_cards) - len(zero_ai_voice_failures),
+            "total_recipes": len(shot_cards),
+            "failures": zero_ai_voice_failures,
+        },
+        "advisory_only_human_qc_preserved": {
+            "label": "Advisory Only — Human / Director Neural QC Preserved",
+            "passed": True,
+            "status": "PASS",
+            "human_verdicts_mutated": False,
+        },
+        "canon_v7_1_verified": {
+            "label": "Canon v7.1 Integrity (15 Chapters + Epilogue; Kora Vega = Partner)",
+            "passed": canon_all_ok,
+            "status": "PASS" if canon_all_ok else "FAIL",
+            "kora_vega_partner": bool(canon_checks.get("kora_vega_partner")),
+            "chapter_count_15_plus_epilogue": bool(canon_checks.get("chapter_count_15_plus_epilogue")),
+            "zero_orphan_recipe_shots": bool(canon_checks.get("zero_orphan_recipe_shots")),
+            "zero_duplicate_recipe_shots": bool(canon_checks.get("zero_duplicate_recipe_shots")),
+        },
+        "all_passed": (made_with_ai_all_ok and zero_ai_voice_all_ok and canon_all_ok),
+    }
+
+    mean_score = (
+        round(sum(scanned_scores) / len(scanned_scores), 2) if scanned_scores else None
+    )
+
+    production_checklist = [
+        {
+            "section": "Craft & Compliance Gates",
+            "owner": "Director Neural & Obra",
+            "items": [
+                f"Confirm 'Made with AI' disclosure badge & caption on all {len(shot_cards)} reels (FC-R01..FC-R{len(shot_cards):02d}).",
+                "Confirm 'Zero AI Voice' rule: muted (-an) or procedural instrumental bed only; voiceovers strictly Nico's human voice or captions.",
+                f"Strip embedded raw source audio (-an) in shortform_assembler.py on {audio_strip_recommended_count} reel render(s) flagged AUDIO_DETECTED.",
+            ],
+        },
+        {
+            "section": "Canon v7.1 Visual & Narrative Locks",
+            "owner": "Director Neural & Obra",
+            "items": [
+                "Verify Kora Vega is framed and captioned strictly as Mileo Chen's partner (never sister/sibling; LOCK_SHEET_KORA_VEGA).",
+                "Verify Mileo Chen Serpent Coil bioluminescence (#4B0082/#3F00FF/#0080FF) appears on LEFT wrist only (post-cut) with zero readable text/logos.",
+                "Verify Sierra Catalano pale scar on LEFT cheek and tied/pulled-back hair (LOCK_SHEET_SIERRA_CATALANO, FC-S08 continuity anchor).",
+                "Verify WORLD_TOKENS.json palette discipline (#708090 Neo-Citania steel vs #B87333/#FFD700 copper-gold vs #4B0082 Cascade indigo) and Book 1 copy (15 chapters + epilogue).",
+            ],
+        },
+        {
+            "section": "Human QC & Release Gate (Advisory Only)",
+            "owner": "Director Neural / Obra / October / Nico",
+            "items": [
+                "Record Director Neural final PASS / PASS_WITH_NOTES / FAIL verdicts in qc_reviewer.py manifest (Pre-QC badges are advisory only).",
+                "Complete Obra narrative & subtitle beat sign-off across all 12 verified reel recipes.",
+                "Pass October QUALITY_BAR review (REVIEW: approved) and Nico explicit approval before any public post or release.",
+            ],
+        },
+    ]
+
+    pack_data: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "pack_type": "director_neural_obra_shot_card_pack",
+        "tool": TOOL_NAME,
+        "tool_version": TOOL_VERSION,
+        "canon_version": CANON_VERSION,
+        "digest_algorithm": "sha256",
+        "advisory_only": True,
+        "human_verdict_mutated": False,
+        "human_verdict_policy": "Advisory Only — Human / Director Neural QC Verdict Preserved",
+        "film_dir": film_dir.as_posix(),
+        "world_tokens": wt_path.as_posix(),
+        "recipes_file": rec_path.as_posix(),
+        "plan_id": str(recipes_doc.get("plan_id") or ""),
+        "limit": limit,
+        "craft_gates": craft_gates,
+        "lineage_summary": copy.deepcopy(lin_s),
+        "canon_checks": copy.deepcopy(canon_checks),
+        "lineage_violations": copy.deepcopy(lineage_graph.get("violations") or []),
+        "lineage_warnings": copy.deepcopy(lineage_graph.get("warnings") or []),
+        "scan_summary": {
+            "total_reels": len(shot_cards),
+            "total_scanned": scanned_count,
+            "unscanned_by_limit": unscanned_by_limit,
+            "ok": ok_count,
+            "advisory_warnings": advisory_warning_count,
+            "critical_drift_count": critical_drift_count,
+            "audio_strip_recommended_count": audio_strip_recommended_count,
+            "missing": missing_count,
+            "errors": error_count,
+            "mean_advisory_score": mean_score,
+            "badge_counts": dict(sorted(badge_counts.items())),
+        },
+        "world_tokens_contract": {
+            "aspect": copy.deepcopy(world_tokens.get("aspect") or {}),
+            "palette_swatches": palette_swatches,
+            "used_fallback_palette": palette_model.used_fallback_palette,
+            "invalid_palette_hex_count": len(palette_model.invalid_hex_entries),
+            "global_negatives_count": len(world_tokens.get("global_negatives") or []),
+            "character_locks_count": len(chars_by_id),
+            "location_locks_count": len(locs_by_id),
+        },
+        "shot_cards": shot_cards,
+        "production_checklist": production_checklist,
+        "human_qc_summary": {
+            "manifest_loaded": isinstance(qc_manifest, Mapping),
+            "preserved_verdicts_count": preserved_verdicts_count,
+            "human_verdicts_mutated": False,
+        },
+    }
+    pack_data["pack_sha256"] = compute_director_pack_sha256(pack_data)
+    return pack_data
+
+
+def render_director_pack_markdown(pack_data: Mapping[str, Any]) -> str:
+    """Render a deterministic, injection-safe Markdown shot-card pack for Director Neural & Obra."""
+    gates = pack_data.get("craft_gates") or {}
+    scan_s = pack_data.get("scan_summary") or {}
+    lin_s = pack_data.get("lineage_summary") or {}
+    wt_contract = pack_data.get("world_tokens_contract") or {}
+    shot_cards = pack_data.get("shot_cards") or []
+    checklist = pack_data.get("production_checklist") or []
+
+    made_ai = gates.get("made_with_ai") or {}
+    zero_voice = gates.get("zero_ai_voice") or {}
+    adv_gate = gates.get("advisory_only_human_qc_preserved") or {}
+    canon_gate = gates.get("canon_v7_1_verified") or {}
+
+    mean_score = scan_s.get("mean_advisory_score")
+    mean_score_str = f"{mean_score}" if mean_score is not None else "N/A"
+    limit_str = (
+        f"first {pack_data['limit']} reel renders probed"
+        if pack_data.get("limit") is not None
+        else "all reel renders probed"
+    )
+
+    lines: list[str] = [
+        "# The Neural Wars — Director Neural & Obra Shot-Card Production Pack",
+        "",
+        f"- **Pack SHA-256 (`sha256`):** {_format_markdown_code(pack_data.get('pack_sha256'))}",
+        f"- **Canon Baseline:** {_format_markdown_code(pack_data.get('canon_version'))} (*Book 1: Fractured Code* — 15 chapters + epilogue; Kora Vega = partner)",
+        f"- **Policy:** **Made with AI** · **Zero AI Voice** · **Advisory Only — Human / Director Neural QC Verdict Preserved**",
+        f"- **Film Root:** {_format_markdown_code(pack_data.get('film_dir'))}",
+        f"- **Recipes Plan:** {_format_markdown_code(pack_data.get('recipes_file'))} ({len(shot_cards)} verified reels; {limit_str})",
+        f"- **Pre-QC Summary (Advisory):** scanned=`{scan_s.get('total_scanned', 0)}/{scan_s.get('total_reels', 0)}` · ok=`{scan_s.get('ok', 0)}` · advisory_warnings=`{scan_s.get('advisory_warnings', 0)}` · critical_drift=`{scan_s.get('critical_drift_count', 0)}` · missing=`{scan_s.get('missing', 0)}` · errors=`{scan_s.get('errors', 0)}` · mean_score=`{mean_score_str}`",
+        "",
+        "## 1. Craft & Compliance Gates",
+        "",
+        "| Craft Gate | Status | Detail |",
+        "|---|---|---|",
+        f"| **Made with AI** | `{escape_markdown_text(made_ai.get('status', 'FAIL'))}` | {int(made_ai.get('verified_recipes', 0))}/{int(made_ai.get('total_recipes', 0))} reels verified · {escape_markdown_text(made_ai.get('disclosure_text', 'Made with AI'))} |",
+        f"| **Zero AI Voice** | `{escape_markdown_text(zero_voice.get('status', 'FAIL'))}` | {int(zero_voice.get('verified_recipes', 0))}/{int(zero_voice.get('total_recipes', 0))} reels verified · modes={escape_markdown_text(json.dumps(zero_voice.get('audio_mode_counts') or {}, sort_keys=True))} |",
+        f"| **Advisory Only (Human QC Preserved)** | `{escape_markdown_text(adv_gate.get('status', 'PASS'))}` | Human / Director Neural verdicts never overwritten (`human_verdict_mutated=false`) |",
+        f"| **Canon v7.1 Lineage** | `{escape_markdown_text(canon_gate.get('status', 'FAIL'))}` | status={_format_markdown_code(lin_s.get('status', 'UNKNOWN'))} · orphans=`{int(lin_s.get('orphan_recipe_shots', 0))}` · duplicates=`{int(lin_s.get('duplicate_recipe_shots', 0))}` · kora_partner=`{bool(canon_gate.get('kora_vega_partner'))}` |",
+        "",
+        "## 2. WORLD_TOKENS.json Locked Hex Swatches",
+        "",
+        "| Palette Bucket | Locked Hex Swatches |",
+        "|---|---|",
+    ]
+
+    for grp in wt_contract.get("palette_swatches") or []:
+        label = escape_markdown_text(grp.get("label") or grp.get("bucket"))
+        sw_bits = []
+        for sw in grp.get("swatches") or []:
+            hx = _normalize_safe_hex(sw.get("hex"))
+            if hx is None:
+                continue
+            note = escape_markdown_text(sw.get("note") or "")
+            sw_bits.append(f"`{hx}` ({note})" if note else f"`{hx}`")
+        lines.append(f"| **{label}** | {', '.join(sw_bits) if sw_bits else '—'} |")
+
+    lines.extend([
+        "",
+        f"## 3. Verified Reel Shot-Cards ({len(shot_cards)} Reels)",
+        "",
+        "| # | Reel ID | Lineage (`Chapter -> Scene -> Shot`) | Character & Location Locks | Media / Audio | Pre-QC Score & Badges (Advisory) | Craft Gates |",
+        "|---|---|---|---|---|---|---|",
+    ])
+
+    for card in shot_cards:
+        lin = card.get("lineage") or {}
+        adv = card.get("preqc_advisory") or {}
+        cg = card.get("craft_gates") or {}
+
+        char_bits = []
+        for ch in lin.get("character_locks") or []:
+            nm = escape_markdown_text(ch.get("display_name") or ch.get("id"))
+            if ch.get("canon_relation") == "partner":
+                nm = f"{nm} (partner)"
+            if ch.get("lock_sheet_id"):
+                nm = f"{nm} [{_format_markdown_code(ch['lock_sheet_id'])}]"
+            char_bits.append(nm)
+        loc_lock = lin.get("location_lock")
+        loc_part = (
+            f"LOC: {_format_markdown_code(loc_lock['id'])}"
+            if isinstance(loc_lock, Mapping) and loc_lock.get("id")
+            else "LOC: —"
+        )
+        locks_cell = ("; ".join(char_bits) + f" · {loc_part}") if char_bits else f"Ensemble · {loc_part}"
+
+        score_val = adv.get("advisory_score")
+        score_label = f"`{score_val}`" if score_val is not None else "`—`"
+        badges_cell = ", ".join(
+            _format_markdown_code(b) for b in (adv.get("advisory_badges") or [])
+        ) or "—"
+        gates_cell = (
+            f"Made with AI: `{'PASS' if cg.get('made_with_ai') else 'FAIL'}` · "
+            f"Zero AI Voice: `{'PASS' if cg.get('zero_ai_voice') else 'FAIL'}`"
+        )
+        lineage_cell = (
+            f"{escape_markdown_text(lin.get('chapter_id'))} -> "
+            f"{escape_markdown_text(lin.get('scene_id'))} -> "
+            f"{_format_markdown_code(lin.get('shot_id'))}"
+        )
+        lines.append(
+            f"| {int(card.get('card_index', 0))} "
+            f"| {_format_markdown_code(card.get('reel_id'))} "
+            f"| {lineage_cell} "
+            f"| {locks_cell} "
+            f"| `{escape_markdown_text(str(card.get('media_type') or '').upper())}` / `{escape_markdown_text(card.get('audio_mode'))}` "
+            f"| {score_label} {badges_cell} "
+            f"| {gates_cell} |"
+        )
+
+    lines.extend(["", "### Detailed Shot-Cards (Director Neural & Obra)", ""])
+    for card in shot_cards:
+        lin = card.get("lineage") or {}
+        adv = card.get("preqc_advisory") or {}
+        cg = card.get("craft_gates") or {}
+        loc_lock = lin.get("location_lock") or {}
+        metrics = adv.get("metrics") or {}
+        pal = metrics.get("palette") if isinstance(metrics, Mapping) else None
+
+        card_num = int(card.get("card_index", 0))
+        lines.append(
+            f"#### {card_num:02d}. {_format_markdown_code(card.get('reel_id'))} — {escape_markdown_text(card.get('hook_title') or lin.get('scene_title') or card.get('reel_id'))}"
+        )
+        lines.append("")
+        lines.append(
+            f"- **Lineage:** {escape_markdown_text(lin.get('chapter_id'))} ({escape_markdown_text(lin.get('chapter_title'))}) -> "
+            f"{escape_markdown_text(lin.get('scene_id'))} ({escape_markdown_text(lin.get('scene_title'))}) -> "
+            f"{_format_markdown_code(lin.get('shot_id'))}"
+        )
+        lines.append(
+            f"- **Target Render:** {_format_markdown_code(lin.get('target_render') or 'MISSING')} "
+            f"({_format_markdown_code(card.get('media_type'))} · audio={_format_markdown_code(card.get('audio_mode'))} · duration={_format_markdown_code(str(card.get('duration_s')) + 's')})"
+        )
+        char_details = []
+        for ch in lin.get("character_locks") or []:
+            nm = escape_markdown_text(ch.get("display_name") or ch.get("id"))
+            if ch.get("canon_relation") == "partner":
+                nm += " (partner)"
+            if ch.get("lock_sheet_id"):
+                nm += f" ({_format_markdown_code(ch['lock_sheet_id'])})"
+            if ch.get("hex_accents"):
+                acc = " ".join(f"`{h}`" for h in ch["hex_accents"])
+                nm += f" {acc}"
+            char_details.append(nm)
+        lines.append(
+            f"- **Character Locks:** {', '.join(char_details) if char_details else 'Environment / Ensemble'}"
+        )
+        loc_hexes = " ".join(
+            f"`{h}`"
+            for raw_h in (loc_lock.get("palette_hex") or [])
+            if (h := _normalize_safe_hex(raw_h)) is not None
+        )
+        lines.append(
+            f"- **Location Lock:** {_format_markdown_code(loc_lock.get('id'))} "
+            f"{('· ' + loc_hexes) if loc_hexes else ''}".rstrip()
+        )
+        score_val = adv.get("advisory_score")
+        score_disp = f"`{score_val}/100`" if score_val is not None else "`PENDING (--limit)`"
+        badges_disp = ", ".join(_format_markdown_code(b) for b in (adv.get("advisory_badges") or []))
+        pal_extra = ""
+        if isinstance(pal, Mapping):
+            pal_extra = (
+                f" · palette_dist={_format_markdown_code(pal.get('mean_min_rgb_distance'))} "
+                f"(nearest={_format_markdown_code(pal.get('nearest_bucket'))})"
+            )
+        strip_note = " · **action:** strip raw audio (`-an`)" if adv.get("strip_audio_recommended") else ""
+        lines.append(
+            f"- **Advisory Pre-QC:** status={_format_markdown_code(adv.get('advisory_status'))} · "
+            f"score={score_disp} · badges={badges_disp}{pal_extra}{strip_note}"
+        )
+        lines.append(
+            f"- **Craft Gates:** Made with AI=`{'PASS' if cg.get('made_with_ai') else 'FAIL'}` · "
+            f"Zero AI Voice=`{'PASS' if cg.get('zero_ai_voice') else 'FAIL'}` · "
+            f"Human QC Preserved=`PASS`"
+        )
+        if card.get("hook_subtitle") or card.get("end_card_title"):
+            lines.append(
+                f"- **Hook / End Card:** {escape_markdown_text(card.get('hook_subtitle'))} · "
+                f"CTA: {escape_markdown_text(card.get('end_card_title'))} ({_format_markdown_code(card.get('end_card_url'))})"
+            )
+        if lin.get("shot_notes"):
+            lines.append(f"- **Shot Notes:** {escape_markdown_text(lin.get('shot_notes'))}")
+        if card.get("beats"):
+            beat_strs = [
+                f"`{escape_markdown_text(b.get('start'))}–{escape_markdown_text(b.get('end'))}s`: {escape_markdown_text(b.get('text'))}"
+                for b in card["beats"]
+            ]
+            lines.append(f"- **Caption Beats:** {' | '.join(beat_strs)}")
+        human_qc = card.get("human_qc")
+        if isinstance(human_qc, Mapping):
+            verdict = escape_markdown_text(human_qc.get("verdict") or human_qc.get("status") or "UNREVIEWED")
+            reviewer = escape_markdown_text(human_qc.get("reviewer") or "Human / Director Neural")
+            hnotes = escape_markdown_text(human_qc.get("notes") or "")
+            hnotes_part = f" · notes: {hnotes}" if hnotes else ""
+            lines.append(
+                f"- **Human QC (Read-Only Preserved):** `{verdict}` by {reviewer} (keeper=`{bool(human_qc.get('keeper'))}`){hnotes_part}"
+            )
+        lines.append("")
+
+    if pack_data.get("lineage_violations"):
+        lines.extend(["## 4. Lineage Violations", ""])
+        for v in pack_data["lineage_violations"]:
+            lines.append(
+                f"- **[{escape_markdown_text(v.get('code'))}]** {_format_markdown_code(v.get('source'))}: "
+                f"{escape_markdown_text(v.get('message'))}"
+            )
+        lines.append("")
+
+    lines.extend([
+        "## Director Neural / Obra Production Checklist (Ready to Paste)",
+        "",
+        f"> Pack Digest: {_format_markdown_code(pack_data.get('pack_sha256'))} · Canon `{escape_markdown_text(pack_data.get('canon_version'))}` · **Made with AI** · **Zero AI Voice** · **Advisory Only**",
+        "",
+    ])
+    for group in checklist:
+        lines.append(
+            f"### {escape_markdown_text(group.get('section'))} ({escape_markdown_text(group.get('owner'))})"
+        )
+        lines.append("")
+        for item in group.get("items") or []:
+            lines.append(f"- [ ] {escape_markdown_text(item)}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # CLI Interface
 # ---------------------------------------------------------------------------
 
@@ -3870,6 +4686,93 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit non-zero (1) if any scan drift/warning/error or lineage violation/warning occurs.",
     )
+
+    # director-pack subcommand
+    p_dp = sub.add_parser(
+        "director-pack",
+        help=(
+            "Export deterministic JSON + Markdown shot-card pack (with SHA-256 digest) "
+            "for Director Neural & Obra (advisory only)."
+        ),
+    )
+    p_dp.add_argument(
+        "--film-dir",
+        type=Path,
+        default=DEFAULT_FILM_DIR,
+        help=f"FILM root directory (default: {DEFAULT_FILM_DIR}).",
+    )
+    p_dp.add_argument(
+        "--world-tokens",
+        type=Path,
+        default=None,
+        help="Path to WORLD_TOKENS.json (defaults to <film-dir>/WORLD_TOKENS.json).",
+    )
+    p_dp.add_argument(
+        "--recipes",
+        type=Path,
+        default=None,
+        help="Optional path to REEL_RECIPES_Q1_2027.json (defaults to <film-dir>/plans/REEL_RECIPES_Q1_2027.json).",
+    )
+    p_dp.add_argument(
+        "--book-dir",
+        type=Path,
+        default=None,
+        help="Optional BOOK_01_FRACTURED_CODE directory (auto-detected if sibling of FILM/).",
+    )
+    p_dp.add_argument(
+        "--qc-manifest",
+        type=Path,
+        default=None,
+        help="Optional qc_reviewer manifest JSON (read-only; human verdicts are NEVER overwritten).",
+    )
+    p_dp.add_argument(
+        "--out-json",
+        type=Path,
+        default=None,
+        help="Output path for deterministic Director Pack JSON (O_NOFOLLOW enforced).",
+    )
+    p_dp.add_argument(
+        "--out-md",
+        type=Path,
+        default=None,
+        help="Output path for deterministic Director Pack Markdown (O_NOFOLLOW enforced).",
+    )
+    p_dp.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of reel target renders to probe in deterministic order.",
+    )
+    p_dp.add_argument(
+        "--sample-frames",
+        type=int,
+        default=DEFAULT_SAMPLE_FRAMES,
+        help=f"Number of representative frames per video (default: {DEFAULT_SAMPLE_FRAMES}).",
+    )
+    p_dp.add_argument(
+        "--palette-threshold",
+        type=float,
+        default=DEFAULT_PALETTE_DRIFT_THRESHOLD,
+        help=f"Mean nearest-palette RGB distance threshold (default: {DEFAULT_PALETTE_DRIFT_THRESHOLD}).",
+    )
+    p_dp.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SUBPROCESS_TIMEOUT_S,
+        help=(
+            f"Per-subprocess ffprobe/ffmpeg timeout in seconds "
+            f"(default: {DEFAULT_SUBPROCESS_TIMEOUT_S}, max: {MAX_SUBPROCESS_TIMEOUT_S})."
+        ),
+    )
+    p_dp.add_argument(
+        "--strict",
+        action="store_true",
+        help=(
+            "Exit non-zero (1) if any craft gate fails ('Made with AI' / 'Zero AI Voice' / "
+            "Canon v7.1), lineage has violations/warnings, or any shot card has missing/probe "
+            "errors or critical visual drift (BLACK_FRAME / FROZEN_FRAME / ASPECT_DRIFT / PALETTE_DRIFT)."
+        ),
+    )
     return parser
 
 
@@ -4045,6 +4948,82 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.strict:
             if (
                 s["advisory_warnings"] > 0
+                or s["missing"] > 0
+                or s["errors"] > 0
+                or ls.get("violations_count", 0) > 0
+                or ls.get("warnings_count", 0) > 0
+            ):
+                return 1
+        return 0
+
+    if args.command == "director-pack":
+        try:
+            _validate_dir_nofollow(args.film_dir, "--film-dir")
+            if args.out_json is not None:
+                _validate_output_path_nofollow(args.out_json, "--out-json")
+            if args.out_md is not None:
+                _validate_output_path_nofollow(args.out_md, "--out-md")
+            wt_path = _resolve_world_tokens_path(args.film_dir, args.world_tokens)
+            qc_manifest: dict[str, Any] | None = None
+            if args.qc_manifest is not None:
+                try:
+                    qc_raw = _read_text_nofollow(args.qc_manifest, "--qc-manifest")
+                except FileNotFoundError:
+                    print(f"Error: QC manifest not found: {args.qc_manifest}", file=sys.stderr)
+                    return 2
+                try:
+                    qc_manifest = json.loads(qc_raw)
+                except json.JSONDecodeError as exc:
+                    print(f"Error: invalid QC manifest JSON: {exc}", file=sys.stderr)
+                    return 2
+
+            pack_data = build_director_pack_data(
+                args.film_dir,
+                world_tokens_path=wt_path,
+                recipes_path=args.recipes,
+                book_dir=args.book_dir,
+                qc_manifest=qc_manifest,
+                limit=args.limit,
+                sample_frames=max(1, args.sample_frames),
+                palette_drift_threshold=args.palette_threshold,
+                subprocess_timeout_s=args.timeout,
+            )
+            md_doc = render_director_pack_markdown(pack_data)
+
+            if args.out_json is not None:
+                _atomic_write_text(
+                    args.out_json,
+                    json.dumps(pack_data, indent=2, ensure_ascii=False) + "\n",
+                    label="--out-json",
+                )
+            if args.out_md is not None:
+                _atomic_write_text(
+                    args.out_md,
+                    md_doc,
+                    label="--out-md",
+                )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+        s = pack_data["scan_summary"]
+        ls = pack_data["lineage_summary"]
+        cg = pack_data["craft_gates"]
+        out_j = args.out_json.as_posix() if args.out_json is not None else "(stdout-skipped)"
+        out_m = args.out_md.as_posix() if args.out_md is not None else "(stdout-skipped)"
+        print(
+            f"[preqc:director-pack] reels={s['total_reels']} scanned={s['total_scanned']} "
+            f"ok={s['ok']} advisory_warnings={s['advisory_warnings']} "
+            f"critical_drift={s['critical_drift_count']} missing={s['missing']} "
+            f"errors={s['errors']} mean_score={s['mean_advisory_score']} "
+            f"lineage={ls['status']} craft_gates={'PASS' if cg['all_passed'] else 'FAIL'} "
+            f"sha256={pack_data['pack_sha256']} out_json={out_j} out_md={out_m}"
+        )
+        if args.strict:
+            if (
+                s["total_reels"] == 0
+                or not cg["all_passed"]
+                or s["critical_drift_count"] > 0
                 or s["missing"] > 0
                 or s["errors"] > 0
                 or ls.get("violations_count", 0) > 0
