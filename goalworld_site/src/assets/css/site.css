@@ -3835,3 +3835,447 @@ a.lang-pill:hover {
     transform: none;
   }
 }
+
+/* ===== 2026-12 CANON v7.1 QUOTE DEEP-LINKS & 2027 LAUNCH ROADMAP (/book & /es/book) ===== */
+
+#canon-quotes,
+#launch-roadmap {
+  scroll-margin-top: 5.5rem;
+}
+
+.canon-quotes-shell {
+  margin-top: 1.6rem;
+  display: grid;
+  gap: 1.15rem;
+}
+
+.canon-quotes-selector-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(420px 140px at 0% 0%, rgba(184, 115, 51, 0.11), transparent 72%),
+    var(--bg-elev);
+}
+
+.canon-quotes-selector-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.74);
+  flex-shrink: 0;
+}
+
+.canon-quotes-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex: 1 1 240px;
+}
+
+.canon-quote-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.16s var(--ease);
+}
+
+.canon-quote-pill:hover {
+  border-color: rgba(229, 169, 60, 0.6);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+
+.canon-quote-pill:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
+
+.canon-quote-pill[aria-pressed="true"],
+.canon-quote-pill.is-active {
+  background: rgba(184, 115, 51, 0.24);
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.36);
+}
+
+.canon-quote-stage {
+  display: grid;
+  gap: 1.1rem;
+  padding: 1.65rem 1.75rem;
+  border-radius: var(--radius);
+  border: 1px solid rgba(229, 169, 60, 0.32);
+  border-left: 4px solid var(--green);
+  background:
+    radial-gradient(520px 220px at 96% 0%, rgba(184, 115, 51, 0.12), transparent 68%),
+    radial-gradient(480px 220px at 4% 100%, rgba(75, 0, 130, 0.14), transparent 70%),
+    var(--bg-card);
+}
+
+.canon-quote-stage-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.canon-quote-context {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid rgba(229, 169, 60, 0.45);
+  background: rgba(229, 169, 60, 0.1);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--green);
+}
+
+.canon-quote-edition {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.7);
+}
+
+.canon-quote-body {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: clamp(1.18rem, 2.3vw, 1.52rem);
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.canon-quote-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.canon-quote-cite {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--ink);
+}
+
+.canon-quote-book {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.canon-quote-share-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+}
+
+.canon-quote-url-box {
+  flex: 1 1 18rem;
+  min-width: 0;
+  display: grid;
+  gap: 0.28rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(10, 11, 14, 0.72);
+}
+
+.canon-quote-url-label {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.7);
+}
+
+.canon-quote-url-value {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #f5c768;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.canon-quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.canon-quote-action-btn[data-copied="true"] {
+  background: rgba(74, 222, 128, 0.2);
+  border-color: rgba(74, 222, 128, 0.6);
+  color: #dcfce7;
+}
+
+.canon-quote-status {
+  margin: 0;
+  min-height: 1.4em;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* Honest 2027 Launch Milestone Roadmap */
+.launch-roadmap-head {
+  max-width: 48rem;
+}
+
+.launch-roadmap-list {
+  list-style: none;
+  padding: 0;
+  margin: 1.85rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+
+.launch-milestone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 1.35rem 1.45rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-top: 2px solid rgba(229, 169, 60, 0.45);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+
+.launch-milestone:hover {
+  border-color: rgba(229, 169, 60, 0.52);
+  transform: translateY(-2px);
+}
+
+.launch-milestone[data-milestone-status="complete"] {
+  border-top-color: rgba(74, 222, 128, 0.7);
+}
+
+.launch-milestone[data-milestone-status="live"] {
+  border-top-color: var(--green);
+}
+
+.launch-milestone[data-milestone-status="in-progress"] {
+  border-top-color: rgba(127, 178, 255, 0.72);
+}
+
+.launch-milestone[data-milestone-status="open"] {
+  border-top-color: rgba(229, 169, 60, 0.78);
+}
+
+.launch-milestone[data-milestone-status="upcoming"] {
+  grid-column: 1 / -1;
+  border-top-color: rgba(184, 172, 255, 0.72);
+  background:
+    linear-gradient(125deg, rgba(139, 124, 246, 0.08), rgba(18, 20, 28, 0.9) 55%);
+}
+
+.launch-milestone-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.launch-milestone-step {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(240, 240, 245, 0.72);
+}
+
+.launch-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.launch-status-badge.status-complete {
+  background: rgba(34, 197, 94, 0.15);
+  border-color: rgba(74, 222, 128, 0.48);
+  color: #86efac;
+}
+
+.launch-status-badge.status-live {
+  background: rgba(229, 169, 60, 0.18);
+  border-color: rgba(229, 169, 60, 0.58);
+  color: #f5c768;
+}
+
+.launch-status-badge.status-in-progress {
+  background: rgba(127, 178, 255, 0.15);
+  border-color: rgba(127, 178, 255, 0.48);
+  color: #93c5fd;
+}
+
+.launch-status-badge.status-open {
+  background: rgba(184, 115, 51, 0.24);
+  border-color: rgba(229, 169, 60, 0.55);
+  color: #fcd34d;
+}
+
+.launch-status-badge.status-upcoming {
+  background: rgba(139, 124, 246, 0.18);
+  border-color: rgba(184, 172, 255, 0.5);
+  color: #c4b5fd;
+}
+
+.launch-milestone h3 {
+  margin: 0.15rem 0 0.15rem;
+  font-size: 1.18rem;
+  color: var(--ink);
+}
+
+.launch-milestone p {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--muted);
+}
+
+.launch-milestone-link {
+  margin-top: 0.35rem;
+  align-self: flex-start;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--green);
+  text-decoration: none;
+}
+
+.launch-milestone-link:hover {
+  text-decoration: underline;
+}
+
+.launch-roadmap-cta {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem 1.75rem;
+  padding: 1.5rem 1.65rem;
+  border-radius: var(--radius);
+  border: 1px solid rgba(229, 169, 60, 0.4);
+  background:
+    linear-gradient(125deg, rgba(184, 115, 51, 0.14), rgba(18, 20, 28, 0.94) 58%);
+}
+
+.launch-roadmap-cta-copy {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+.launch-roadmap-cta-copy h3 {
+  margin: 0.15rem 0 0.35rem;
+  font-size: 1.22rem;
+}
+
+.launch-roadmap-cta-copy p {
+  margin: 0;
+  font-size: 0.93rem;
+}
+
+.launch-roadmap-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+@media (max-width: 900px) {
+  .launch-roadmap-list {
+    grid-template-columns: 1fr;
+  }
+  .launch-milestone[data-milestone-status="upcoming"] {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 620px) {
+  .canon-quote-pill,
+  .canon-quote-action-btn {
+    min-height: 44px;
+  }
+  .canon-quote-stage {
+    padding: 1.25rem 1.15rem;
+  }
+  .canon-quotes-selector-row {
+    padding: 0.95rem 1rem;
+  }
+  .launch-roadmap-cta {
+    padding: 1.25rem 1.15rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .canon-quote-actions {
+    width: 100%;
+  }
+  .canon-quote-action-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+  .launch-roadmap-cta-actions {
+    width: 100%;
+  }
+  .launch-roadmap-cta-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canon-quote-pill,
+  .launch-milestone {
+    transition: none;
+  }
+  .canon-quote-pill:hover,
+  .launch-milestone:hover {
+    transform: none;
+  }
+}

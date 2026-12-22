@@ -601,6 +601,12 @@ function build() {
       ) {
         throw new Error(`book.html missing bidirectional hreflang links (en/es/x-default)`);
       }
+      if (!/data-canon-quotes="v7\.1"/.test(html) || !/\/assets\/js\/book-quotes\.js/.test(html)) {
+        throw new Error(`book.html missing Canon v7.1 quote deep-links markup or script`);
+      }
+      if (!/data-launch-roadmap="v7\.1"/.test(html)) {
+        throw new Error(`book.html missing 2027 Launch Roadmap markup`);
+      }
     }
     if (f === "es/book.html") {
       if (!/<html\s+lang="es"/.test(html)) throw new Error(`es/book.html missing <html lang="es">`);
@@ -615,6 +621,12 @@ function build() {
         !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/book\.html"/.test(html)
       ) {
         throw new Error(`es/book.html missing bidirectional hreflang links (en/es/x-default)`);
+      }
+      if (!/data-canon-quotes="v7\.1"/.test(html) || !/\/assets\/js\/book-quotes\.js/.test(html)) {
+        throw new Error(`es/book.html missing Canon v7.1 quote deep-links markup or script`);
+      }
+      if (!/data-launch-roadmap="v7\.1"/.test(html)) {
+        throw new Error(`es/book.html missing 2027 Launch Roadmap markup`);
       }
     }
     if (f === "es/universe.html") {
@@ -693,6 +705,31 @@ function build() {
     }
   }
 
+  // EN/ES Book Launch Roadmap & Canon Quote preset parity check between dist/book.html and dist/es/book.html
+  if (existsSync(join(DIST, "book.html")) && existsSync(join(DIST, "es/book.html"))) {
+    const enBookHtml = readFileSync(join(DIST, "book.html"), "utf8");
+    const esBookHtml = readFileSync(join(DIST, "es/book.html"), "utf8");
+    const extractAttrList = (raw, attr) => [...raw.matchAll(new RegExp(`${attr}="([^"]+)"`, "g"))].map((m) => m[1]);
+    const enQuoteIds = extractAttrList(enBookHtml, "data-quote-select");
+    const esQuoteIds = extractAttrList(esBookHtml, "data-quote-select");
+    if (!enQuoteIds.length || JSON.stringify(enQuoteIds) !== JSON.stringify(esQuoteIds)) {
+      throw new Error(
+        `Book Canon Quote preset ID parity drift: EN=${JSON.stringify(enQuoteIds)} vs ES=${JSON.stringify(esQuoteIds)}`
+      );
+    }
+    const enMilestones = [...enBookHtml.matchAll(/data-milestone-id="([^"]+)"\s+data-milestone-status="([^"]+)"/g)].map(
+      (m) => `${m[1]}:${m[2]}`
+    );
+    const esMilestones = [...esBookHtml.matchAll(/data-milestone-id="([^"]+)"\s+data-milestone-status="([^"]+)"/g)].map(
+      (m) => `${m[1]}:${m[2]}`
+    );
+    if (!enMilestones.length || JSON.stringify(enMilestones) !== JSON.stringify(esMilestones)) {
+      throw new Error(
+        `Book Launch Roadmap milestone parity drift: EN=${JSON.stringify(enMilestones)} vs ES=${JSON.stringify(esMilestones)}`
+      );
+    }
+  }
+
   // banned-claims contract: fail build if output contains unverified/banned claims
   const foldPolicyText = (raw) =>
     String(raw)
@@ -745,8 +782,10 @@ function build() {
     return out;
   }
   const checkedFiles = walkTextFiles(DIST);
-  const canonExplorerDist = join(DIST, "assets/js/canon-explorer.js");
-  if (existsSync(canonExplorerDist)) checkedFiles.push(canonExplorerDist);
+  for (const jsRel of ["assets/js/canon-explorer.js", "assets/js/book-quotes.js"]) {
+    const jsDist = join(DIST, jsRel);
+    if (existsSync(jsDist)) checkedFiles.push(jsDist);
+  }
   for (const file of checkedFiles) {
     let text = readFileSync(file, "utf8");
     for (const allowRe of BANNED_ALLOWLIST) {
@@ -791,6 +830,7 @@ function build() {
     "assets/js/reader-ui.js",
     "assets/js/live-feed-render.js",
     "assets/js/canon-explorer.js",
+    "assets/js/book-quotes.js",
   ];
   for (const rel of brandCleanFiles) {
     const full = join(DIST, rel);
