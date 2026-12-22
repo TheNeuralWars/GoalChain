@@ -697,7 +697,7 @@ def _atomic_write_text(dest: Path, content: str, *, label: str = "output") -> No
         if fd is None or tmp_name is None:
             raise OSError(f"Failed to create unique temporary file in {dest.parent}")
 
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)
 
         # Final symlink check on destination name pinned to dir_fd before atomic replace

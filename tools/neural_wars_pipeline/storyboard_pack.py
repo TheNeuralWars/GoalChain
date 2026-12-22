@@ -71,6 +71,7 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import unquote
@@ -108,11 +109,22 @@ MAX_JSON_NESTING_DEPTH = 20  # Strict nesting depth cap (> 20 rejected)
 
 MIN_PIXEL_DIM = 64
 MAX_PIXEL_DIM = 16384
+MIN_FPS = festival_bundle.MIN_FPS
+MAX_FPS = festival_bundle.MAX_FPS
+FPS_UNIFORMITY_TOLERANCE = 0.005
 MAX_BEAT_DURATION_SEC = 3600.0
+MAX_BEATS = 500
+RAPID_BEAT_THRESHOLD_SEC = 1.0
+MAX_CONSECUTIVE_RAPID_BEATS = 3  # 4+ consecutive beats < 1.0s triggers EXCESSIVE_CUT_FREQUENCY
+MIN_PACING_BPM = 20.0
+MAX_PACING_BPM = 300.0
+MAX_DECLARED_CPM_CEILING = 300.0
+MAX_URL_DECODE_PASSES = 16
 TIME_TOLERANCE_SEC = 0.05
 DEFAULT_RUNTIME_TARGET_TOLERANCE_SEC = 1.0
 MAX_RUNTIME_TARGET_TOLERANCE_SEC = 5.0
 ASPECT_RATIO_TOLERANCE = 0.025  # 2.5% relative tolerance
+SAR_TOLERANCE = 0.01
 
 ALLOWED_ASPECT_RATIOS: frozenset[str] = frozenset({"9:16", "16:9"})
 ALLOWED_VOICE_MODES: frozenset[str] = frozenset({"human_nico", "captions_only"})
@@ -150,6 +162,160 @@ _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _READ_CHUNK_SIZE = 65536
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,}:")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_TIMECODE_STR_RE = re.compile(
+    r"^(?:(?P<h>[0-9]{1,2}):(?P<m60>[0-5][0-9])|(?P<m>[0-9]{1,3})):(?P<s>[0-5][0-9])(?:\.(?P<frac>[0-9]{1,6}))?$",
+    re.ASCII,
+)
+_SAR_RATIO_RE = re.compile(r"^(?P<a>[0-9]+(?:\.[0-9]+)?):(?P<b>[0-9]+(?:\.[0-9]+)?)$", re.ASCII)
+_CONTROL_WS_RE = re.compile(r"[\x00-\x1f\x7f\u0085\u2028\u2029]")
+_EXTRA_RATIO_SLASH_CONFUSABLES = frozenset({
+    "\u2236",  # RATIO ∶
+    "\ua789",  # MODIFIER LETTER COLON ꞉
+    "\uff1a",  # FULLWIDTH COLON ：
+    "\u2044",  # FRACTION SLASH ⁄
+    "\u2215",  # DIVISION SLASH ∕
+    "\u01c0",  # LATIN LETTER DENTAL CLICK ǀ
+    "\u2223",  # DIVIDES ∣
+})
+# Squared / Negative-Circled / Negative-Squared Latin capitals (not decomposed by NFKC) + extra lookalikes
+_STORYBOARD_EXTRA_CONFUSABLES: dict[int, str] = {
+    **{0x1F130 + i: chr(ord("A") + i) for i in range(26)},  # 🄰..🅉
+    **{0x1F150 + i: chr(ord("A") + i) for i in range(26)},  # 🅐..🅩
+    **{0x1F170 + i: chr(ord("A") + i) for i in range(26)},  # 🅰..🆉
+    0x0404: "E", 0x0454: "e",
+    0x04D0: "A", 0x04D1: "a",
+    0x04D6: "E", 0x04D7: "e",
+    0x04E2: "I", 0x04E3: "i",
+    0x04E6: "O", 0x04E7: "o",
+    0x04EE: "Y", 0x04EF: "y",
+    0x0511: "e",
+    0x03B3: "y", 0x03C3: "o", 0x03C9: "w", 0x03BC: "u",
+    0x0259: "e", 0x0192: "f", 0x0197: "I",
+    0x01B5: "Z", 0x01B6: "z",
+    0x0180: "b", 0x019A: "l",
+    0x0246: "E", 0x0247: "e",
+    0x0248: "J", 0x0249: "j",
+    0x024C: "R", 0x024D: "r",
+    0x024E: "Y", 0x024F: "y",
+    0x01C0: "l", 0x2223: "l",
+    0x2044: "/", 0x2215: "/",
+    0x2236: ":", 0xA789: ":", 0xFF1A: ":",
+}
+
+# Strict voice engine/provider/narrator key sets (hardened anti-spoofing)
+_ALWAYS_FORBIDDEN_ENGINE_KEYS: frozenset[str] = frozenset({
+    "tts_engine",
+    "tts_provider",
+    "tts_model",
+    "tts_voice",
+    "tts_voice_id",
+    "speech_engine",
+    "speech_provider",
+    "speech_model",
+    "voice_engine",
+    "voice_model",
+    "voice_generator",
+    "voice_cloner",
+    "clone_model",
+    "voice_api",
+    "voice_service",
+    "narrator_engine",
+    "narration_engine",
+    "audio_tts",
+    "synth_engine",
+    "synthesis_engine",
+    "ai_voice_provider",
+    "ai_voice_model",
+})
+_VOICE_PROVIDER_SOURCE_KEYS: frozenset[str] = frozenset({
+    "voice_provider",
+    "voice_source",
+    "narration_source",
+    "narrator_source",
+    "voice_type",
+    "narrator_type",
+    "narration_mode",
+    "audio_narrator",
+})
+_HUMAN_PROVENANCE_KEYS: frozenset[str] = frozenset({
+    "recorded_by",
+    "human_source",
+    "voice_actor",
+    "voice_talent",
+    "narrator",
+    "speaker",
+    "recorder",
+})
+_CAPTIONS_ONLY_ALLOWED_PROVIDER_VALS: frozenset[str] = frozenset({
+    "",
+    "none",
+    "n/a",
+    "null",
+    "false",
+    "0",
+    "off",
+    "disabled",
+    "captions_only",
+    "captions",
+    "subtitles_only",
+    "silent",
+    "music_only",
+})
+_CAPTIONS_ONLY_FORBIDDEN_BEAT_KEYS: frozenset[str] = frozenset({
+    "voiceover_script",
+    "spoken_dialogue",
+    "dialogue",
+    "dialog",
+    "voiceover",
+    "voice_over",
+    "vo",
+    "vox",
+    "narration",
+    "narration_text",
+    "speech",
+    "spoken_text",
+    "audio_narration",
+    "script_vo",
+    "has_speech",
+    "has_dialogue",
+    "spoken",
+    "voice_present",
+})
+_EXTRA_EPILOGUE_BOOL_KEYS: frozenset[str] = frozenset({
+    "has_epilogue",
+    "includes_epilogue",
+    "epilogue_included",
+})
+_EXTRA_EPILOGUE_COUNT_KEYS: frozenset[str] = frozenset({
+    "epilogue_count",
+    "epilogues_count",
+    "num_epilogues",
+})
+_EXTRA_BRAND_SEPARATION_RE = re.compile(
+    r"\b(?:main[\s\-_]+net|mainnet[\s\-_]*beta|dev[\s\-_]+net|test[\s\-_]+net|sol[\s\-_]*mainnet)\b",
+    re.IGNORECASE,
+)
+_EXTRA_STORE_MARKETPLACE_RE = re.compile(
+    r"\b(?:bookshop\.org|waterstones|b\s*&\s*n|rakuten\s+kobo|opensea|magic\s+eden)\b",
+    re.IGNORECASE,
+)
+_EXTRA_KORA_MILEO_SISTER_RE = re.compile(
+    r"\b(?:mileo(?:\s+chen)?'s\s+(?:older\s+|younger\s+|little\s+|twin\s+)?(?:sister|sibling)|"
+    r"his\s+(?:older\s+|younger\s+|little\s+|twin\s+)?sister|"
+    r"su\s+hermana|hermana\s+de\s+mileo(?:\s+chen)?)\b",
+    re.IGNORECASE,
+)
+
+_FPS_KEYS: tuple[str, ...] = ("fps", "frame_rate", "framerate", "frames_per_second")
+_TOTAL_DURATION_KEYS: tuple[str, ...] = (
+    "total_duration_sec",
+    "total_runtime_sec",
+    "duration_sec",
+    "runtime_sec",
+    "total_duration",
+    "total_runtime",
+)
+_PACK_TIMESTAMP_KEYS: tuple[str, ...] = ("timestamp", "created_at", "updated_at", "generated_at")
 
 GATE_NAMES: tuple[str, ...] = (
     "io_and_strict_json",
@@ -177,6 +343,8 @@ class StoryboardProfileSpec:
     min_runtime_sec: float
     max_runtime_sec: float
     min_beat_sec: float
+    max_beat_sec: float
+    max_cuts_per_minute: float
     description: str
 
     def to_dict(self) -> dict[str, Any]:
@@ -184,6 +352,8 @@ class StoryboardProfileSpec:
             "aspect_decimal": _canon_float(self.aspect_decimal, 4),
             "aspect_ratio": self.aspect_ratio,
             "description": self.description,
+            "max_beat_sec": self.max_beat_sec,
+            "max_cuts_per_minute": self.max_cuts_per_minute,
             "max_runtime_sec": self.max_runtime_sec,
             "min_beat_sec": self.min_beat_sec,
             "min_runtime_sec": self.min_runtime_sec,
@@ -201,6 +371,8 @@ PROFILES: Mapping[str, StoryboardProfileSpec] = {
         min_runtime_sec=15.0,
         max_runtime_sec=90.0,
         min_beat_sec=0.4,
+        max_beat_sec=45.0,
+        max_cuts_per_minute=60.0,
         description="Fractured Code 9:16 vertical reel (15.0s–90.0s, portrait height > width)",
     ),
     "trailer_cut": StoryboardProfileSpec(
@@ -211,6 +383,8 @@ PROFILES: Mapping[str, StoryboardProfileSpec] = {
         min_runtime_sec=30.0,
         max_runtime_sec=180.0,
         min_beat_sec=0.5,
+        max_beat_sec=60.0,
+        max_cuts_per_minute=48.0,
         description="Fractured Code 16:9 trailer cut (30.0s–180.0s, landscape width > height)",
     ),
 }
@@ -244,6 +418,103 @@ def format_timecode(seconds: float) -> str:
     mins, rem_tenths = divmod(tenths, 600)
     secs = rem_tenths / 10.0
     return f"{mins:02d}:{secs:04.1f}"
+
+
+def _fold_storyboard_text(text: str) -> str:
+    """Fold squared/negative-circled letters, soft hyphens, ZWSP, NFKC/NFD, and Cyrillic/Greek/Latin homoglyphs."""
+    if not text:
+        return ""
+    pre = str(text).translate(_STORYBOARD_EXTRA_CONFUSABLES)
+    folded = audio_spec.fold_audio_spec_text(pre)
+    return folded.translate(_STORYBOARD_EXTRA_CONFUSABLES)
+
+
+def _has_control_whitespace(text: str) -> bool:
+    """Return True if text contains CR, LF, TAB, NEL, line/paragraph separators, or ASCII control chars."""
+    return bool(_CONTROL_WS_RE.search(text))
+
+
+def _has_storyboard_obfuscation(text: str, *, allow_whitespace_controls: bool = True) -> bool:
+    """Detect ZWSP, soft hyphens, BiDi, combining marks, homoglyphs, ratio/slash lookalikes, or control chars."""
+    if not text:
+        return False
+    if not allow_whitespace_controls and _has_control_whitespace(text):
+        return True
+    if audio_spec._has_adversarial_obfuscation(text):
+        return True
+    for ch in text:
+        if ch in _EXTRA_RATIO_SLASH_CONFUSABLES or ord(ch) in _STORYBOARD_EXTRA_CONFUSABLES:
+            return True
+    return False
+
+
+def _parse_timecode_str(raw: Any) -> float | None:
+    """Parse strict ASCII `MM:SS(.s)` or `HH:MM:SS(.s)` into finite non-negative seconds."""
+    if not isinstance(raw, str):
+        return None
+    if _has_storyboard_obfuscation(raw, allow_whitespace_controls=False):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or cleaned != raw.strip(" "):
+        return None
+    m = _TIMECODE_STR_RE.match(cleaned)
+    if not m:
+        return None
+    secs = int(m.group("s"))
+    frac_s = m.group("frac")
+    frac = float(f"0.{frac_s}") if frac_s else 0.0
+    if m.group("h") is not None:
+        hours = int(m.group("h"))
+        mins = int(m.group("m60"))
+        total = hours * 3600.0 + mins * 60.0 + secs + frac
+    else:
+        mins = int(m.group("m"))
+        total = mins * 60.0 + secs + frac
+    if not math.isfinite(total) or total < 0.0 or total > MAX_BEAT_DURATION_SEC:
+        return None
+    return _canon_float(total, 3)
+
+
+def _parse_timecode_range_str(raw: Any) -> tuple[float, float] | None:
+    """Parse strict `MM:SS.s-MM:SS.s` or `MM:SS.s–MM:SS.s` range into `(start_sec, end_sec)`."""
+    if not isinstance(raw, str) or _has_storyboard_obfuscation(raw, allow_whitespace_controls=False):
+        return None
+    cleaned = raw.strip()
+    parts = re.split(r"\s*[\-\u2013\u2014]\s*", cleaned)
+    if len(parts) != 2:
+        return None
+    st = _parse_timecode_str(parts[0])
+    en = _parse_timecode_str(parts[1])
+    if st is None or en is None:
+        return None
+    return st, en
+
+
+def _scan_storyboard_text_for_ai_voice(
+    raw_text: str,
+    *,
+    allow_policy_negation: bool,
+    strict_voice_field: bool = False,
+) -> str | None:
+    """Scan raw and storyboard-folded text for AI voice, TTS, voice-cloning, and spoofed providers."""
+    if not raw_text or not raw_text.strip():
+        return None
+    eff_allow_neg = allow_policy_negation and not _has_storyboard_obfuscation(raw_text)
+    hit = audio_spec._scan_text_for_ai_voice(
+        raw_text,
+        allow_policy_negation=eff_allow_neg,
+        strict_voice_field=strict_voice_field,
+    )
+    if hit:
+        return hit
+    folded = _fold_storyboard_text(raw_text)
+    if folded != raw_text:
+        return audio_spec._scan_text_for_ai_voice(
+            folded,
+            allow_policy_negation=eff_allow_neg,
+            strict_voice_field=strict_voice_field,
+        )
+    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -344,10 +615,11 @@ def _check_depth_nuls_and_finite(
     *,
     max_depth: int = MAX_JSON_NESTING_DEPTH,
 ) -> None:
-    """Iteratively enforce container depth <= max_depth, zero NUL chars, and finite floats."""
+    """Iteratively enforce container depth <= max_depth, JSON-native types, zero NUL chars, and finite floats."""
     stack: list[tuple[Any, str, int]] = [(obj, "$", 0)]
     nul_paths: list[str] = []
     non_finite_paths: list[str] = []
+    invalid_type_paths: list[tuple[str, str]] = []
 
     while stack:
         cur, cur_path, depth = stack.pop()
@@ -367,12 +639,14 @@ def _check_depth_nuls_and_finite(
                     exit_code=2,
                 )
             for k in reversed(sorted(cur.keys(), key=lambda x: str(x))):
-                ks = str(k)
-                child = f"{cur_path}.{ks}"
-                if "\x00" in ks:
+                if not isinstance(k, str):
+                    invalid_type_paths.append((f"{cur_path}.{k!r}", f"non-string key ({type(k).__name__})"))
+                    continue
+                child = f"{cur_path}.{k}"
+                if "\x00" in k:
                     nul_paths.append(child)
                 stack.append((cur[k], child, next_depth))
-        elif isinstance(cur, Sequence) and not isinstance(cur, (str, bytes, bytearray)):
+        elif isinstance(cur, (list, tuple)):
             next_depth = depth + 1
             if next_depth > max_depth:
                 raise StoryboardPackError(
@@ -392,9 +666,29 @@ def _check_depth_nuls_and_finite(
         elif isinstance(cur, str):
             if "\x00" in cur:
                 nul_paths.append(cur_path)
-        elif isinstance(cur, float) and not math.isfinite(cur):
-            non_finite_paths.append(cur_path)
+        elif cur is None or isinstance(cur, (bool, int)):
+            continue
+        elif isinstance(cur, float):
+            if not math.isfinite(cur):
+                non_finite_paths.append(cur_path)
+        else:
+            invalid_type_paths.append((cur_path, type(cur).__name__))
 
+    if invalid_type_paths:
+        desc = ", ".join(f"{p} ({t})" for p, t in invalid_type_paths)
+        raise StoryboardPackError(
+            f"Unsupported non-JSON value type(s) in {label}: {desc}",
+            findings=[
+                StoryboardFinding(
+                    "io_and_strict_json",
+                    "INVALID_JSON_VALUE_TYPE",
+                    p,
+                    f"Unsupported non-JSON type {t}.",
+                )
+                for p, t in invalid_type_paths
+            ],
+            exit_code=2,
+        )
     if nul_paths:
         raise StoryboardPackError(
             f"Refusing embedded NUL character (\\u0000) in JSON ({label}): {', '.join(nul_paths)}",
@@ -536,13 +830,26 @@ def _parse_utc_iso_timestamp(raw_ts: Any) -> str:
 # Fail-Closed Path, Symlink, FIFO (O_NONBLOCK), Device & Size Hardening
 # ---------------------------------------------------------------------------
 
-def _decode_iterative(raw: str) -> str:
+def _decode_iterative(raw: str, label: str = "path") -> str:
     decoded = raw
-    for _ in range(10):
+    for _ in range(MAX_URL_DECODE_PASSES):
         nxt = unquote(decoded)
         if nxt == decoded:
-            break
+            return decoded
         decoded = nxt
+    if unquote(decoded) != decoded:
+        raise StoryboardPackError(
+            f"Refusing excessively URL-encoded path for {label}: {raw!r}",
+            findings=[
+                StoryboardFinding(
+                    "io_and_strict_json",
+                    "PATH_TRAVERSAL",
+                    label,
+                    f"Excessive nested URL encoding in {raw!r}.",
+                )
+            ],
+            exit_code=2,
+        )
     return decoded
 
 
@@ -553,19 +860,26 @@ def _reject_unsafe_path_syntax(
     forbid_trailing_sep: bool = False,
 ) -> Path:
     """Refuse empty paths, control/NUL chars, URI schemes, trailing slashes, and `..` traversal."""
-    raw = os.fspath(path)
+    try:
+        raw = os.fspath(path)
+    except TypeError as exc:
+        raise StoryboardPackError(
+            f"Invalid path type for {label}: {type(path).__name__}",
+            findings=[StoryboardFinding("io_and_strict_json", "INVALID_FILE_PATH", label, str(exc))],
+            exit_code=2,
+        ) from exc
     if not isinstance(raw, str) or not raw.strip():
         raise StoryboardPackError(
             f"Refusing empty path for {label}",
             findings=[StoryboardFinding("io_and_strict_json", "EMPTY_PATH", label, "Path cannot be empty.")],
             exit_code=2,
         )
-    decoded = _decode_iterative(raw)
+    decoded = _decode_iterative(raw, label)
     if (
         "\x00" in raw
         or "\x00" in decoded
-        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw)
-        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded)
+        or _has_control_whitespace(raw)
+        or _has_control_whitespace(decoded)
     ):
         raise StoryboardPackError(
             f"Refusing control/NUL characters in {label}: {raw!r}",
@@ -910,6 +1224,7 @@ def _extract_dimensions(
     findings: list[StoryboardFinding],
     *,
     is_beat: bool,
+    spec: StoryboardProfileSpec | None = None,
 ) -> dict[str, int] | None:
     """Validate optional width/height (top-level or nested dimensions/resolution)."""
     hits: list[tuple[str, Any, Any]] = []
@@ -929,7 +1244,7 @@ def _extract_dimensions(
             hits.append((base_loc, container["width"], container["height"]))
 
     for sub_k in ("dimensions", "resolution"):
-        if sub_k in container and container[sub_k] is not None:
+        if sub_k in container:
             sub_val = container[sub_k]
             sub_loc = f"{base_loc}.{sub_k}"
             if not isinstance(sub_val, Mapping):
@@ -938,7 +1253,7 @@ def _extract_dimensions(
                         gate="aspect_ratio_consistency",
                         code="INVALID_DIMENSIONS",
                         location=sub_loc,
-                        message=f"Expected JSON object with 'width' and 'height' for {sub_k!r}.",
+                        message=f"Expected JSON object with 'width' and 'height' for {sub_k!r} (got {sub_val!r}).",
                     )
                 )
                 continue
@@ -957,7 +1272,7 @@ def _extract_dimensions(
     if not hits:
         return None
 
-    validated_pairs: list[tuple[int, int]] = []
+    validated_pairs: list[tuple[str, int, int]] = []
     for loc, raw_w, raw_h in hits:
         ok = True
         if not _is_strict_int(raw_w) or not (MIN_PIXEL_DIM <= raw_w <= MAX_PIXEL_DIM):
@@ -987,21 +1302,132 @@ def _extract_dimensions(
             )
             ok = False
         if ok:
-            validated_pairs.append((int(raw_w), int(raw_h)))
+            validated_pairs.append((loc, int(raw_w), int(raw_h)))
 
     if not validated_pairs:
         return None
-    if len(set(validated_pairs)) > 1:
+    unique_wh = {(w, h) for _, w, h in validated_pairs}
+    if len(unique_wh) > 1:
         findings.append(
             StoryboardFinding(
                 gate="aspect_ratio_consistency",
                 code="CONFLICTING_DIMENSIONS",
                 location=base_loc,
-                message=f"Conflicting width/height declarations: {validated_pairs}.",
+                message=f"Conflicting width/height declarations: {sorted(unique_wh)}.",
             )
         )
-    w, h = validated_pairs[0]
+    if spec is not None:
+        for loc, w_chk, h_chk in validated_pairs:
+            _check_dimensions_against_profile({"width": w_chk, "height": h_chk}, spec, loc, findings, is_beat=is_beat)
+    _, w, h = validated_pairs[0]
     return {"height": h, "width": w}
+
+
+def _validate_extra_aspect_fields(
+    container: Mapping[str, Any],
+    base_loc: str,
+    spec: StoryboardProfileSpec | None,
+    findings: list[StoryboardFinding],
+    *,
+    is_beat: bool,
+) -> None:
+    """Validate optional aspect_decimal / pixel_aspect_ratio / sar fields against strict numeric/ratio rules."""
+    for dec_k in ("aspect_decimal", "aspect_ratio_decimal"):
+        if dec_k in container:
+            raw_dec = container[dec_k]
+            loc = f"{base_loc}.{dec_k}"
+            if not _is_strict_finite_number(raw_dec) or float(raw_dec) <= 0.0:
+                findings.append(
+                    StoryboardFinding(
+                        gate="aspect_ratio_consistency",
+                        code="INVALID_ASPECT_RATIO",
+                        location=loc,
+                        message=f"{dec_k} must be a finite positive number (got {raw_dec!r}).",
+                    )
+                )
+            elif spec is not None:
+                rel_err = abs(float(raw_dec) - spec.aspect_decimal) / spec.aspect_decimal
+                if rel_err > ASPECT_RATIO_TOLERANCE:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="aspect_ratio_consistency",
+                            code="BEAT_ASPECT_RATIO_MISMATCH" if is_beat else "ASPECT_RATIO_MISMATCH",
+                            location=loc,
+                            message=(
+                                f"{dec_k} {float(raw_dec):.4f} conflicts with declared {spec.aspect_ratio} "
+                                f"(expected {spec.aspect_decimal:.4f} ± {ASPECT_RATIO_TOLERANCE * 100:.1f}%)."
+                            ),
+                        )
+                    )
+
+    for sar_k in ("pixel_aspect_ratio", "sar"):
+        if sar_k in container:
+            raw_sar = container[sar_k]
+            loc = f"{base_loc}.{sar_k}"
+            sar_val: float | None = None
+            if _is_strict_finite_number(raw_sar):
+                sar_val = float(raw_sar)
+            elif isinstance(raw_sar, str) and not _has_storyboard_obfuscation(raw_sar, allow_whitespace_controls=False):
+                m_sar = _SAR_RATIO_RE.match(raw_sar.strip())
+                if m_sar:
+                    a_v = float(m_sar.group("a"))
+                    b_v = float(m_sar.group("b"))
+                    if math.isfinite(a_v) and math.isfinite(b_v) and a_v > 0.0 and b_v > 0.0:
+                        sar_val = a_v / b_v
+            if sar_val is None or not math.isfinite(sar_val) or sar_val <= 0.0 or abs(sar_val - 1.0) > SAR_TOLERANCE:
+                findings.append(
+                    StoryboardFinding(
+                        gate="aspect_ratio_consistency",
+                        code="INVALID_PIXEL_ASPECT_RATIO",
+                        location=loc,
+                        message=f"{sar_k} must be square pixels '1:1' or 1.0 (got {raw_sar!r}).",
+                    )
+                )
+
+
+def _extract_fps_from_container(
+    container: Mapping[str, Any],
+    base_loc: str,
+    findings: list[StoryboardFinding],
+    *,
+    is_beat: bool,
+) -> float | None:
+    """Validate optional FPS keys in a container; reject bool/None/NaN/Inf/<=0/out-of-range/conflicts."""
+    vals: list[tuple[str, float]] = []
+    for fk in _FPS_KEYS:
+        if fk not in container:
+            continue
+        raw_fps = container[fk]
+        floc = f"{base_loc}.{fk}"
+        if not _is_strict_finite_number(raw_fps) or not (MIN_FPS <= float(raw_fps) <= MAX_FPS):
+            findings.append(
+                StoryboardFinding(
+                    gate="beat_order_and_runtime",
+                    code="INVALID_BEAT_FPS" if is_beat else "INVALID_FPS",
+                    location=floc,
+                    message=(
+                        f"{fk} must be a finite number in [{MIN_FPS}, {MAX_FPS}] "
+                        f"(rejecting bool/None/NaN/Inf/<=0; got {raw_fps!r})."
+                    ),
+                )
+            )
+            continue
+        vals.append((floc, _canon_float(float(raw_fps), 3)))
+
+    if not vals:
+        return None
+    ref_loc, ref_fps = vals[0]
+    for other_loc, other_fps in vals[1:]:
+        if abs(other_fps - ref_fps) > FPS_UNIFORMITY_TOLERANCE:
+            findings.append(
+                StoryboardFinding(
+                    gate="beat_order_and_runtime",
+                    code="CONFLICTING_FPS",
+                    location=other_loc,
+                    message=f"Conflicting FPS declarations: {ref_loc}={ref_fps} vs {other_loc}={other_fps}.",
+                )
+            )
+    return ref_fps
 
 
 def _check_dimensions_against_profile(
@@ -1066,7 +1492,9 @@ def _resolve_profile_and_aspect(
     """Resolve and cross-validate pack `aspect_ratio`, pack `profile`, and `--profile` override."""
     override_spec: StoryboardProfileSpec | None = None
     if profile_override is not None:
-        if not isinstance(profile_override, str) or audio_spec._has_adversarial_obfuscation(profile_override):
+        if not isinstance(profile_override, str) or _has_storyboard_obfuscation(
+            profile_override, allow_whitespace_controls=False
+        ):
             raise StoryboardPackError(
                 f"Invalid --profile value: {profile_override!r}; expected one of: {', '.join(sorted(PROFILES))}.",
                 exit_code=2,
@@ -1101,13 +1529,13 @@ def _resolve_profile_and_aspect(
                     message=f"aspect_ratio must be '9:16' or '16:9' (got {raw_ar!r}).",
                 )
             )
-        elif audio_spec._has_adversarial_obfuscation(raw_ar):
+        elif _has_storyboard_obfuscation(raw_ar, allow_whitespace_controls=False):
             findings.append(
                 StoryboardFinding(
                     gate="aspect_ratio_consistency",
                     code="SPOOFED_ASPECT_RATIO",
                     location="$.aspect_ratio",
-                    message=f"aspect_ratio contains forbidden obfuscated/confusable characters: {raw_ar!r}.",
+                    message=f"aspect_ratio contains forbidden obfuscated/control characters: {raw_ar!r}.",
                 )
             )
         else:
@@ -1128,7 +1556,7 @@ def _resolve_profile_and_aspect(
 
     # 2. Optional pack-declared `profile`
     pack_profile_spec: StoryboardProfileSpec | None = None
-    if "profile" in pack and pack["profile"] is not None:
+    if "profile" in pack:
         raw_prof = pack["profile"]
         if not isinstance(raw_prof, str) or not raw_prof.strip():
             findings.append(
@@ -1139,13 +1567,13 @@ def _resolve_profile_and_aspect(
                     message=f"profile must be one of {sorted(PROFILES)} (got {raw_prof!r}).",
                 )
             )
-        elif audio_spec._has_adversarial_obfuscation(raw_prof):
+        elif _has_storyboard_obfuscation(raw_prof, allow_whitespace_controls=False):
             findings.append(
                 StoryboardFinding(
                     gate="aspect_ratio_consistency",
                     code="SPOOFED_PROFILE",
                     location="$.profile",
-                    message=f"profile contains forbidden obfuscated characters: {raw_prof!r}.",
+                    message=f"profile contains forbidden obfuscated/control characters: {raw_prof!r}.",
                 )
             )
         else:
@@ -1192,12 +1620,76 @@ def _resolve_profile_and_aspect(
             )
         )
 
-    # 4. Pack-level optional pixel dimensions
-    pack_dims = _extract_dimensions(pack, "$", findings, is_beat=False)
-    if pack_dims is not None and effective_spec is not None:
-        _check_dimensions_against_profile(pack_dims, effective_spec, "$", findings, is_beat=False)
+    # 4. Pack-level & metadata/tech_specs aspect_ratio, pixel dimensions, decimal ratio, and SAR
+    pack_dims_list: list[tuple[str, dict[str, int]]] = []
+    top_dims = _extract_dimensions(pack, "$", findings, is_beat=False, spec=effective_spec)
+    if top_dims is not None:
+        pack_dims_list.append(("$", top_dims))
+    _validate_extra_aspect_fields(pack, "$", effective_spec, findings, is_beat=False)
 
     effective_aspect = declared_aspect or (effective_spec.aspect_ratio if effective_spec is not None else None)
+    for sub_k in ("metadata", "tech_specs"):
+        sub_obj = pack.get(sub_k)
+        if not isinstance(sub_obj, Mapping):
+            continue
+        sub_loc = f"$.{sub_k}"
+        if "aspect_ratio" in sub_obj:
+            raw_sar_ar = sub_obj["aspect_ratio"]
+            if not isinstance(raw_sar_ar, str) or not raw_sar_ar.strip():
+                findings.append(
+                    StoryboardFinding(
+                        gate="aspect_ratio_consistency",
+                        code="DISALLOWED_ASPECT_RATIO",
+                        location=f"{sub_loc}.aspect_ratio",
+                        message=f"{sub_k}.aspect_ratio must be '9:16' or '16:9' (got {raw_sar_ar!r}).",
+                    )
+                )
+            elif _has_storyboard_obfuscation(raw_sar_ar, allow_whitespace_controls=False):
+                findings.append(
+                    StoryboardFinding(
+                        gate="aspect_ratio_consistency",
+                        code="SPOOFED_ASPECT_RATIO",
+                        location=f"{sub_loc}.aspect_ratio",
+                        message=f"{sub_k}.aspect_ratio contains forbidden obfuscated/control characters: {raw_sar_ar!r}.",
+                    )
+                )
+            else:
+                ar_sub = raw_sar_ar.strip()
+                if ar_sub not in ALLOWED_ASPECT_RATIOS:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="aspect_ratio_consistency",
+                            code="DISALLOWED_ASPECT_RATIO",
+                            location=f"{sub_loc}.aspect_ratio",
+                            message=f"Disallowed {sub_k}.aspect_ratio {raw_sar_ar!r}; allowed ONLY: '9:16' or '16:9'.",
+                        )
+                    )
+                elif effective_aspect is not None and ar_sub != effective_aspect:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="aspect_ratio_consistency",
+                            code="ASPECT_RATIO_MISMATCH",
+                            location=f"{sub_loc}.aspect_ratio",
+                            message=f"{sub_k}.aspect_ratio '{ar_sub}' conflicts with pack aspect_ratio '{effective_aspect}'.",
+                        )
+                    )
+        sub_dims = _extract_dimensions(sub_obj, sub_loc, findings, is_beat=False, spec=effective_spec)
+        if sub_dims is not None:
+            pack_dims_list.append((sub_loc, sub_dims))
+        _validate_extra_aspect_fields(sub_obj, sub_loc, effective_spec, findings, is_beat=False)
+
+    if len(pack_dims_list) > 1:
+        uniq_pack_dims = {(d["width"], d["height"]) for _, d in pack_dims_list}
+        if len(uniq_pack_dims) > 1:
+            findings.append(
+                StoryboardFinding(
+                    gate="aspect_ratio_consistency",
+                    code="CONFLICTING_DIMENSIONS",
+                    location="$",
+                    message=f"Conflicting width/height declarations across pack/metadata/tech_specs: {sorted(uniq_pack_dims)}.",
+                )
+            )
+
     return effective_spec, effective_aspect
 
 
@@ -1294,8 +1786,66 @@ def _validate_beats_and_runtime(
     spec: StoryboardProfileSpec | None,
     effective_aspect: str | None,
     findings: list[StoryboardFinding],
-) -> tuple[list[dict[str, Any]], float, float | None]:
-    """Validate beats list, ordering, runtime budget, per-beat aspect, transitions & continuity."""
+) -> tuple[list[dict[str, Any]], float, float | None, dict[str, Any]]:
+    """Validate beats list, ordering, timing/FPS, runtime budget, aspect, transitions & pacing."""
+    # Pack-level & metadata/tech_specs FPS extraction & uniformity
+    pack_fps_hits: list[tuple[str, float]] = []
+    top_fps = _extract_fps_from_container(pack, "$", findings, is_beat=False)
+    if top_fps is not None:
+        pack_fps_hits.append(("$", top_fps))
+    for sub_k in ("metadata", "tech_specs"):
+        sub_v = pack.get(sub_k)
+        if isinstance(sub_v, Mapping):
+            sub_fps = _extract_fps_from_container(sub_v, f"$.{sub_k}", findings, is_beat=False)
+            if sub_fps is not None:
+                pack_fps_hits.append((f"$.{sub_k}", sub_fps))
+
+    expected_fps: float | None = None
+    if pack_fps_hits:
+        ref_fps_loc, expected_fps = pack_fps_hits[0]
+        for other_loc, other_fps in pack_fps_hits[1:]:
+            if abs(other_fps - expected_fps) > FPS_UNIFORMITY_TOLERANCE:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="CONFLICTING_FPS",
+                        location=other_loc,
+                        message=f"Conflicting FPS between {ref_fps_loc} ({expected_fps}) and {other_loc} ({other_fps}).",
+                    )
+                )
+
+    # Validate optional pack-level / metadata timestamp fields (reject bool/None/numeric/malformed)
+    for ts_loc, ts_container in (
+        [("$", pack)]
+        + ([("$.metadata", pack["metadata"])] if isinstance(pack.get("metadata"), Mapping) else [])
+    ):
+        for tk in _PACK_TIMESTAMP_KEYS:
+            if tk not in ts_container:
+                continue
+            raw_ts = ts_container[tk]
+            t_path = f"{ts_loc}.{tk}"
+            if not isinstance(raw_ts, str) or _has_storyboard_obfuscation(raw_ts, allow_whitespace_controls=False):
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INVALID_TIMESTAMP",
+                        location=t_path,
+                        message=f"{tk} must be a clean UTC ISO-8601 timestamp string (got {raw_ts!r}).",
+                    )
+                )
+                continue
+            try:
+                _parse_utc_iso_timestamp(raw_ts)
+            except StoryboardPackError:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INVALID_TIMESTAMP",
+                        location=t_path,
+                        message=f"{tk} must be a valid UTC ISO-8601 timestamp ending in 'Z' or '+00:00' (got {raw_ts!r}).",
+                    )
+                )
+
     if "beats" not in pack:
         findings.append(
             StoryboardFinding(
@@ -1305,7 +1855,7 @@ def _validate_beats_and_runtime(
                 message="Storyboard pack must include a non-empty 'beats' list.",
             )
         )
-        return [], 0.0, None
+        return [], 0.0, None, {"avg_shot_length_sec": 0.0, "cuts_per_minute": 0.0, "fps": expected_fps}
 
     raw_beats = pack["beats"]
     if not isinstance(raw_beats, Sequence) or isinstance(raw_beats, (str, bytes, bytearray)):
@@ -1317,7 +1867,7 @@ def _validate_beats_and_runtime(
                 message=f"'beats' must be a JSON array (got {type(raw_beats).__name__}).",
             )
         )
-        return [], 0.0, None
+        return [], 0.0, None, {"avg_shot_length_sec": 0.0, "cuts_per_minute": 0.0, "fps": expected_fps}
 
     if len(raw_beats) == 0:
         findings.append(
@@ -1328,23 +1878,41 @@ def _validate_beats_and_runtime(
                 message="'beats' array cannot be empty.",
             )
         )
-        return [], 0.0, None
+        return [], 0.0, None, {"avg_shot_length_sec": 0.0, "cuts_per_minute": 0.0, "fps": expected_fps}
 
     total_beats = len(raw_beats)
+    if total_beats > MAX_BEATS:
+        findings.append(
+            StoryboardFinding(
+                gate="beat_order_and_runtime",
+                code="EXCESSIVE_BEAT_COUNT",
+                location="$.beats",
+                message=f"Beat count {total_beats} exceeds maximum allowed ({MAX_BEATS}).",
+            )
+        )
+
     seen_shot_ids: dict[str, int] = {}
     seen_beat_indices: set[int] = set()
+    seen_tc_ranges: set[tuple[float, float]] = set()
+    seen_beat_timestamps: set[float] = set()
     canonical_beats: list[dict[str, Any]] = []
     cum_sec = 0.0
     prev_explicit_start: float | None = None
+    prev_explicit_end: float | None = None
+    prev_str_tc_start: float | None = None
+    prev_str_tc_end: float | None = None
+    prev_beat_ts: float | None = None
     prev_transition_out: str | None = None
     prev_duration_sec: float | None = None
     consecutive_whiplash = 0
+    consecutive_rapid = 0
+    beat_fps_ref: float | None = expected_fps
 
     # Pre-collect shot_id by position for next_shot_id reference verification
     pos_shot_ids: list[str | None] = []
     for item in raw_beats:
         if isinstance(item, Mapping) and isinstance(item.get("shot_id"), str) and item["shot_id"].strip():
-            pos_shot_ids.append(preqc._canonical_id_key(item["shot_id"]))
+            pos_shot_ids.append(_fold_storyboard_text(item["shot_id"]).strip().upper())
         else:
             pos_shot_ids.append(None)
 
@@ -1384,13 +1952,22 @@ def _validate_beats_and_runtime(
                         code="INVALID_BEAT_INDEX",
                         location=f"{loc}.beat_index",
                         message=(
-                            f"beat_index must be a positive strict integer >= 1 (rejecting bool/float/str; "
+                            f"beat_index must be a positive strict integer >= 1 (rejecting bool/float/str/None; "
                             f"got {raw_bi!r})."
                         ),
                     )
                 )
             else:
                 beat_idx_val = int(raw_bi)
+                if beat_idx_val > total_beats:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="BEAT_INDEX_OUT_OF_RANGE",
+                            location=f"{loc}.beat_index",
+                            message=f"beat_index {beat_idx_val} exceeds beat count {total_beats} (valid range 1..{total_beats}).",
+                        )
+                    )
                 if beat_idx_val in seen_beat_indices:
                     findings.append(
                         StoryboardFinding(
@@ -1436,18 +2013,18 @@ def _validate_beats_and_runtime(
                         message=f"shot_id must be a non-empty string (got {raw_sid!r}).",
                     )
                 )
-            elif audio_spec._has_adversarial_obfuscation(raw_sid):
+            elif _has_storyboard_obfuscation(raw_sid, allow_whitespace_controls=False):
                 findings.append(
                     StoryboardFinding(
                         gate="beat_order_and_runtime",
                         code="SPOOFED_SHOT_ID",
                         location=f"{loc}.shot_id",
-                        message=f"shot_id contains forbidden obfuscated/confusable characters: {raw_sid!r}.",
+                        message=f"shot_id contains forbidden obfuscated/control characters: {raw_sid!r}.",
                     )
                 )
             else:
                 shot_id_clean = raw_sid.strip()
-                canon_sid = preqc._canonical_id_key(shot_id_clean)
+                canon_sid = _fold_storyboard_text(shot_id_clean).strip().upper()
                 if canon_sid in seen_shot_ids:
                     findings.append(
                         StoryboardFinding(
@@ -1462,7 +2039,7 @@ def _validate_beats_and_runtime(
                 else:
                     seen_shot_ids[canon_sid] = expected_index
 
-        # 3. Strict finite positive duration_sec
+        # 3. Strict finite positive duration_sec (plus optional `duration` alias)
         dur_val: float | None = None
         if "duration_sec" not in beat:
             findings.append(
@@ -1483,28 +2060,84 @@ def _validate_beats_and_runtime(
                         location=f"{loc}.duration_sec",
                         message=(
                             f"duration_sec must be a finite positive number <= {MAX_BEAT_DURATION_SEC} "
-                            f"(rejecting bool/NaN/Inf/<=0; got {raw_dur!r} of type {type(raw_dur).__name__})."
+                            f"(rejecting bool/None/NaN/Inf/<=0; got {raw_dur!r} of type {type(raw_dur).__name__})."
                         ),
                     )
                 )
             else:
                 dur_val = _canon_float(float(raw_dur), 3)
 
-        # 4. Optional start_sec / end_sec contiguity validation
+        if "duration" in beat:
+            raw_dur_alias = beat["duration"]
+            if (
+                not _is_strict_finite_number(raw_dur_alias)
+                or float(raw_dur_alias) <= 0.0
+                or float(raw_dur_alias) > MAX_BEAT_DURATION_SEC
+            ):
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INVALID_DURATION_SEC",
+                        location=f"{loc}.duration",
+                        message=f"duration must be a finite positive number <= {MAX_BEAT_DURATION_SEC} (got {raw_dur_alias!r}).",
+                    )
+                )
+            elif dur_val is not None and abs(float(raw_dur_alias) - dur_val) > TIME_TOLERANCE_SEC:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="TIMECODE_DURATION_MISMATCH",
+                        location=f"{loc}.duration",
+                        message=f"duration ({float(raw_dur_alias):.3f}s) conflicts with duration_sec ({dur_val:.3f}s).",
+                    )
+                )
+
+        # 3b. Per-beat FPS validation & uniformity
+        beat_fps = _extract_fps_from_container(beat, loc, findings, is_beat=True)
+        if beat_fps is not None:
+            if beat_fps_ref is None:
+                beat_fps_ref = beat_fps
+            elif abs(beat_fps - beat_fps_ref) > FPS_UNIFORMITY_TOLERANCE:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="BEAT_FPS_MISMATCH",
+                        location=f"{loc}.fps",
+                        message=f"Beat FPS {beat_fps} conflicts with pack/storyboard FPS {beat_fps_ref}.",
+                    )
+                )
+
+        # 4. Optional start_sec / end_sec contiguity, overlap, duplication & monotonicity validation
         beat_start = _canon_float(cum_sec, 3)
         beat_end = _canon_float(cum_sec + (dur_val or 0.0), 3)
 
+        has_start_sec = "start_sec" in beat
+        has_end_sec = "end_sec" in beat
+        if has_start_sec != has_end_sec:
+            findings.append(
+                StoryboardFinding(
+                    gate="beat_order_and_runtime",
+                    code="INCOMPLETE_BEAT_TIMECODE",
+                    location=loc,
+                    message="Both 'start_sec' and 'end_sec' must be specified together when either is present.",
+                )
+            )
+
         explicit_start: float | None = None
         explicit_end: float | None = None
-        if "start_sec" in beat and beat["start_sec"] is not None:
+        if has_start_sec:
             raw_st = beat["start_sec"]
-            if not _is_strict_finite_number(raw_st) or float(raw_st) < 0.0:
+            if (
+                not _is_strict_finite_number(raw_st)
+                or float(raw_st) < 0.0
+                or float(raw_st) > MAX_BEAT_DURATION_SEC
+            ):
                 findings.append(
                     StoryboardFinding(
                         gate="beat_order_and_runtime",
                         code="INVALID_START_SEC",
                         location=f"{loc}.start_sec",
-                        message=f"start_sec must be a finite non-negative number (got {raw_st!r}).",
+                        message=f"start_sec must be a finite non-negative number <= {MAX_BEAT_DURATION_SEC} (got {raw_st!r}).",
                     )
                 )
             else:
@@ -1521,6 +2154,31 @@ def _validate_beats_and_runtime(
                             ),
                         )
                     )
+                if prev_explicit_end is not None:
+                    if explicit_start < prev_explicit_end - 1e-6:
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="TIMECODE_OVERLAP",
+                                location=f"{loc}.start_sec",
+                                message=(
+                                    f"start_sec {explicit_start:.3f}s overlaps previous beat end_sec "
+                                    f"{prev_explicit_end:.3f}s."
+                                ),
+                            )
+                        )
+                    elif explicit_start - prev_explicit_end > TIME_TOLERANCE_SEC:
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="TIMECODE_DISCONTINUITY",
+                                location=f"{loc}.start_sec",
+                                message=(
+                                    f"start_sec {explicit_start:.3f}s leaves a gap after previous beat end_sec "
+                                    f"{prev_explicit_end:.3f}s (tolerance ±{TIME_TOLERANCE_SEC:.2f}s)."
+                                ),
+                            )
+                        )
                 if abs(explicit_start - beat_start) > TIME_TOLERANCE_SEC:
                     findings.append(
                         StoryboardFinding(
@@ -1535,19 +2193,35 @@ def _validate_beats_and_runtime(
                     )
                 prev_explicit_start = explicit_start
 
-        if "end_sec" in beat and beat["end_sec"] is not None:
+        if has_end_sec:
             raw_en = beat["end_sec"]
-            if not _is_strict_finite_number(raw_en) or float(raw_en) <= 0.0:
+            if (
+                not _is_strict_finite_number(raw_en)
+                or float(raw_en) <= 0.0
+                or float(raw_en) > MAX_BEAT_DURATION_SEC
+            ):
                 findings.append(
                     StoryboardFinding(
                         gate="beat_order_and_runtime",
                         code="INVALID_END_SEC",
                         location=f"{loc}.end_sec",
-                        message=f"end_sec must be a finite positive number (got {raw_en!r}).",
+                        message=f"end_sec must be a finite positive number <= {MAX_BEAT_DURATION_SEC} (got {raw_en!r}).",
                     )
                 )
             else:
                 explicit_end = float(raw_en)
+                if prev_explicit_end is not None and explicit_end <= prev_explicit_end:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="NON_MONOTONIC_END_SEC",
+                            location=f"{loc}.end_sec",
+                            message=(
+                                f"end_sec {explicit_end:.3f}s is not strictly greater than previous beat end "
+                                f"{prev_explicit_end:.3f}s."
+                            ),
+                        )
+                    )
                 if explicit_start is not None:
                     if explicit_end <= explicit_start:
                         findings.append(
@@ -1558,19 +2232,31 @@ def _validate_beats_and_runtime(
                                 message=f"end_sec ({explicit_end:.3f}s) must exceed start_sec ({explicit_start:.3f}s).",
                             )
                         )
-                    elif dur_val is not None and abs((explicit_end - explicit_start) - dur_val) > TIME_TOLERANCE_SEC:
-                        findings.append(
-                            StoryboardFinding(
-                                gate="beat_order_and_runtime",
-                                code="TIMECODE_DURATION_MISMATCH",
-                                location=f"{loc}.end_sec",
-                                message=(
-                                    f"end_sec - start_sec ({explicit_end - explicit_start:.3f}s) does not match "
-                                    f"duration_sec ({dur_val:.3f}s ± {TIME_TOLERANCE_SEC:.2f}s)."
-                                ),
+                    else:
+                        tc_pair = (_canon_float(explicit_start, 3), _canon_float(explicit_end, 3))
+                        if tc_pair in seen_tc_ranges:
+                            findings.append(
+                                StoryboardFinding(
+                                    gate="beat_order_and_runtime",
+                                    code="DUPLICATE_TIMECODE",
+                                    location=loc,
+                                    message=f"Duplicate timecode interval {tc_pair[0]:.3f}s–{tc_pair[1]:.3f}s.",
+                                )
                             )
-                        )
-                elif dur_val is not None and abs(explicit_end - beat_end) > TIME_TOLERANCE_SEC:
+                        seen_tc_ranges.add(tc_pair)
+                        if dur_val is not None and abs((explicit_end - explicit_start) - dur_val) > TIME_TOLERANCE_SEC:
+                            findings.append(
+                                StoryboardFinding(
+                                    gate="beat_order_and_runtime",
+                                    code="TIMECODE_DURATION_MISMATCH",
+                                    location=f"{loc}.end_sec",
+                                    message=(
+                                        f"end_sec - start_sec ({explicit_end - explicit_start:.3f}s) does not match "
+                                        f"duration_sec ({dur_val:.3f}s ± {TIME_TOLERANCE_SEC:.2f}s)."
+                                    ),
+                                )
+                            )
+                if dur_val is not None and abs(explicit_end - beat_end) > TIME_TOLERANCE_SEC:
                     findings.append(
                         StoryboardFinding(
                             gate="beat_order_and_runtime",
@@ -1582,13 +2268,216 @@ def _validate_beats_and_runtime(
                             ),
                         )
                     )
+                prev_explicit_end = explicit_end
+
+        # 4b. Optional start_time / end_time and string timecode fields (start_tc/end_tc, timecode_in/out, timecode, timestamp)
+        for st_k, en_k, allow_num in (
+            ("start_time", "end_time", True),
+            ("start_tc", "end_tc", False),
+            ("timecode_in", "timecode_out", False),
+        ):
+            has_s = st_k in beat
+            has_e = en_k in beat
+            if not (has_s or has_e):
+                continue
+            if has_s != has_e:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INCOMPLETE_BEAT_TIMECODE",
+                        location=loc,
+                        message=f"Both {st_k!r} and {en_k!r} must be specified together.",
+                    )
+                )
+            p_st: float | None = None
+            p_en: float | None = None
+            if has_s:
+                rv = beat[st_k]
+                if allow_num and _is_strict_finite_number(rv) and 0.0 <= float(rv) <= MAX_BEAT_DURATION_SEC:
+                    p_st = _canon_float(float(rv), 3)
+                else:
+                    p_st = _parse_timecode_str(rv)
+                if p_st is None:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="INVALID_TIMECODE",
+                            location=f"{loc}.{st_k}",
+                            message=f"Malformed {st_k} value: {rv!r}.",
+                        )
+                    )
+            if has_e:
+                rv = beat[en_k]
+                if allow_num and _is_strict_finite_number(rv) and 0.0 < float(rv) <= MAX_BEAT_DURATION_SEC:
+                    p_en = _canon_float(float(rv), 3)
+                else:
+                    p_en = _parse_timecode_str(rv)
+                if p_en is None or p_en <= 0.0:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="INVALID_TIMECODE",
+                            location=f"{loc}.{en_k}",
+                            message=f"Malformed {en_k} value: {rv!r}.",
+                        )
+                    )
+                    p_en = None
+            if p_st is not None and p_en is not None:
+                if p_en <= p_st:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="INVALID_TIMECODE_RANGE",
+                            location=f"{loc}.{en_k}",
+                            message=f"{en_k} ({p_en:.3f}s) must exceed {st_k} ({p_st:.3f}s).",
+                        )
+                    )
+                else:
+                    if prev_str_tc_start is not None and p_st <= prev_str_tc_start:
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="NON_MONOTONIC_TIMECODE",
+                                location=f"{loc}.{st_k}",
+                                message=f"{st_k} ({p_st:.3f}s) is not strictly greater than previous beat ({prev_str_tc_start:.3f}s).",
+                            )
+                        )
+                    if prev_str_tc_end is not None and p_st < prev_str_tc_end - 1e-6:
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="TIMECODE_OVERLAP",
+                                location=f"{loc}.{st_k}",
+                                message=f"{st_k} ({p_st:.3f}s) overlaps previous beat end ({prev_str_tc_end:.3f}s).",
+                            )
+                        )
+                    elif prev_str_tc_end is not None and p_st - prev_str_tc_end > TIME_TOLERANCE_SEC:
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="TIMECODE_DISCONTINUITY",
+                                location=f"{loc}.{st_k}",
+                                message=f"{st_k} ({p_st:.3f}s) leaves a gap after previous beat end ({prev_str_tc_end:.3f}s).",
+                            )
+                        )
+                    if abs(p_st - beat_start) > TIME_TOLERANCE_SEC or (
+                        dur_val is not None and abs(p_en - beat_end) > TIME_TOLERANCE_SEC
+                    ):
+                        findings.append(
+                            StoryboardFinding(
+                                gate="beat_order_and_runtime",
+                                code="TIMECODE_DISCONTINUITY",
+                                location=f"{loc}.{st_k}",
+                                message=(
+                                    f"{st_k}/{en_k} ({p_st:.3f}s–{p_en:.3f}s) does not match cumulative beat window "
+                                    f"({beat_start:.3f}s–{beat_end:.3f}s)."
+                                ),
+                            )
+                        )
+                    prev_str_tc_start = p_st
+                    prev_str_tc_end = p_en
+
+        for tcr_k in ("timecode", "timecode_range"):
+            if tcr_k not in beat:
+                continue
+            raw_tcr = beat[tcr_k]
+            rng = _parse_timecode_range_str(raw_tcr)
+            if rng is not None:
+                r_st, r_en = rng
+                if r_en <= r_st:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="INVALID_TIMECODE_RANGE",
+                            location=f"{loc}.{tcr_k}",
+                            message=f"{tcr_k} end ({r_en:.3f}s) must exceed start ({r_st:.3f}s).",
+                        )
+                    )
+                elif abs(r_st - beat_start) > TIME_TOLERANCE_SEC or (
+                    dur_val is not None and abs(r_en - beat_end) > TIME_TOLERANCE_SEC
+                ):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="TIMECODE_DISCONTINUITY",
+                            location=f"{loc}.{tcr_k}",
+                            message=f"{tcr_k} ({raw_tcr!r}) does not match cumulative beat window ({beat_start:.3f}s–{beat_end:.3f}s).",
+                        )
+                    )
+            else:
+                single_tc = _parse_timecode_str(raw_tcr) if tcr_k == "timecode" else None
+                if single_tc is None:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="INVALID_TIMECODE",
+                            location=f"{loc}.{tcr_k}",
+                            message=f"Malformed {tcr_k}: {raw_tcr!r}.",
+                        )
+                    )
+                elif abs(single_tc - beat_start) > TIME_TOLERANCE_SEC:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="TIMECODE_DISCONTINUITY",
+                            location=f"{loc}.{tcr_k}",
+                            message=f"{tcr_k} ({single_tc:.3f}s) does not match cumulative start ({beat_start:.3f}s).",
+                        )
+                    )
+
+        if "timestamp" in beat:
+            raw_bts = beat["timestamp"]
+            bts_val: float | None = None
+            if _is_strict_finite_number(raw_bts) and 0.0 <= float(raw_bts) <= MAX_BEAT_DURATION_SEC:
+                bts_val = _canon_float(float(raw_bts), 3)
+            else:
+                bts_val = _parse_timecode_str(raw_bts)
+            if bts_val is None:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INVALID_TIMESTAMP",
+                        location=f"{loc}.timestamp",
+                        message=f"Beat timestamp must be a finite non-negative number or MM:SS.s timecode (got {raw_bts!r}).",
+                    )
+                )
+            else:
+                if bts_val in seen_beat_timestamps:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="DUPLICATE_TIMECODE",
+                            location=f"{loc}.timestamp",
+                            message=f"Duplicate beat timestamp {bts_val:.3f}s.",
+                        )
+                    )
+                seen_beat_timestamps.add(bts_val)
+                if prev_beat_ts is not None and bts_val <= prev_beat_ts:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="NON_MONOTONIC_TIMECODE",
+                            location=f"{loc}.timestamp",
+                            message=f"Beat timestamp {bts_val:.3f}s is not strictly greater than previous timestamp {prev_beat_ts:.3f}s.",
+                        )
+                    )
+                if abs(bts_val - beat_start) > TIME_TOLERANCE_SEC:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="beat_order_and_runtime",
+                            code="TIMECODE_DISCONTINUITY",
+                            location=f"{loc}.timestamp",
+                            message=f"Beat timestamp {bts_val:.3f}s diverges from cumulative start {beat_start:.3f}s.",
+                        )
+                    )
+                prev_beat_ts = bts_val
 
         if dur_val is not None:
             cum_sec += dur_val
 
         # 5. Per-beat aspect_ratio & pixel dimensions consistency (Gate 3)
         beat_ar: str | None = effective_aspect
-        if "aspect_ratio" in beat and beat["aspect_ratio"] is not None:
+        if "aspect_ratio" in beat:
             raw_bar = beat["aspect_ratio"]
             if not isinstance(raw_bar, str) or not raw_bar.strip():
                 findings.append(
@@ -1599,13 +2488,13 @@ def _validate_beats_and_runtime(
                         message=f"Beat aspect_ratio must be '9:16' or '16:9' (got {raw_bar!r}).",
                     )
                 )
-            elif audio_spec._has_adversarial_obfuscation(raw_bar):
+            elif _has_storyboard_obfuscation(raw_bar, allow_whitespace_controls=False):
                 findings.append(
                     StoryboardFinding(
                         gate="aspect_ratio_consistency",
                         code="SPOOFED_ASPECT_RATIO",
                         location=f"{loc}.aspect_ratio",
-                        message=f"Beat aspect_ratio contains forbidden obfuscated characters: {raw_bar!r}.",
+                        message=f"Beat aspect_ratio contains forbidden obfuscated/control characters: {raw_bar!r}.",
                     )
                 )
             else:
@@ -1633,9 +2522,8 @@ def _validate_beats_and_runtime(
                 else:
                     beat_ar = bar_clean
 
-        beat_dims = _extract_dimensions(beat, loc, findings, is_beat=True)
-        if beat_dims is not None and spec is not None:
-            _check_dimensions_against_profile(beat_dims, spec, loc, findings, is_beat=True)
+        beat_dims = _extract_dimensions(beat, loc, findings, is_beat=True, spec=spec)
+        _validate_extra_aspect_fields(beat, loc, spec, findings, is_beat=True)
 
         # 6. Visual prompt / description (Gate 4)
         vis_prompt = ""
@@ -1737,13 +2625,13 @@ def _validate_beats_and_runtime(
                         message=f"transition_out must be a non-empty string (got {raw_tr!r}).",
                     )
                 )
-            elif audio_spec._has_adversarial_obfuscation(raw_tr):
+            elif _has_storyboard_obfuscation(raw_tr, allow_whitespace_controls=False):
                 findings.append(
                     StoryboardFinding(
                         gate="transitions_and_continuity",
                         code="SPOOFED_TRANSITION_OUT",
                         location=f"{loc}.transition_out",
-                        message=f"transition_out contains forbidden obfuscated characters: {raw_tr!r}.",
+                        message=f"transition_out contains forbidden obfuscated/control characters: {raw_tr!r}.",
                     )
                 )
             else:
@@ -1767,7 +2655,9 @@ def _validate_beats_and_runtime(
         transition_in_clean: str | None = None
         if "transition_in" in beat and beat["transition_in"] is not None:
             raw_ti = beat["transition_in"]
-            if not isinstance(raw_ti, str) or not raw_ti.strip() or audio_spec._has_adversarial_obfuscation(raw_ti):
+            if not isinstance(raw_ti, str) or not raw_ti.strip() or _has_storyboard_obfuscation(
+                raw_ti, allow_whitespace_controls=False
+            ):
                 findings.append(
                     StoryboardFinding(
                         gate="transitions_and_continuity",
@@ -1842,18 +2732,20 @@ def _validate_beats_and_runtime(
                             message=f"Final beat must not reference a non-existent next beat ({ref_k}={raw_ref!r}).",
                         )
                     )
-                elif not isinstance(raw_ref, str) or not raw_ref.strip():
+                elif not isinstance(raw_ref, str) or not raw_ref.strip() or _has_storyboard_obfuscation(
+                    raw_ref, allow_whitespace_controls=False
+                ):
                     findings.append(
                         StoryboardFinding(
                             gate="transitions_and_continuity",
                             code="INVALID_NEXT_BEAT_REF",
                             location=f"{loc}.{ref_k}",
-                            message=f"{ref_k} must be a non-empty string matching the next beat's shot_id.",
+                            message=f"{ref_k} must be a clean non-empty string matching the next beat's shot_id.",
                         )
                     )
                 else:
                     next_sid = pos_shot_ids[idx + 1]
-                    if next_sid is not None and preqc._canonical_id_key(raw_ref) != next_sid:
+                    if next_sid is not None and _fold_storyboard_text(raw_ref).strip().upper() != next_sid:
                         findings.append(
                             StoryboardFinding(
                                 gate="transitions_and_continuity",
@@ -1886,7 +2778,7 @@ def _validate_beats_and_runtime(
                     )
                 )
 
-        # Invalid transition chains & pacing whiplash
+        # Invalid transition chains & pacing/cadence bounds
         if prev_transition_out == "fade_to_black" and transition_in_clean in ("match_cut", "whip_pan"):
             findings.append(
                 StoryboardFinding(
@@ -1899,18 +2791,48 @@ def _validate_beats_and_runtime(
                 )
             )
 
-        if dur_val is not None and spec is not None and dur_val < spec.min_beat_sec:
-            findings.append(
-                StoryboardFinding(
-                    gate="transitions_and_continuity",
-                    code="BEAT_DURATION_WHIPLASH",
-                    location=f"{loc}.duration_sec",
-                    message=(
-                        f"Beat duration {dur_val:.2f}s is below profile '{spec.name}' minimum "
-                        f"{spec.min_beat_sec:.2f}s (flash/whiplash cut)."
-                    ),
+        if dur_val is not None and spec is not None:
+            if dur_val < spec.min_beat_sec:
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="BEAT_DURATION_WHIPLASH",
+                        location=f"{loc}.duration_sec",
+                        message=(
+                            f"Beat duration {dur_val:.2f}s is below profile '{spec.name}' minimum "
+                            f"{spec.min_beat_sec:.2f}s (flash/whiplash cut)."
+                        ),
+                    )
                 )
-            )
+            elif dur_val > spec.max_beat_sec:
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="BEAT_DURATION_TOO_LONG",
+                        location=f"{loc}.duration_sec",
+                        message=(
+                            f"Beat duration {dur_val:.2f}s exceeds profile '{spec.name}' single-beat maximum "
+                            f"{spec.max_beat_sec:.1f}s."
+                        ),
+                    )
+                )
+
+        if dur_val is not None and dur_val < RAPID_BEAT_THRESHOLD_SEC:
+            consecutive_rapid += 1
+            if consecutive_rapid > MAX_CONSECUTIVE_RAPID_BEATS:
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="EXCESSIVE_CUT_FREQUENCY",
+                        location=f"{loc}.duration_sec",
+                        message=(
+                            f"{consecutive_rapid} consecutive rapid-cut beats (< {RAPID_BEAT_THRESHOLD_SEC:.1f}s); "
+                            f"max allowed in sequence is {MAX_CONSECUTIVE_RAPID_BEATS}."
+                        ),
+                    )
+                )
+        else:
+            consecutive_rapid = 0
 
         if transition_out_clean in WHIPLASH_TRANSITIONS:
             consecutive_whiplash += 1
@@ -1993,9 +2915,36 @@ def _validate_beats_and_runtime(
         })
 
     total_runtime_sec = _canon_float(cum_sec, 3)
+    beat_cnt = len(canonical_beats)
+    avg_shot_len = _canon_float(total_runtime_sec / beat_cnt, 3) if (beat_cnt > 0 and total_runtime_sec > 0.0) else 0.0
+    cuts_per_min = _canon_float(beat_cnt / (total_runtime_sec / 60.0), 3) if (beat_cnt > 0 and total_runtime_sec > 0.0) else 0.0
+
+    # Overall shot-cadence cut frequency limit & single-beat advisory warning
+    if spec is not None and total_runtime_sec > 0.0 and cuts_per_min > spec.max_cuts_per_minute:
+        findings.append(
+            StoryboardFinding(
+                gate="transitions_and_continuity",
+                code="EXCESSIVE_CUT_FREQUENCY",
+                location="$.beats",
+                message=(
+                    f"Cut frequency {cuts_per_min:.1f} cuts/min (avg shot length {avg_shot_len:.2f}s) "
+                    f"exceeds profile '{spec.name}' ceiling {spec.max_cuts_per_minute:.1f} cuts/min."
+                ),
+            )
+        )
+    if beat_cnt == 1:
+        findings.append(
+            StoryboardFinding(
+                gate="transitions_and_continuity",
+                code="SINGLE_BEAT_STORYBOARD",
+                location="$.beats",
+                message="Storyboard contains only 1 beat; multi-beat narrative arc is recommended.",
+                severity="warning",
+            )
+        )
 
     # Advisory dominant-beat check (for >= 3 beats)
-    if len(canonical_beats) >= 3 and total_runtime_sec > 0.0:
+    if beat_cnt >= 3 and total_runtime_sec > 0.0:
         for pos, b in enumerate(canonical_beats):
             share = float(b["duration_sec"]) / total_runtime_sec
             if share > 0.50:
@@ -2039,9 +2988,76 @@ def _validate_beats_and_runtime(
                 )
             )
 
-    # Optional target_runtime_sec & runtime_tolerance_sec
+    # Pack-level & metadata declared total duration checks
+    declared_totals: list[tuple[str, float]] = []
+    for d_loc, d_container in (
+        [("$", pack)]
+        + ([("$.metadata", pack["metadata"])] if isinstance(pack.get("metadata"), Mapping) else [])
+    ):
+        for dk in _TOTAL_DURATION_KEYS:
+            if dk not in d_container:
+                continue
+            raw_td = d_container[dk]
+            tloc = f"{d_loc}.{dk}"
+            if (
+                not _is_strict_finite_number(raw_td)
+                or float(raw_td) <= 0.0
+                or float(raw_td) > MAX_BEAT_DURATION_SEC
+            ):
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="INVALID_TOTAL_DURATION",
+                        location=tloc,
+                        message=(
+                            f"{dk} must be a finite positive number <= {MAX_BEAT_DURATION_SEC} "
+                            f"(rejecting bool/None/NaN/Inf/<=0; got {raw_td!r})."
+                        ),
+                    )
+                )
+                continue
+            td_val = _canon_float(float(raw_td), 3)
+            declared_totals.append((tloc, td_val))
+            if spec is not None and not (spec.min_runtime_sec <= td_val <= spec.max_runtime_sec):
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="TOTAL_DURATION_OUT_OF_BOUNDS",
+                        location=tloc,
+                        message=(
+                            f"{dk} {td_val:.2f}s is outside profile '{spec.name}' bounds "
+                            f"[{spec.min_runtime_sec:.1f}s, {spec.max_runtime_sec:.1f}s]."
+                        ),
+                    )
+                )
+            elif abs(td_val - total_runtime_sec) > TIME_TOLERANCE_SEC:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="TOTAL_DURATION_MISMATCH",
+                        location=tloc,
+                        message=(
+                            f"Declared {dk} ({td_val:.2f}s) does not match cumulative beat duration "
+                            f"({total_runtime_sec:.2f}s ± {TIME_TOLERANCE_SEC:.2f}s)."
+                        ),
+                    )
+                )
+    if len(declared_totals) > 1:
+        ref_tloc, ref_tval = declared_totals[0]
+        for other_tloc, other_tval in declared_totals[1:]:
+            if abs(other_tval - ref_tval) > TIME_TOLERANCE_SEC:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="CONFLICTING_TOTAL_DURATION",
+                        location=other_tloc,
+                        message=f"Conflicting total duration values: {ref_tloc}={ref_tval:.2f}s vs {other_tloc}={other_tval:.2f}s.",
+                    )
+                )
+
+    # Optional target_runtime_sec & runtime_tolerance_sec (reject explicit None too)
     runtime_tol = DEFAULT_RUNTIME_TARGET_TOLERANCE_SEC
-    if "runtime_tolerance_sec" in pack and pack["runtime_tolerance_sec"] is not None:
+    if "runtime_tolerance_sec" in pack:
         raw_tol = pack["runtime_tolerance_sec"]
         if not _is_strict_finite_number(raw_tol) or not (0.0 <= float(raw_tol) <= MAX_RUNTIME_TARGET_TOLERANCE_SEC):
             findings.append(
@@ -2059,7 +3075,7 @@ def _validate_beats_and_runtime(
             runtime_tol = float(raw_tol)
 
     validated_target: float | None = None
-    if "target_runtime_sec" in pack and pack["target_runtime_sec"] is not None:
+    if "target_runtime_sec" in pack:
         raw_tr_sec = pack["target_runtime_sec"]
         if not _is_strict_finite_number(raw_tr_sec) or float(raw_tr_sec) <= 0.0:
             findings.append(
@@ -2097,7 +3113,183 @@ def _validate_beats_and_runtime(
                     )
                 )
 
-    return canonical_beats, total_runtime_sec, validated_target
+    # Numeric pacing fields validation (pack root, `pacing` object, and `metadata`)
+    pacing_containers: list[tuple[str, Mapping[str, Any]]] = [("$", pack)]
+    if "pacing" in pack:
+        if isinstance(pack["pacing"], Mapping):
+            pacing_containers.append(("$.pacing", pack["pacing"]))
+        else:
+            findings.append(
+                StoryboardFinding(
+                    gate="transitions_and_continuity",
+                    code="INVALID_PACING_FIELD",
+                    location="$.pacing",
+                    message=f"pacing must be a JSON object (got {pack['pacing']!r}).",
+                )
+            )
+    if isinstance(pack.get("metadata"), Mapping):
+        pacing_containers.append(("$.metadata", pack["metadata"]))
+
+    for p_loc, p_map in pacing_containers:
+        for cpm_k in ("cuts_per_minute", "cpm"):
+            if cpm_k not in p_map:
+                continue
+            rv = p_map[cpm_k]
+            if not _is_strict_finite_number(rv) or not (0.0 < float(rv) <= MAX_DECLARED_CPM_CEILING):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.{cpm_k}",
+                        message=f"{cpm_k} must be a finite number in (0, {MAX_DECLARED_CPM_CEILING}] (got {rv!r}).",
+                    )
+                )
+            else:
+                v_cpm = float(rv)
+                if spec is not None and v_cpm > spec.max_cuts_per_minute:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="transitions_and_continuity",
+                            code="EXCESSIVE_CUT_FREQUENCY",
+                            location=f"{p_loc}.{cpm_k}",
+                            message=f"Declared {cpm_k} ({v_cpm:.1f}) exceeds profile ceiling ({spec.max_cuts_per_minute:.1f}).",
+                        )
+                    )
+                elif cuts_per_min > 0.0 and abs(v_cpm - cuts_per_min) > max(0.5, cuts_per_min * 0.05):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="transitions_and_continuity",
+                            code="PACING_METRIC_MISMATCH",
+                            location=f"{p_loc}.{cpm_k}",
+                            message=f"Declared {cpm_k} ({v_cpm:.2f}) conflicts with actual cut frequency ({cuts_per_min:.2f}).",
+                        )
+                    )
+
+        if "max_cuts_per_minute" in p_map:
+            rv = p_map["max_cuts_per_minute"]
+            if not _is_strict_finite_number(rv) or not (0.0 < float(rv) <= MAX_DECLARED_CPM_CEILING):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.max_cuts_per_minute",
+                        message=f"max_cuts_per_minute must be a finite number in (0, {MAX_DECLARED_CPM_CEILING}] (got {rv!r}).",
+                    )
+                )
+            elif cuts_per_min > float(rv):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="EXCESSIVE_CUT_FREQUENCY",
+                        location=f"{p_loc}.max_cuts_per_minute",
+                        message=f"Actual cut frequency ({cuts_per_min:.2f}) exceeds declared max_cuts_per_minute ({float(rv):.2f}).",
+                    )
+                )
+
+        for asl_k in ("avg_shot_length_sec", "average_shot_length_sec", "asl_sec", "mean_beat_sec"):
+            if asl_k not in p_map:
+                continue
+            rv = p_map[asl_k]
+            if not _is_strict_finite_number(rv) or not (0.0 < float(rv) <= MAX_BEAT_DURATION_SEC):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.{asl_k}",
+                        message=f"{asl_k} must be a finite positive number <= {MAX_BEAT_DURATION_SEC} (got {rv!r}).",
+                    )
+                )
+            elif avg_shot_len > 0.0 and abs(float(rv) - avg_shot_len) > 0.1:
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="PACING_METRIC_MISMATCH",
+                        location=f"{p_loc}.{asl_k}",
+                        message=f"Declared {asl_k} ({float(rv):.2f}s) conflicts with actual avg shot length ({avg_shot_len:.2f}s).",
+                    )
+                )
+
+        decl_min_b: float | None = None
+        decl_max_b: float | None = None
+        if "min_beat_sec" in p_map:
+            rv = p_map["min_beat_sec"]
+            if not _is_strict_finite_number(rv) or not (0.0 < float(rv) <= MAX_BEAT_DURATION_SEC):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.min_beat_sec",
+                        message=f"min_beat_sec must be a finite positive number (got {rv!r}).",
+                    )
+                )
+            else:
+                decl_min_b = float(rv)
+                if spec is not None and decl_min_b < spec.min_beat_sec:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="transitions_and_continuity",
+                            code="INVALID_PACING_FIELD",
+                            location=f"{p_loc}.min_beat_sec",
+                            message=f"min_beat_sec ({decl_min_b:.2f}s) is below profile minimum ({spec.min_beat_sec:.2f}s).",
+                        )
+                    )
+        if "max_beat_sec" in p_map:
+            rv = p_map["max_beat_sec"]
+            if not _is_strict_finite_number(rv) or not (0.0 < float(rv) <= MAX_BEAT_DURATION_SEC):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.max_beat_sec",
+                        message=f"max_beat_sec must be a finite positive number (got {rv!r}).",
+                    )
+                )
+            else:
+                decl_max_b = float(rv)
+        if decl_min_b is not None and decl_max_b is not None and decl_min_b > decl_max_b:
+            findings.append(
+                StoryboardFinding(
+                    gate="transitions_and_continuity",
+                    code="INVALID_PACING_FIELD",
+                    location=f"{p_loc}.min_beat_sec",
+                    message=f"min_beat_sec ({decl_min_b:.2f}s) cannot exceed max_beat_sec ({decl_max_b:.2f}s).",
+                )
+            )
+
+        for bpm_k in ("bpm", "pacing_bpm", "tempo_bpm"):
+            if bpm_k not in p_map:
+                continue
+            rv = p_map[bpm_k]
+            if not _is_strict_finite_number(rv) or not (MIN_PACING_BPM <= float(rv) <= MAX_PACING_BPM):
+                findings.append(
+                    StoryboardFinding(
+                        gate="transitions_and_continuity",
+                        code="INVALID_PACING_FIELD",
+                        location=f"{p_loc}.{bpm_k}",
+                        message=f"{bpm_k} must be a finite number in [{MIN_PACING_BPM}, {MAX_PACING_BPM}] (got {rv!r}).",
+                    )
+                )
+
+        for cnt_k in ("beat_count", "total_beats", "shot_count"):
+            if cnt_k not in p_map:
+                continue
+            rv = p_map[cnt_k]
+            if not _is_strict_int(rv) or rv != total_beats:
+                findings.append(
+                    StoryboardFinding(
+                        gate="beat_order_and_runtime",
+                        code="BEAT_COUNT_MISMATCH",
+                        location=f"{p_loc}.{cnt_k}",
+                        message=f"{cnt_k} must be strict integer {total_beats} matching len(beats) (got {rv!r}).",
+                    )
+                )
+
+    runtime_extras = {
+        "avg_shot_length_sec": avg_shot_len,
+        "cuts_per_minute": cuts_per_min,
+        "fps": beat_fps_ref,
+    }
+    return canonical_beats, total_runtime_sec, validated_target, runtime_extras
 
 
 # ---------------------------------------------------------------------------
@@ -2110,7 +3302,7 @@ def _check_mandatory_ai_disclosure(
 ) -> dict[str, Any]:
     """Require explicit genuine Latin ASCII 'Made with AI' disclosure label."""
     for kv_path, raw_key, val in _iter_kv(pack):
-        k_low = re.sub(r"[\s\-]+", "_", audio_spec.fold_audio_spec_text(raw_key).strip().lower())
+        k_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(raw_key).strip().lower())
         if k_low in audio_spec._REQUIRED_TRUE_DISCLOSURE_FLAGS and val is not True:
             findings.append(
                 StoryboardFinding(
@@ -2131,7 +3323,10 @@ def _check_mandatory_ai_disclosure(
             )
 
     for loc, raw_val in _iter_strings(pack):
-        if raw_val.strip() and audio_spec._has_negated_ai_disclosure(raw_val):
+        if raw_val.strip() and (
+            audio_spec._has_negated_ai_disclosure(raw_val)
+            or audio_spec._has_negated_ai_disclosure(_fold_storyboard_text(raw_val))
+        ):
             findings.append(
                 StoryboardFinding(
                     gate="mandatory_ai_disclosure",
@@ -2166,7 +3361,11 @@ def _check_mandatory_ai_disclosure(
     verified_statement = ""
     verified_location = ""
     for cand_loc, cand_val in candidates:
-        if isinstance(cand_val, str) and audio_spec.has_genuine_made_with_ai_disclosure(cand_val):
+        if (
+            isinstance(cand_val, str)
+            and not _has_storyboard_obfuscation(cand_val)
+            and audio_spec.has_genuine_made_with_ai_disclosure(cand_val)
+        ):
             verified_statement = cand_val.strip()
             verified_location = cand_loc
             break
@@ -2242,13 +3441,13 @@ def _check_zero_ai_voice_provenance(
                     )
                 )
                 continue
-            if audio_spec._has_adversarial_obfuscation(raw_mode):
+            if _has_storyboard_obfuscation(raw_mode, allow_whitespace_controls=False):
                 findings.append(
                     StoryboardFinding(
                         gate="zero_ai_voice_provenance",
                         code="SPOOFED_VOICE_MODE",
                         location=m_loc,
-                        message=f"voice_mode contains forbidden obfuscated/confusable characters: {raw_mode!r}.",
+                        message=f"voice_mode contains forbidden obfuscated/confusable/control characters: {raw_mode!r}.",
                     )
                 )
                 continue
@@ -2279,9 +3478,9 @@ def _check_zero_ai_voice_provenance(
     synthetic_flag_seen = False
     synthetic_flag_false = True
 
-    # Global key/value scan for forbidden AI voice flags, policy disables, & strict voice fields
+    # Global key/value scan for forbidden AI voice flags, engines, providers, policy disables & strict voice fields
     for kv_path, raw_key, val in _iter_kv(pack):
-        k_low = re.sub(r"[\s\-]+", "_", audio_spec.fold_audio_spec_text(raw_key).strip().lower())
+        k_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(raw_key).strip().lower())
         if k_low in audio_spec._FORBIDDEN_VOICE_FLAG_KEYS:
             if k_low == "synthetic_voice_used":
                 synthetic_flag_seen = True
@@ -2307,6 +3506,32 @@ def _check_zero_ai_voice_provenance(
                 )
             continue
 
+        if k_low in _ALWAYS_FORBIDDEN_ENGINE_KEYS:
+            if isinstance(val, str) and val.strip():
+                hit = _scan_storyboard_text_for_ai_voice(val, allow_policy_negation=False, strict_voice_field=True)
+                if hit:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="zero_ai_voice_provenance",
+                            code="AI_VOICE_METADATA_FORBIDDEN",
+                            location=kv_path,
+                            message=(
+                                f"Forbidden AI voice / TTS engine indicator ({hit!r}) in {raw_key!r}: {val!r}."
+                            ),
+                        )
+                    )
+                    continue
+            if audio_spec._is_truthy_forbidden_flag(val):
+                findings.append(
+                    StoryboardFinding(
+                        gate="zero_ai_voice_provenance",
+                        code="FORBIDDEN_AI_VOICE_ENGINE",
+                        location=kv_path,
+                        message=f"Forbidden TTS/voice synthesis engine field populated: {raw_key}={val!r}.",
+                    )
+                )
+            continue
+
         if k_low in audio_spec._REQUIRED_TRUE_VOICE_POLICY_KEYS and val is not True:
             findings.append(
                 StoryboardFinding(
@@ -2318,8 +3543,62 @@ def _check_zero_ai_voice_provenance(
             )
             continue
 
+        if k_low in _VOICE_PROVIDER_SOURCE_KEYS:
+            if isinstance(val, str) and val.strip():
+                hit = _scan_storyboard_text_for_ai_voice(val, allow_policy_negation=False, strict_voice_field=True)
+                if hit:
+                    findings.append(
+                        StoryboardFinding(
+                            gate="zero_ai_voice_provenance",
+                            code="AI_VOICE_METADATA_FORBIDDEN",
+                            location=kv_path,
+                            message=(
+                                f"Forbidden AI voice / TTS / synthetic narrator indicator ({hit!r}) in {raw_key!r}: {val!r}."
+                            ),
+                        )
+                    )
+                elif effective_voice_mode == "captions_only":
+                    if (
+                        _has_storyboard_obfuscation(val)
+                        or _fold_storyboard_text(val).strip().lower() not in _CAPTIONS_ONLY_ALLOWED_PROVIDER_VALS
+                    ):
+                        findings.append(
+                            StoryboardFinding(
+                                gate="zero_ai_voice_provenance",
+                                code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                                location=kv_path,
+                                message=(
+                                    f"voice_mode='captions_only' forbids active voice provider/source "
+                                    f"{raw_key}={val!r}."
+                                ),
+                            )
+                        )
+                elif _has_storyboard_obfuscation(val):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="zero_ai_voice_provenance",
+                            code="AI_VOICE_METADATA_FORBIDDEN",
+                            location=kv_path,
+                            message=f"Obfuscated characters forbidden in {raw_key!r}: {val!r}.",
+                        )
+                    )
+            elif val is not None and audio_spec._is_truthy_forbidden_flag(val):
+                findings.append(
+                    StoryboardFinding(
+                        gate="zero_ai_voice_provenance",
+                        code=(
+                            "CAPTIONS_ONLY_DIALOGUE_FORBIDDEN"
+                            if effective_voice_mode == "captions_only"
+                            else "AI_VOICE_METADATA_FORBIDDEN"
+                        ),
+                        location=kv_path,
+                        message=f"Invalid non-string value for voice source field {raw_key!r}: {val!r}.",
+                    )
+                )
+            continue
+
         if k_low in audio_spec._STRICT_VOICE_IDENTITY_KEYS and isinstance(val, str) and val.strip():
-            hit = audio_spec._scan_text_for_ai_voice(val, allow_policy_negation=False, strict_voice_field=True)
+            hit = _scan_storyboard_text_for_ai_voice(val, allow_policy_negation=False, strict_voice_field=True)
             if hit:
                 findings.append(
                     StoryboardFinding(
@@ -2334,24 +3613,69 @@ def _check_zero_ai_voice_provenance(
 
     # Mode-specific provenance checks
     validated_recorded_by: str | None = None
+    beats_seq = (
+        pack.get("beats")
+        if isinstance(pack.get("beats"), Sequence) and not isinstance(pack.get("beats"), (str, bytes, bytearray))
+        else ()
+    )
     if effective_voice_mode == "human_nico":
+        prov_hits: list[tuple[str, Any]] = []
         for c_loc, c_map in voice_containers:
-            for rk in ("recorded_by", "human_source", "voice_actor", "narrator"):
-                if rk in c_map and c_map[rk] is not None:
-                    r_val = c_map[rk]
-                    r_loc = f"{c_loc}.{rk}"
-                    ok_nico, nico_err = audio_spec._has_genuine_nico_provenance(r_val)
-                    if not ok_nico:
+            for rk in sorted(c_map.keys(), key=lambda x: str(x)):
+                rk_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(str(rk)).strip().lower())
+                if rk_low in _HUMAN_PROVENANCE_KEYS:
+                    prov_hits.append((f"{c_loc}.{rk}", c_map[rk]))
+        for b_idx, beat in enumerate(beats_seq):
+            if not isinstance(beat, Mapping):
+                continue
+            for rk in sorted(beat.keys(), key=lambda x: str(x)):
+                rk_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(str(rk)).strip().lower())
+                if rk_low in _HUMAN_PROVENANCE_KEYS and beat[rk] is not None:
+                    prov_hits.append((f"$.beats[{b_idx}].{rk}", beat[rk]))
+
+        if not prov_hits:
+            findings.append(
+                StoryboardFinding(
+                    gate="zero_ai_voice_provenance",
+                    code="MISSING_HUMAN_PROVENANCE",
+                    location="$.recorded_by",
+                    message=(
+                        "voice_mode='human_nico' requires non-empty human recording provenance "
+                        "(e.g. 'recorded_by' matching Nico Pez)."
+                    ),
+                )
+            )
+        else:
+            for r_loc, r_val in prov_hits:
+                if isinstance(r_val, str) and r_val.strip():
+                    ai_hit = _scan_storyboard_text_for_ai_voice(
+                        r_val, allow_policy_negation=False, strict_voice_field=True
+                    )
+                    if ai_hit:
                         findings.append(
                             StoryboardFinding(
                                 gate="zero_ai_voice_provenance",
-                                code="INVALID_HUMAN_PROVENANCE",
+                                code="AI_VOICE_METADATA_FORBIDDEN",
                                 location=r_loc,
-                                message=nico_err or "Invalid human recording provenance for 'human_nico'.",
+                                message=(
+                                    f"Forbidden AI voice / TTS indicator ({ai_hit!r}) in human provenance "
+                                    f"field: {r_val!r}."
+                                ),
                             )
                         )
-                    elif validated_recorded_by is None:
-                        validated_recorded_by = str(r_val).strip()
+                        continue
+                ok_nico, nico_err = audio_spec._has_genuine_nico_provenance(r_val)
+                if not ok_nico or (isinstance(r_val, str) and _has_storyboard_obfuscation(r_val)):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="zero_ai_voice_provenance",
+                            code="INVALID_HUMAN_PROVENANCE",
+                            location=r_loc,
+                            message=nico_err or "Invalid or obfuscated human recording provenance for 'human_nico'.",
+                        )
+                    )
+                elif validated_recorded_by is None:
+                    validated_recorded_by = str(r_val).strip()
     elif effective_voice_mode == "captions_only":
         for c_loc, c_map in voice_containers:
             if "dialogue_tracks" in c_map:
@@ -2365,46 +3689,95 @@ def _check_zero_ai_voice_provenance(
                             message=f"voice_mode='captions_only' requires dialogue_tracks == 0 (got {dt_val!r}).",
                         )
                     )
-            for sp_k in ("has_speech", "spoken", "has_dialogue", "voice_present"):
-                if sp_k in c_map and audio_spec._is_truthy_forbidden_flag(c_map[sp_k]):
-                    findings.append(
-                        StoryboardFinding(
-                            gate="zero_ai_voice_provenance",
-                            code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
-                            location=f"{c_loc}.{sp_k}",
-                            message=f"voice_mode='captions_only' forbids {sp_k}={c_map[sp_k]!r}.",
-                        )
-                    )
-        beats = pack.get("beats")
-        if isinstance(beats, Sequence) and not isinstance(beats, (str, bytes, bytearray)):
-            for b_idx, beat in enumerate(beats):
-                if not isinstance(beat, Mapping):
-                    continue
-                for sp_bk in ("voiceover_script", "spoken_dialogue", "dialogue", "voiceover"):
-                    if sp_bk in beat and audio_spec._is_truthy_forbidden_flag(beat[sp_bk]):
+            for ck in sorted(c_map.keys(), key=lambda x: str(x)):
+                ck_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(str(ck)).strip().lower())
+                cv = c_map[ck]
+                if ck_low in ("has_speech", "spoken", "has_dialogue", "voice_present"):
+                    if audio_spec._is_truthy_forbidden_flag(cv):
                         findings.append(
                             StoryboardFinding(
                                 gate="zero_ai_voice_provenance",
                                 code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
-                                location=f"$.beats[{b_idx}].{sp_bk}",
-                                message=f"voice_mode='captions_only' forbids spoken beat field {sp_bk!r}.",
+                                location=f"{c_loc}.{ck}",
+                                message=f"voice_mode='captions_only' forbids {ck}={cv!r}.",
+                            )
+                        )
+                elif ck_low in _HUMAN_PROVENANCE_KEYS and cv is not None:
+                    if isinstance(cv, str):
+                        if (
+                            _has_storyboard_obfuscation(cv)
+                            or _fold_storyboard_text(cv).strip().lower() not in _CAPTIONS_ONLY_ALLOWED_PROVIDER_VALS
+                        ):
+                            findings.append(
+                                StoryboardFinding(
+                                    gate="zero_ai_voice_provenance",
+                                    code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                                    location=f"{c_loc}.{ck}",
+                                    message=f"voice_mode='captions_only' forbids spoken narrator/recorder {ck}={cv!r}.",
+                                )
+                            )
+                    elif audio_spec._is_truthy_forbidden_flag(cv):
+                        findings.append(
+                            StoryboardFinding(
+                                gate="zero_ai_voice_provenance",
+                                code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                                location=f"{c_loc}.{ck}",
+                                message=f"voice_mode='captions_only' forbids spoken narrator/recorder {ck}={cv!r}.",
+                            )
+                        )
+        for b_idx, beat in enumerate(beats_seq):
+            if not isinstance(beat, Mapping):
+                continue
+            for bk in sorted(beat.keys(), key=lambda x: str(x)):
+                bk_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(str(bk)).strip().lower())
+                bv = beat[bk]
+                if bk_low in _CAPTIONS_ONLY_FORBIDDEN_BEAT_KEYS and audio_spec._is_truthy_forbidden_flag(bv):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="zero_ai_voice_provenance",
+                            code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                            location=f"$.beats[{b_idx}].{bk}",
+                            message=f"voice_mode='captions_only' forbids spoken beat field {bk!r}.",
+                        )
+                    )
+                elif bk_low in _HUMAN_PROVENANCE_KEYS and bv is not None:
+                    if isinstance(bv, str):
+                        if (
+                            _has_storyboard_obfuscation(bv)
+                            or _fold_storyboard_text(bv).strip().lower() not in _CAPTIONS_ONLY_ALLOWED_PROVIDER_VALS
+                        ):
+                            findings.append(
+                                StoryboardFinding(
+                                    gate="zero_ai_voice_provenance",
+                                    code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                                    location=f"$.beats[{b_idx}].{bk}",
+                                    message=f"voice_mode='captions_only' forbids beat speaker/narrator {bk}={bv!r}.",
+                                )
+                            )
+                    elif audio_spec._is_truthy_forbidden_flag(bv):
+                        findings.append(
+                            StoryboardFinding(
+                                gate="zero_ai_voice_provenance",
+                                code="CAPTIONS_ONLY_DIALOGUE_FORBIDDEN",
+                                location=f"$.beats[{b_idx}].{bk}",
+                                message=f"voice_mode='captions_only' forbids beat speaker/narrator {bk}={bv!r}.",
                             )
                         )
 
-    # Global string audit for AI voice / TTS / synthetic narrator / voice clone (NFKC + homoglyph + ZWSP + Mn/Me)
+    # Global string audit for AI voice / TTS / synthetic narrator / voice clone (NFKC + homoglyph + ZWSP + Mn/Me + squared)
     for loc, raw_val in _iter_strings(pack):
         if not raw_val.strip():
             continue
         leaf_key = loc.rsplit(".", 1)[-1]
         leaf_key_norm = re.sub(r"\[\d+\]$", "", leaf_key)
-        leaf_key_low = re.sub(r"[\s\-]+", "_", audio_spec.fold_audio_spec_text(leaf_key_norm).strip().lower())
+        leaf_key_low = re.sub(r"[\s\-]+", "_", _fold_storyboard_text(leaf_key_norm).strip().lower())
         if leaf_key_low in ("sha256", "expected_sha256", "report_sha256", "source_sha256") and _SHA256_HEX_RE.match(
             raw_val.strip()
         ):
             continue
         in_beat_or_credit = (".beats[" in loc) or (".credits[" in loc)
         allow_neg = (not in_beat_or_credit) and (leaf_key_low in audio_spec._POLICY_NEGATION_ELIGIBLE_KEYS)
-        hit = audio_spec._scan_text_for_ai_voice(raw_val, allow_policy_negation=allow_neg, strict_voice_field=False)
+        hit = _scan_storyboard_text_for_ai_voice(raw_val, allow_policy_negation=allow_neg, strict_voice_field=False)
         if hit:
             findings.append(
                 StoryboardFinding(
@@ -2439,7 +3812,11 @@ def _check_canon_v7_1_pack(
     """Enforce Canon v7.1 across pack title, synopsis, notes, beats, captions & continuity cues."""
     if "canon_version" in pack:
         raw_cv = pack["canon_version"]
-        if not isinstance(raw_cv, str) or audio_spec.fold_audio_spec_text(raw_cv).strip().lower() != "v7.1":
+        if (
+            not isinstance(raw_cv, str)
+            or _has_storyboard_obfuscation(raw_cv, allow_whitespace_controls=False)
+            or _fold_storyboard_text(raw_cv).strip().lower() != "v7.1"
+        ):
             findings.append(
                 StoryboardFinding(
                     gate="canon_v7_1",
@@ -2450,7 +3827,7 @@ def _check_canon_v7_1_pack(
             )
 
     for kv_path, raw_key, val in _iter_kv(pack):
-        k_folded = audio_spec.fold_audio_spec_text(raw_key).strip()
+        k_folded = _fold_storyboard_text(raw_key).strip()
         k_low = re.sub(r"[\s\-]+", "_", k_folded.lower())
         k_snake = re.sub(r"[\s\-]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", k_folded).lower())
         padded_k = f"_{k_snake}_"
@@ -2517,10 +3894,39 @@ def _check_canon_v7_1_pack(
                     )
                 )
 
+        if k_low in _EXTRA_EPILOGUE_BOOL_KEYS and val is not True:
+            findings.append(
+                StoryboardFinding(
+                    gate="canon_v7_1",
+                    code="CANON_CHAPTER_COUNT_DRIFT",
+                    location=kv_path,
+                    message=f"Canon v7.1 requires 15 chapters + epilogue; {raw_key!r} must be strictly true (got {val!r}).",
+                )
+            )
+
+        if k_low in _EXTRA_EPILOGUE_COUNT_KEYS and (not _is_strict_int(val) or val != 1):
+            findings.append(
+                StoryboardFinding(
+                    gate="canon_v7_1",
+                    code="CANON_CHAPTER_COUNT_DRIFT",
+                    location=kv_path,
+                    message=f"Canon v7.1 requires exactly 1 epilogue; {raw_key!r} must be strict integer 1 (got {val!r}).",
+                )
+            )
+
         if k_low in festival_bundle._EXPLICIT_LAUNCH_DATE_KEYS:
-            if isinstance(val, bool) or (isinstance(val, int) and val != 2027) or (
-                isinstance(val, str) and audio_spec.fold_audio_spec_text(val).strip() != CANON_RELEASE_YEAR
-            ) or (val is not None and not isinstance(val, (int, str))):
+            if (
+                isinstance(val, bool)
+                or (isinstance(val, int) and val != 2027)
+                or (
+                    isinstance(val, str)
+                    and (
+                        _has_storyboard_obfuscation(val, allow_whitespace_controls=False)
+                        or _fold_storyboard_text(val).strip() != CANON_RELEASE_YEAR
+                    )
+                )
+                or (val is not None and not isinstance(val, (int, str)))
+            ):
                 findings.append(
                     StoryboardFinding(
                         gate="canon_v7_1",
@@ -2569,8 +3975,19 @@ def _check_canon_v7_1_pack(
             raw_val.strip()
         ):
             continue
+        if (
+            leaf_key in _PACK_TIMESTAMP_KEYS
+            and loc in (f"$.{leaf_key}", f"$.metadata.{leaf_key}")
+            and not _has_storyboard_obfuscation(raw_val, allow_whitespace_controls=False)
+        ):
+            try:
+                _parse_utc_iso_timestamp(raw_val)
+            except StoryboardPackError:
+                pass
+            else:
+                continue
 
-        folded = audio_spec.fold_audio_spec_text(raw_val)
+        folded = _fold_storyboard_text(raw_val)
 
         if festival_bundle._PRAGMA_BYPASS_RE.search(folded):
             findings.append(
@@ -2622,7 +4039,7 @@ def _check_canon_v7_1_pack(
             ):
                 mapped = rule_code_map.get(finding.rule_id)
                 if mapped:
-                    sig = (mapped, audio_spec.fold_audio_spec_text(finding.match).lower())
+                    sig = (mapped, _fold_storyboard_text(finding.match).lower())
                     if sig not in seen_field_codes:
                         seen_field_codes.add(sig)
                         findings.append(
@@ -2645,12 +4062,13 @@ def _check_canon_v7_1_pack(
                         message=f"Canon v7.1 violation: Kora's surname is Vega, never Chen ({m_kc.group(0)!r}).",
                     )
                 )
+                seen_field_codes.add(("KORA_SISTER_DRIFT", m_kc.group(0).lower()))
                 break
 
-        for m_kb in canon_continuity_qc.KORA_BROTHER_MILEO_EXTRA_RE.finditer(folded):
-            pre_win = folded[max(0, m_kb.start() - 55) : m_kb.start()]
-            if not canon_continuity_qc._KORA_REL_NEGATION_PREFIX_RE.search(pre_win):
-                if not any(code == "KORA_SISTER_DRIFT" for code, _ in seen_field_codes):
+        if not any(code == "KORA_SISTER_DRIFT" for code, _ in seen_field_codes):
+            for m_kb in canon_continuity_qc.KORA_BROTHER_MILEO_EXTRA_RE.finditer(folded):
+                pre_win = folded[max(0, m_kb.start() - 55) : m_kb.start()]
+                if not canon_continuity_qc._KORA_REL_NEGATION_PREFIX_RE.search(pre_win):
                     findings.append(
                         StoryboardFinding(
                             gate="canon_v7_1",
@@ -2659,7 +4077,29 @@ def _check_canon_v7_1_pack(
                             message="Kora Vega is Mileo Chen's partner, never his sibling.",
                         )
                     )
-                break
+                    seen_field_codes.add(("KORA_SISTER_DRIFT", m_kb.group(0).lower()))
+                    break
+
+        if not any(code == "KORA_SISTER_DRIFT" for code, _ in seen_field_codes):
+            for m_ms in _EXTRA_KORA_MILEO_SISTER_RE.finditer(folded):
+                pre_win = folded[max(0, m_ms.start() - 55) : m_ms.start()]
+                if canon_continuity_qc._KORA_REL_NEGATION_PREFIX_RE.search(pre_win):
+                    continue
+                matched_low = m_ms.group(0).lower()
+                if "mileo" in matched_low or "mileo" in folded.lower() or canon_lint.KORA_CONTEXT_RE.search(folded):
+                    findings.append(
+                        StoryboardFinding(
+                            gate="canon_v7_1",
+                            code="KORA_SISTER_DRIFT",
+                            location=loc,
+                            message=(
+                                f"Canon v7.1 violation ({m_ms.group(0)!r}): Kora Vega is Mileo Chen's partner, "
+                                "never his sister/sibling."
+                            ),
+                        )
+                    )
+                    seen_field_codes.add(("KORA_SISTER_DRIFT", matched_low))
+                    break
 
         if not any(code == "EXACT_LAUNCH_DATE" for code, _ in seen_field_codes):
             for dpat in canon_continuity_qc.LAUNCH_DATE_PATTERNS:
@@ -2680,13 +4120,15 @@ def _check_canon_v7_1_pack(
 
         if not any(code == "STORE_NAME_LEAK" for code, _ in seen_field_codes):
             m_store_split = audio_spec._PUNCT_SPLIT_STORE_RE.search(folded)
-            if m_store_split:
+            m_store_extra = _EXTRA_STORE_MARKETPLACE_RE.search(folded)
+            if m_store_split or m_store_extra:
+                store_match = m_store_split.group(1) if m_store_split else m_store_extra.group(0)
                 findings.append(
                     StoryboardFinding(
                         gate="canon_v7_1",
                         code="STORE_NAME_LEAK",
                         location=loc,
-                        message=f"Forbidden store/marketplace name ({m_store_split.group(1)!r}).",
+                        message=f"Forbidden store/marketplace name ({store_match!r}).",
                     )
                 )
 
@@ -2695,6 +4137,7 @@ def _check_canon_v7_1_pack(
                 canon_continuity_qc.EXTRA_BRAND_SEPARATION_CI_RE.search(folded)
                 or festival_bundle._WALLET_TERM_RE.search(folded)
                 or audio_spec._PUNCT_SPLIT_BRAND_RE.search(folded)
+                or _EXTRA_BRAND_SEPARATION_RE.search(folded)
             )
             if m_brand:
                 findings.append(
@@ -2712,7 +4155,7 @@ def _check_canon_v7_1_pack(
         for m_prem in audio_spec._PREMATURE_LAUNCH_CLAIM_RE.finditer(folded):
             pre_win = folded[max(0, m_prem.start() - 48) : m_prem.start()]
             if (
-                audio_spec._has_adversarial_obfuscation(raw_val)
+                _has_storyboard_obfuscation(raw_val)
                 or audio_spec._DOUBLE_NEGATION_EVASION_RE.search(pre_win)
                 or not audio_spec._PREMATURE_CLAIM_NEGATION_RE.search(pre_win)
             ):
@@ -2830,7 +4273,7 @@ def _check_canon_v7_1_pack(
             joined_pack = " ".join(pack_copy_bits)
             cross_candidates.append(joined_pack)
             pack_has_kora = bool(
-                canon_lint.KORA_CONTEXT_RE.search(audio_spec.fold_audio_spec_text(joined_pack))
+                canon_lint.KORA_CONTEXT_RE.search(_fold_storyboard_text(joined_pack))
             )
         for idx_bt, bt in enumerate(beat_texts):
             cross_candidates.append(bt)
@@ -2838,11 +4281,11 @@ def _check_canon_v7_1_pack(
                 cross_candidates.append(f"{bt} {beat_texts[idx_bt + 1]}")
         if pack_has_kora:
             for fv in beat_field_vals:
-                if canon_lint.SISTER_TERM_RE.search(audio_spec.fold_audio_spec_text(fv)):
+                if canon_lint.SISTER_TERM_RE.search(_fold_storyboard_text(fv)):
                     cross_candidates.append(f"Kora Vega {fv}")
 
         for cand in cross_candidates:
-            joined_folded = audio_spec.fold_audio_spec_text(cand)
+            joined_folded = _fold_storyboard_text(cand)
             hit = False
             for finding in canon_lint.lint_text(
                 joined_folded,
@@ -3026,7 +4469,7 @@ def validate_storyboard_pack(
 
     findings: list[StoryboardFinding] = []
     profile_spec, effective_aspect = _resolve_profile_and_aspect(pack, profile, findings)
-    canonical_beats, total_runtime_sec, target_runtime_sec = _validate_beats_and_runtime(
+    canonical_beats, total_runtime_sec, target_runtime_sec, runtime_extras = _validate_beats_and_runtime(
         pack,
         profile_spec,
         effective_aspect,
@@ -3101,7 +4544,10 @@ def validate_storyboard_pack(
         "profile_spec": profile_spec.to_dict() if profile_spec is not None else None,
         "report_type": REPORT_TYPE,
         "runtime": {
+            "avg_shot_length_sec": runtime_extras["avg_shot_length_sec"],
             "beat_count": len(canonical_beats),
+            "cuts_per_minute": runtime_extras["cuts_per_minute"],
+            "fps": runtime_extras["fps"],
             "max_runtime_sec": profile_spec.max_runtime_sec if profile_spec is not None else None,
             "min_runtime_sec": profile_spec.min_runtime_sec if profile_spec is not None else None,
             "target_runtime_sec": target_runtime_sec,
