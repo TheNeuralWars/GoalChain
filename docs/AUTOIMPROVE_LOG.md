@@ -380,3 +380,29 @@
   - Visual: `runtime-check-preview.png` / `runtime-check-live.png` — the branded 404 page (gradient numeral, Outfit, gold Home + 3 recovery pills, honest footer) renders pixel-consistent preview vs live; `runtime-baseline-live-soft200.png` is the pre-change home shell at the same URL
 
 - **Reverted:** n
+
+## 2026-12-22 run 20261222T034738Z
+
+- **What:** Per-route Open Graph share cards + JSON-LD structured data on play.goalworld.fun. Until now all 7 public routes served the identical head for unfurlers: every shared link (`/reader`, `/presskit`, `/estadio`…) advertised the generic goalworld.fun home card (`goalworld.fun/assets/img/og-image.jpg`) on X/Discord/Slack/Telegram (none of them execute the SPA), and search saw zero structured data. Shipped: `public/og/*.jpg` — a 1200x630 card per route generated reproducibly by `scripts/gen-og-cards.py` from the canonical `docs/assets` masters (brand Outfit type derived from the committed woff2, Solana neon palette, cinematic art per route: Neo-Veridia hero, Aether Dome stadium, Genesis Squad player cards, Kuiper Monolith, Fractured Code cover, Core Pulse keyframe; 52-186 KB each) — wired as `og:image`/`twitter:image` with `og:image:alt`/`twitter:image:alt` per shell; plus one honest schema.org JSON-LD graph per shell (`WebSite` + the route's `WebPage`/`CollectionPage` node; `/reader` additionally gets a `Book` node — *Fractured Code*, author pen name Nico Pez, series The Neural Wars, copy taken only from the existing route table). `src/seo/routeMeta.json` gains `ogImage`/`ogImageAlt`/`schemaType`/`mainEntity` as the single copy table; `gen-route-shells.mjs` injects both surfaces and fails hard on drift. Durable gate `check:route-meta` extended 170 → 372 checks: card existence/dimensions/weight, per-shell og:image + alt wiring + "no shared home card" guard, JSON-LD exactly-one-block + parse + node/copy parity + English-only + **invention guard** (no date/commercial keys may ever appear — dates, prices and store claims are not verified), `/og/*.jpg` serving 200 image/jpeg through the production-equivalent router, and `gen-og-cards.py --check` reproducibility (7/7 pixel-identical to a fresh generation).
+
+- **Why:** The reader (`/reader` — "Read Fractured Code free") and the creator kit (`/presskit`) are the growth funnel endpoints; a shared link to either was the most common organic impression of play.goalworld.fun and it advertised the wrong brand card, and Google had no machine-readable Book/WebSite information for the whole app domain. Copy is honest-only — the gate forbids invented dates, prices or store claims anywhere in the graphs.
+
+- **Commit SHA:** merge `82b00fbaf0f2c174be9109742d9b8f7220dc53c4` (feature `1ad6ded1`, `auto/improve-20261222T034738Z`, PR #982). Pre-merge `origin/main` SHA (rollback point): `d908595e`. Webapp rollback: `git revert -m 1 82b00fba` + push (Vercel redeploys the previous good build). Landing untouched — no landing deploy this run.
+
+- **Live link:** https://play.goalworld.fun/reader (also `/`, `/estadio`, `/club`, `/coleccion`, `/dashboard`, `/presskit`; cards at `/og/<route>.jpg`)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261222T034738Z/
+  - build.txt: exit 0 (`tsc && vite build && gen-route-shells`; 7 shells)
+  - tests.txt: exit 0 — `check:i18n` (en/es/type in sync), `check:wallet-warmup` 33/33, `check:presskit` 27/27, `check:route-meta` 372/372 (note included: first `gen-og-cards.py --check` iteration failed 7/7 — root-caused to the check comparing pre-encode pixels with decoded-JPEG pixels (JPEG is lossy, so it could never match); fixed the check to compare decode-vs-decode before the green run; committed card bytes proven byte-identical across the fix via md5, and the product code was never affected)
+  - og-cards-check.txt: `gen-og-cards.py --check` exit 0 — all 7 cards pixel-identical to a fresh regeneration
+  - linkcheck.txt: PASS — all 7 new `/og/*.jpg` 200 image/jpeg (52-186 KB) via the production-equivalent router, sample pages 200; URL surface change: +7 internal cards, **−1 external reference** (the cross-domain goalworld.fun og-image is gone from every shell); no new external URLs
+  - smoke-before.txt (live, pre-deploy): all 7 routes 200 but every one serving the identical shared home `og:image` and **0** JSON-LD blocks (the bug, captured); `/og/*.jpg` 404
+  - smoke-after.txt (live, post-deploy, ~3 min after push): every route serves its own `og:image` + `og:image:alt` + exactly 1 JSON-LD block (shells 4,158-4,741 B); `/no-such-page` keeps its real 404 + noindex, 0 JSON-LD; all 7 cards 200 image/jpeg with exact build byte sizes
+  - jsonld-previews.txt / jsonld-live-after.txt: emitted graph per shell; live `/reader` carries `WebSite` → `WebPage` → `Book` (Fractured Code / Nico Pez / The Neural Wars series), `mainEntity` wired
+  - Lighthouse `/reader` live BEFORE → AFTER (2 runs): perf 96 → 97, a11y 100, BP 100, SEO 100, LCP 2.4 s, CLS 0
+  - Lighthouse `/` live BEFORE → AFTER: perf 91 → 93, a11y 100, BP 100, SEO 100, LCP 1.2 s
+  - Lighthouse `/estadio` live BEFORE → AFTER: perf 77 → 82, a11y 100, BP 100, SEO 100, LCP 4.0 s (unchanged — pre-existing page characteristic)
+  - Lighthouse `/reader` preview AFTER (pre-merge, via serve-dist): a11y 100, BP 100, SEO 100 (perf 80 = the documented local throttling artifact; live numbers are the gate)
+  - No category regressed on any touched URL; head-only change (the gate asserts every shell body is byte-identical to the SPA bootstrap)
+
+- **Reverted:** n
