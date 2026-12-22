@@ -333,8 +333,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalworld-site-20261222",
         "merge_order": 1,
         "domain": "literary",
-        "verified_head_sha": "57058ba5",
-        "label": "GoalWorld Site, Living Canon v7.1, Press-Pack EN/ES JSON Exports & Print-Ready Dossier CSS, 2027 Launch Roadmap & Quote Deep-Links, Hardened Interactive EN/ES Canon Explorer, Bilingual SEO & Press-Kit/Kit 10366763 Parity",
+        "verified_head_sha": "5a49ed19",
+        "label": "GoalWorld Site, Living Canon v7.1, Hardened Press-Pack EN/ES JSON Exports & Print-Ready Dossier CSS, Hardened 2027 Launch Roadmap & book-quotes.js XSS/Proto-Pollution Guards, Hardened Interactive EN/ES Canon Explorer, Bilingual SEO & Press-Kit/Kit 10366763 Parity",
         "checks": (
             _check_spec(
                 "site-build",
@@ -374,7 +374,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-site-unit",
-                "Run GoalWorld Site, Press-Pack JSON & Print-Dossier CSS, 2027 Roadmap & Quote Deep-Links, Hardened Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (240 tests)",
+                "Run GoalWorld Site, Hardened Press-Pack JSON & Print-Dossier CSS, Hardened 2027 Roadmap & Quote Deep-Links, Hardened Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (243 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -411,12 +411,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "63534c4f",
-        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Trailer-Pack Cut Readiness Matrix (7 Gates) & Caption-Sync Bilingual EN/ES SRT/VTT CLI",
+        "verified_head_sha": "50111d0c",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Hardened Trailer-Pack Cut Readiness Matrix (7 Gates) & Hardened Caption-Sync Bilingual EN/ES SRT/VTT CLI",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline, Festival-Bundle, Trailer-Pack & Caption-Sync unit tests (163 tests)",
+                "Run Neural Wars Film Pipeline, Festival-Bundle, Hardened Trailer-Pack & Caption-Sync unit tests (167 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -460,12 +460,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalchain-devnet-20261222",
         "merge_order": 3,
         "domain": "goalchain",
-        "verified_head_sha": "15b0d584",
-        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Deterministic Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
+        "verified_head_sha": "70303611",
+        "label": "GoalChain Play Devnet Arcade Sandbox, Hardened Ephemeral Session Keys, Hardened Deterministic Quest-DAG, Season Snapshot & Leaderboard Replay Verifiers",
         "checks": (
             _check_spec(
                 "tests-goalchain-core",
-                "Run GoalChain SDK, Season Snapshot, Quest-DAG, API, Webapp & Arcade E2E Node tests (79 tests)",
+                "Run GoalChain SDK, Hardened Season Snapshot & Quest-DAG, API, Webapp & Arcade E2E Node tests (82 tests)",
                 "unit_tests",
                 (
                     "node",
