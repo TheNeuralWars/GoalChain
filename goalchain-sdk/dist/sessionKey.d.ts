@@ -251,6 +251,13 @@ export declare class SessionNonceTracker {
     private readonly maxStringNoncesPerSession;
     private readonly sessions;
     constructor(options?: SessionNonceTrackerOptions);
+    /**
+     * Non-mutating validation check for a session nonce.
+     * Performs the exact same format, monotonic, replay, and capacity checks as `consume()`
+     * without mutating tracker state or evicting LRU buckets, so callers can fail closed on
+     * downstream quota/rate-limit checks without burning valid nonces.
+     */
+    peek(sessionId: string, nonce: SessionNonce): NonceConsumeResult;
     consume(sessionId: string, nonce: SessionNonce): NonceConsumeResult;
     getState(sessionId: string): {
         highestNumericNonce: number;

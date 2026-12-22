@@ -49,10 +49,131 @@ import {
   type SessionNonce,
   type SessionSignatureScheme,
 } from "@goalchain/sdk";
-import { createBoundedRateLimiter, sanitizePlainObject } from "../security";
+import { sanitizePlainObject } from "../security";
 
 const SESSION_ID_RE = /^sess_[0-9a-f]{32}$/;
 const PROTOTYPE_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const HARD_MAX_EVICTED_REVOCATIONS = 50_000;
+
+interface QuotaCheckResult {
+  readonly allowed: boolean;
+  readonly remaining: number;
+  readonly resetAt: number;
+  readonly retryAfterSec: number;
+}
+
+interface QuotaBucket {
+  count: number;
+  resetAt: number;
+}
+
+/**
+ * Case-sensitive, bounded-LRU fixed-window rate limiter supporting separate non-mutating
+ * `peek()` and mutating `consume()` so multi-tier checks (nonce + per-session + per-manager)
+ * never burn one tier's quota when another tier rejects.
+ */
+class BoundedFixedWindowQuota {
+  private readonly windowMs: number;
+  private readonly maxRequests: number;
+  private readonly maxEntries: number;
+  private readonly buckets = new Map<string, QuotaBucket>();
+  private readonly pruneIntervalMs: number;
+  private lastPruneAt = Number.NEGATIVE_INFINITY;
+
+  constructor(options: { windowMs: number; maxRequests: number; maxEntries: number }) {
+    this.windowMs = options.windowMs;
+    this.maxRequests = options.maxRequests;
+    this.maxEntries = options.maxEntries;
+    this.pruneIntervalMs = Math.max(1_000, Math.floor(this.windowMs / 4));
+  }
+
+  private pruneExpired(nowMs: number): void {
+    this.lastPruneAt = nowMs;
+    for (const [k, entry] of this.buckets.entries()) {
+      if (entry.resetAt <= nowMs) {
+        this.buckets.delete(k);
+      }
+    }
+  }
+
+  public peek(key: string, nowMs: number): QuotaCheckResult {
+    const existing = this.buckets.get(key);
+    if (existing && existing.resetAt > nowMs) {
+      if (existing.count >= this.maxRequests) {
+        return {
+          allowed: false,
+          remaining: 0,
+          resetAt: existing.resetAt,
+          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
+        };
+      }
+      return {
+        allowed: true,
+        remaining: Math.max(0, this.maxRequests - existing.count - 1),
+        resetAt: existing.resetAt,
+        retryAfterSec: 0,
+      };
+    }
+    return {
+      allowed: true,
+      remaining: Math.max(0, this.maxRequests - 1),
+      resetAt: nowMs + this.windowMs,
+      retryAfterSec: 0,
+    };
+  }
+
+  public consume(key: string, nowMs: number): QuotaCheckResult {
+    const existing = this.buckets.get(key);
+    if (existing && existing.resetAt > nowMs) {
+      if (existing.count >= this.maxRequests) {
+        return {
+          allowed: false,
+          remaining: 0,
+          resetAt: existing.resetAt,
+          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
+        };
+      }
+      existing.count += 1;
+      this.buckets.delete(key);
+      this.buckets.set(key, existing);
+      return {
+        allowed: true,
+        remaining: Math.max(0, this.maxRequests - existing.count),
+        resetAt: existing.resetAt,
+        retryAfterSec: 0,
+      };
+    }
+
+    if (existing) {
+      this.buckets.delete(key);
+    }
+
+    if (this.buckets.size >= this.maxEntries) {
+      if (nowMs - this.lastPruneAt >= this.pruneIntervalMs) {
+        this.pruneExpired(nowMs);
+      }
+      while (this.buckets.size >= this.maxEntries) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
+    }
+
+    const resetAt = nowMs + this.windowMs;
+    this.buckets.set(key, { count: 1, resetAt });
+    return {
+      allowed: true,
+      remaining: Math.max(0, this.maxRequests - 1),
+      resetAt,
+      retryAfterSec: 0,
+    };
+  }
+
+  public clear(): void {
+    this.buckets.clear();
+    this.lastPruneAt = Number.NEGATIVE_INFINITY;
+  }
+}
 
 function isForbiddenProtoKeyString(value: unknown): boolean {
   return typeof value === "string" && PROTOTYPE_POLLUTION_KEYS.has(value.trim());
@@ -290,10 +411,11 @@ export class DevnetSessionRelayer {
 
   private readonly sessions: Map<string, StoredSessionRecord>;
   private readonly revocations: Map<string, RevocationTombstone>;
+  private readonly evictedRevocations: Map<string, RevocationTombstone>;
   private readonly sessionLocks: Map<string, Promise<void>>;
   private readonly nonceTracker: SessionNonceTracker;
-  private readonly sessionRateLimiter: ReturnType<typeof createBoundedRateLimiter>;
-  private readonly managerRateLimiter: ReturnType<typeof createBoundedRateLimiter>;
+  private readonly sessionRateLimiter: BoundedFixedWindowQuota;
+  private readonly managerRateLimiter: BoundedFixedWindowQuota;
 
   constructor(options: DevnetSessionRelayerOptions = {}) {
     // Hard guardrail: fails fast with DevnetGuardrailError if mainnet/disallowed cluster or RPC is passed
@@ -339,28 +461,31 @@ export class DevnetSessionRelayer {
 
     this.sessions = new Map();
     this.revocations = new Map();
+    this.evictedRevocations = new Map();
     this.sessionLocks = new Map();
     this.nonceTracker = new SessionNonceTracker({
       maxSessions: Math.max(1024, this.maxSessions),
       maxStringNoncesPerSession: Math.max(256, this.maxActionsPerSession),
     });
-    this.sessionRateLimiter = createBoundedRateLimiter({
+    this.sessionRateLimiter = new BoundedFixedWindowQuota({
       windowMs: sessionRateLimitWindowMs,
       maxRequests: this.sessionRateLimitMax,
       maxEntries: Math.max(1024, this.maxSessions),
-      now: () => this.nowMs(),
     });
-    this.managerRateLimiter = createBoundedRateLimiter({
+    this.managerRateLimiter = new BoundedFixedWindowQuota({
       windowMs: managerRateLimitWindowMs,
       maxRequests: this.managerRateLimitMax,
       maxEntries: Math.max(1024, this.maxSessions),
-      now: () => this.nowMs(),
     });
   }
 
   private nowMs(): number {
-    const val = this.nowFn();
-    return Number.isFinite(val) && val > 0 ? val : Date.now();
+    try {
+      const val = this.nowFn();
+      return Number.isFinite(val) && val > 0 ? val : Date.now();
+    } catch {
+      return Date.now();
+    }
   }
 
   private nowSec(): number {
@@ -405,6 +530,49 @@ export class DevnetSessionRelayer {
     }
   }
 
+  private getRevocationTombstone(sessionId: string): RevocationTombstone | undefined {
+    return this.revocations.get(sessionId) ?? this.evictedRevocations.get(sessionId);
+  }
+
+  private isSessionRevokedTombstoned(sessionId: string): boolean {
+    return this.revocations.has(sessionId) || this.evictedRevocations.has(sessionId);
+  }
+
+  private pruneExpiredRevocations(nowSec: number): void {
+    for (const [id, tomb] of this.revocations.entries()) {
+      if (nowSec >= tomb.expiresAt) {
+        this.revocations.delete(id);
+      }
+    }
+    for (const [id, tomb] of this.evictedRevocations.entries()) {
+      if (nowSec >= tomb.expiresAt) {
+        this.evictedRevocations.delete(id);
+      }
+    }
+  }
+
+  private retainEvictedUnexpiredTombstone(
+    sessionId: string,
+    tombstone: RevocationTombstone,
+    nowSec: number,
+  ): void {
+    if (nowSec >= tombstone.expiresAt) return;
+    if (this.evictedRevocations.size >= HARD_MAX_EVICTED_REVOCATIONS) {
+      for (const [id, existing] of this.evictedRevocations.entries()) {
+        if (nowSec >= existing.expiresAt) {
+          this.evictedRevocations.delete(id);
+        }
+      }
+      while (this.evictedRevocations.size >= HARD_MAX_EVICTED_REVOCATIONS) {
+        const oldestId = this.evictedRevocations.keys().next().value;
+        if (oldestId === undefined) break;
+        this.evictedRevocations.delete(oldestId);
+      }
+    }
+    this.evictedRevocations.delete(sessionId);
+    this.evictedRevocations.set(sessionId, tombstone);
+  }
+
   private pruneExpiredSessions(nowSec: number): void {
     for (const [id, record] of this.sessions.entries()) {
       if (isSessionExpired(record.grant, nowSec)) {
@@ -414,18 +582,39 @@ export class DevnetSessionRelayer {
     }
     // Retain revocation tombstones until cache capacity requires reclaiming expired entries,
     // ensuring revoked sessionIds can never be re-granted or replayed.
-    if (this.revocations.size >= this.maxRevocationTombstones) {
-      for (const [id, tomb] of this.revocations.entries()) {
-        if (nowSec >= tomb.expiresAt) {
-          this.revocations.delete(id);
-        }
-      }
+    if (this.revocations.size >= this.maxRevocationTombstones || this.evictedRevocations.size > 0) {
+      this.pruneExpiredRevocations(nowSec);
     }
   }
 
   private evictIfNeeded(nowSec: number): void {
     if (this.sessions.size < this.maxSessions) return;
     this.pruneExpiredSessions(nowSec);
+
+    // Prefer evicting already-revoked sessions before active sessions, preserving their
+    // revocation tombstones so revoked sessionIds can never be resurrected after eviction.
+    if (this.sessions.size >= this.maxSessions) {
+      for (const [id, record] of this.sessions.entries()) {
+        if (this.sessions.size < this.maxSessions) break;
+        if (record.grant.revoked || this.isSessionRevokedTombstoned(id)) {
+          if (!this.isSessionRevokedTombstoned(id) && nowSec < record.grant.expiresAt) {
+            this.recordRevocationTombstone(
+              id,
+              {
+                manager: record.grant.manager,
+                revokedAt: record.grant.revokedAt ?? nowSec,
+                reason: record.grant.revocationReason ?? "user_revoked",
+                expiresAt: record.grant.expiresAt,
+              },
+              nowSec,
+            );
+          }
+          this.sessions.delete(id);
+          this.nonceTracker.clearSession(id);
+        }
+      }
+    }
+
     while (this.sessions.size >= this.maxSessions) {
       const oldestId = this.sessions.keys().next().value;
       if (oldestId === undefined) break;
@@ -439,14 +628,17 @@ export class DevnetSessionRelayer {
     tombstone: RevocationTombstone,
     nowSec: number,
   ): void {
+    this.evictedRevocations.delete(sessionId);
     if (this.revocations.size >= this.maxRevocationTombstones) {
-      for (const [id, existing] of this.revocations.entries()) {
-        if (nowSec >= existing.expiresAt) this.revocations.delete(id);
-      }
+      this.pruneExpiredRevocations(nowSec);
       while (this.revocations.size >= this.maxRevocationTombstones) {
         const oldestId = this.revocations.keys().next().value;
         if (oldestId === undefined) break;
+        const oldestTomb = this.revocations.get(oldestId);
         this.revocations.delete(oldestId);
+        if (oldestTomb && nowSec < oldestTomb.expiresAt) {
+          this.retainEvictedUnexpiredTombstone(oldestId, oldestTomb, nowSec);
+        }
       }
     }
     this.revocations.delete(sessionId);
@@ -589,7 +781,7 @@ export class DevnetSessionRelayer {
 
       // Refuse re-registration of explicitly revoked sessions immediately (before validation/expiry)
       const existingBefore = this.sessions.get(grant.sessionId);
-      if (this.revocations.has(grant.sessionId) || existingBefore?.grant.revoked) {
+      if (this.isSessionRevokedTombstoned(grant.sessionId) || existingBefore?.grant.revoked) {
         return this.fail(403, "SESSION_REVOKED", "Session grant was already revoked and cannot be re-granted.");
       }
 
@@ -638,13 +830,16 @@ export class DevnetSessionRelayer {
         }
       }
 
-      // Re-check revocation atomically after async signature verification
+      // Re-check revocation and expiry atomically after async signature verification
       const existing = this.sessions.get(grant.sessionId);
-      if (this.revocations.has(grant.sessionId) || existing?.grant.revoked) {
+      if (this.isSessionRevokedTombstoned(grant.sessionId) || existing?.grant.revoked) {
         return this.fail(403, "SESSION_REVOKED", "Session grant was already revoked and cannot be re-granted.");
       }
 
       const postVerifyNowSec = this.nowSec();
+      if (isSessionExpired(grant, postVerifyNowSec)) {
+        return this.fail(403, "EXPIRED", "Session grant has expired.");
+      }
       if (!existing) {
         const activeForManager = this.countActiveSessionsForManager(grant.manager, postVerifyNowSec);
         if (activeForManager >= this.maxActiveSessionsPerManager) {
@@ -724,7 +919,7 @@ export class DevnetSessionRelayer {
     return this.withSessionLock(sessionId, async () => {
       const nowSec = this.nowSec();
 
-      if (this.revocations.has(sessionId)) {
+      if (this.isSessionRevokedTombstoned(sessionId)) {
         return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
       }
 
@@ -732,10 +927,6 @@ export class DevnetSessionRelayer {
       if (!record) {
         return this.fail(404, "SESSION_NOT_FOUND", `Devnet session "${sessionId}" not found.`);
       }
-
-      // Refresh LRU order
-      this.sessions.delete(sessionId);
-      this.sessions.set(sessionId, record);
 
       if (record.grant.cluster !== cluster) {
         return this.fail(
@@ -752,6 +943,10 @@ export class DevnetSessionRelayer {
       if (isSessionExpired(record.grant, nowSec)) {
         return this.fail(403, "SESSION_EXPIRED", "Session has expired; create a fresh Devnet session.");
       }
+
+      // Refresh LRU order only for active, non-expired, non-revoked sessions
+      this.sessions.delete(sessionId);
+      this.sessions.set(sessionId, record);
 
       // Reject unknown / privileged / zero / multi-bit action bits
       let validBit: SessionActionBit;
@@ -850,11 +1045,15 @@ export class DevnetSessionRelayer {
         }
       }
 
-      // Atomic post-await re-checks so synchronous revocation or expiration occurring during
-      // async signature verification immediately blocks relay before consuming nonce/quota.
-      const commitNowSec = this.nowSec();
-      if (this.revocations.has(sessionId) || record.grant.revoked) {
+      // Atomic post-await re-checks so synchronous revocation, eviction, or expiration occurring
+      // during async signature verification immediately blocks relay before consuming nonce/quota.
+      const commitNowMs = this.nowMs();
+      const commitNowSec = Math.floor(commitNowMs / 1000);
+      if (this.isSessionRevokedTombstoned(sessionId) || record.grant.revoked) {
         return this.fail(403, "SESSION_REVOKED", "Session has been revoked and cannot relay actions.");
+      }
+      if (this.sessions.get(sessionId) !== record) {
+        return this.fail(404, "SESSION_NOT_FOUND", `Devnet session "${sessionId}" not found.`);
       }
       if (isSessionExpired(record.grant, commitNowSec)) {
         return this.fail(403, "SESSION_EXPIRED", "Session has expired; create a fresh Devnet session.");
@@ -869,25 +1068,28 @@ export class DevnetSessionRelayer {
         );
       }
 
-      // Anti-replay monotonic/unique nonce check BEFORE consuming rate-limit quotas so legitimate
-      // replay checks report 409 NONCE_REPLAY cleanly and never burn action cap.
-      const nonceResult = this.nonceTracker.consume(sessionId, input.nonce);
-      if (!nonceResult.accepted) {
+      // Validate nonce AND both rate-limit tiers without mutating first so:
+      //  1) Replayed/non-monotonic nonces always return 409 cleanly without burning rate limits,
+      //  2) Rate-limit 429 rejections never burn a valid nonce or the sibling quota tier.
+      const nonceCheck = this.nonceTracker.peek(sessionId, input.nonce);
+      if (!nonceCheck.accepted) {
         const statusCode =
-          nonceResult.reason === "invalid_nonce"
+          nonceCheck.reason === "invalid_nonce"
             ? 400
-            : nonceResult.reason === "nonce_capacity_exceeded"
+            : nonceCheck.reason === "nonce_capacity_exceeded"
               ? 429
               : 409;
         return this.fail(
           statusCode,
-          nonceResult.reason.toUpperCase(),
-          nonceResult.error ?? "Nonce rejected.",
+          nonceCheck.reason.toUpperCase(),
+          nonceCheck.error ?? "Nonce rejected.",
         );
       }
 
-      // Per-session rate limit
-      const sessionLimit = this.sessionRateLimiter.check(`sess:${sessionId}`);
+      const sessionQuotaKey = `sess:${sessionId}`;
+      const managerQuotaKey = `mgr:${record.grant.manager}`;
+
+      const sessionLimit = this.sessionRateLimiter.peek(sessionQuotaKey, commitNowMs);
       if (!sessionLimit.allowed) {
         return this.fail(
           429,
@@ -897,8 +1099,7 @@ export class DevnetSessionRelayer {
         );
       }
 
-      // Per-manager rate limit across all active sessions
-      const managerLimit = this.managerRateLimiter.check(`mgr:${record.grant.manager}`);
+      const managerLimit = this.managerRateLimiter.peek(managerQuotaKey, commitNowMs);
       if (!managerLimit.allowed) {
         return this.fail(
           429,
@@ -907,6 +1108,11 @@ export class DevnetSessionRelayer {
           managerLimit.retryAfterSec,
         );
       }
+
+      // All guards passed — commit nonce, both rate-limit buckets, and action counters atomically.
+      this.nonceTracker.consume(sessionId, input.nonce);
+      this.sessionRateLimiter.consume(sessionQuotaKey, commitNowMs);
+      this.managerRateLimiter.consume(managerQuotaKey, commitNowMs);
 
       record.actionsExecuted += 1;
       record.lastNonce = input.nonce;
@@ -1000,7 +1206,7 @@ export class DevnetSessionRelayer {
       }
     }
 
-    const existingTombstone = this.revocations.get(sessionId);
+    const existingTombstone = this.getRevocationTombstone(sessionId);
     const record = this.sessions.get(sessionId);
 
     if (!record && !existingTombstone) {
@@ -1076,7 +1282,7 @@ export class DevnetSessionRelayer {
 
     const nowSec = this.nowSec();
     const expired = isSessionExpired(record.grant, nowSec);
-    const revoked = record.grant.revoked || this.revocations.has(id);
+    const revoked = record.grant.revoked || this.isSessionRevokedTombstoned(id);
     const remainingTtlSeconds = revoked
       ? 0
       : getSessionRemainingTtlSeconds(record.grant, nowSec);
@@ -1127,6 +1333,7 @@ export class DevnetSessionRelayer {
   public reset(): void {
     this.sessions.clear();
     this.revocations.clear();
+    this.evictedRevocations.clear();
     this.sessionLocks.clear();
     this.nonceTracker.clear();
     this.sessionRateLimiter.clear();

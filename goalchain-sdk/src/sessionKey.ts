@@ -1350,6 +1350,18 @@ export function createActionEnvelope(input: CreateActionEnvelopeInput): SessionA
     );
   }
   const validBit = assertValidSingleActionBit(actionBit);
+  if (grant && typeof grant === 'object' && grant.revoked) {
+    throw new SessionKeyError(
+      'SESSION_REVOKED',
+      `Session ${grant.sessionId ?? '<unknown>'} has been revoked and cannot execute actions.`,
+    );
+  }
+  if (grant && typeof grant === 'object' && isSessionExpired(grant, issuedAt)) {
+    throw new SessionKeyError(
+      'SESSION_EXPIRED',
+      `Session ${grant.sessionId ?? '<unknown>'} has expired and cannot execute actions.`,
+    );
+  }
   if (!canExecuteAction(grant, validBit, issuedAt)) {
     throw new SessionKeyError(
       'ACTION_NOT_PERMITTED',
@@ -1518,8 +1530,90 @@ export class SessionNonceTracker {
     this.sessions = new Map();
   }
 
+  /**
+   * Non-mutating validation check for a session nonce.
+   * Performs the exact same format, monotonic, replay, and capacity checks as `consume()`
+   * without mutating tracker state or evicting LRU buckets, so callers can fail closed on
+   * downstream quota/rate-limit checks without burning valid nonces.
+   */
+  public peek(sessionId: string, nonce: SessionNonce): NonceConsumeResult {
+    const normalizedId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (normalizedId.length === 0) {
+      return {
+        accepted: false,
+        reason: 'invalid_nonce',
+        error: 'sessionId must be a non-empty string.',
+        highestNumericNonce: 0,
+        seenCount: 0,
+      };
+    }
+
+    const bucket = this.sessions.get(normalizedId);
+    let validNonce: SessionNonce;
+    try {
+      validNonce = validateNonceFormat(nonce);
+    } catch (err) {
+      return {
+        accepted: false,
+        reason: 'invalid_nonce',
+        error: err instanceof Error ? err.message : String(err),
+        highestNumericNonce: bucket?.highestNumericNonce ?? 0,
+        seenCount: bucket?.totalConsumed ?? 0,
+      };
+    }
+
+    const highest = bucket?.highestNumericNonce ?? 0;
+    const seenCount = bucket?.totalConsumed ?? 0;
+
+    if (typeof validNonce === 'number') {
+      if (validNonce <= highest) {
+        return {
+          accepted: false,
+          reason: validNonce === highest ? 'nonce_replay' : 'nonce_not_monotonic',
+          error: `Rejected non-monotonic or replayed numeric nonce ${validNonce} (last accepted: ${highest}).`,
+          highestNumericNonce: highest,
+          seenCount,
+        };
+      }
+      return {
+        accepted: true,
+        reason: 'accepted',
+        highestNumericNonce: highest,
+        seenCount,
+      };
+    }
+
+    if (bucket?.seenStringNonces.has(validNonce)) {
+      return {
+        accepted: false,
+        reason: 'nonce_replay',
+        error: `Rejected replayed nonce "${validNonce}".`,
+        highestNumericNonce: highest,
+        seenCount,
+      };
+    }
+
+    if (bucket && bucket.seenStringNonces.size >= this.maxStringNoncesPerSession) {
+      return {
+        accepted: false,
+        reason: 'nonce_capacity_exceeded',
+        error: `Session nonce capacity (${this.maxStringNoncesPerSession}) exceeded; rotate session.`,
+        highestNumericNonce: highest,
+        seenCount,
+      };
+    }
+
+    return {
+      accepted: true,
+      reason: 'accepted',
+      highestNumericNonce: highest,
+      seenCount,
+    };
+  }
+
   public consume(sessionId: string, nonce: SessionNonce): NonceConsumeResult {
-    if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+    const normalizedId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (normalizedId.length === 0) {
       return {
         accepted: false,
         reason: 'invalid_nonce',
@@ -1533,7 +1627,7 @@ export class SessionNonceTracker {
     try {
       validNonce = validateNonceFormat(nonce);
     } catch (err) {
-      const existing = this.sessions.get(sessionId);
+      const existing = this.sessions.get(normalizedId);
       return {
         accepted: false,
         reason: 'invalid_nonce',
@@ -1543,7 +1637,7 @@ export class SessionNonceTracker {
       };
     }
 
-    let bucket = this.sessions.get(sessionId);
+    let bucket = this.sessions.get(normalizedId);
     if (!bucket) {
       while (this.sessions.size >= this.maxSessions) {
         const oldestKey = this.sessions.keys().next().value;
@@ -1555,11 +1649,11 @@ export class SessionNonceTracker {
         seenStringNonces: new Set(),
         totalConsumed: 0,
       };
-      this.sessions.set(sessionId, bucket);
+      this.sessions.set(normalizedId, bucket);
     } else {
       // Refresh LRU position
-      this.sessions.delete(sessionId);
-      this.sessions.set(sessionId, bucket);
+      this.sessions.delete(normalizedId);
+      this.sessions.set(normalizedId, bucket);
     }
 
     if (typeof validNonce === 'number') {
@@ -1613,7 +1707,8 @@ export class SessionNonceTracker {
   }
 
   public getState(sessionId: string): { highestNumericNonce: number; seenCount: number } {
-    const bucket = this.sessions.get(sessionId);
+    const normalizedId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const bucket = normalizedId ? this.sessions.get(normalizedId) : undefined;
     return {
       highestNumericNonce: bucket?.highestNumericNonce ?? 0,
       seenCount: bucket?.totalConsumed ?? 0,
@@ -1621,7 +1716,10 @@ export class SessionNonceTracker {
   }
 
   public clearSession(sessionId: string): void {
-    this.sessions.delete(sessionId);
+    const normalizedId = typeof sessionId === 'string' ? sessionId.trim() : '';
+    if (normalizedId) {
+      this.sessions.delete(normalizedId);
+    }
   }
 
   public clear(): void {
