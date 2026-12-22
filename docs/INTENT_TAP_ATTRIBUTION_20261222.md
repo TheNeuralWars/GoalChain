@@ -115,3 +115,11 @@ python3 goalworld_site/tools/intent_deck.py rollup \
 - **`TestDefaultQueueAndCanonRejection` (`8` tests):** 12-card `FC-R01..FC-R12` strict pass, 16-case Canon v7.1 / brand / retailer / exact-date / spoiler / homoglyph rejection matrix, missing `Made with AI` craft note rejection, invalid `ref` & `target_url` rejection, duplicate `ref` & URL mismatch rejection, auto-append tracked URL when omitted, queue-level pricing drift rejection, and fail-closed `--strict` CLI check.
 - **`TestHtmlDeckXssAndSecurity` (`2` tests):** raw XSS payload escaping + forged `javascript:` intent URL neutralization + strict CSP / zero-storage check; full CLI strict HTML generation + `living_canon_compiler.py --strict --literary-surface` validation.
 - **`TestKitCsvAttributionRollupZeroPii` (`3` tests):** channel/page/hook aggregation with 16-secret zero-PII assertion (including poisoned email/XSS `fields[source]` rows) across API + CLI JSON/Markdown outputs, column alias + underscore slug support, and fail-closed exit code `2` on missing file or missing source column.
+
+---
+
+## 5. Peer-Review Hardening (`2026-12-22`)
+- **Status:** `REVIEW: approved`
+- **HTML/JSON escaping:** `_esc` and `safe_json_for_html` escape `<`, `>`, `&`, `\u2028`, and `\u2029`, preventing `</script>` breakout and JS line-separator injection.
+- **Symlink refusal:** `--out-html`, `--csv` (and `--out`) reject live and dangling symlinks via `_refuse_symlink` + `O_NOFOLLOW` (exit `2`).
+- **Formula neutralization & verification:** `sanitize_rollup_label` neutralizes leading `=`, `+`, `-`, `@` on untrusted `rollup` labels; `test_intent_deck.py` passes **`23/23` tests OK** and strict `build` passes (`12/12` cards, `/tmp/intent_deck_sample.html`).

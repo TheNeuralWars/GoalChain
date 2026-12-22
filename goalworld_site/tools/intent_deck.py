@@ -27,6 +27,7 @@ import argparse
 import csv
 import dataclasses
 import datetime
+import errno
 import html
 import json
 import os
@@ -627,8 +628,70 @@ def _append_variant_hits(
 
 
 def _esc(value: str) -> str:
-    """Strict HTML text & attribute escaping (quotes, &, <, >)."""
-    return html.escape(str(value), quote=True)
+    """Strict HTML text & attribute escaping (&, <, >, quotes, U+2028, U+2029)."""
+    return (
+        html.escape(str(value), quote=True)
+        .replace("\u2028", "&#x2028;")
+        .replace("\u2029", "&#x2029;")
+    )
+
+
+def safe_json_for_html(value: Any) -> str:
+    """Serialize JSON safe for embedding inside HTML / ``<script>`` contexts.
+
+    Escapes ``&``, ``<``, ``>``, ``\\u2028``, and ``\\u2029`` as JSON unicode
+    escapes so ``</script>`` breakout and JS line-separator injection cannot occur.
+    """
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _refuse_symlink(path: str, label: str) -> None:
+    """Refuse symlink paths (including dangling symlinks and trailing-slash forms)."""
+    if not path:
+        return
+    trimmed = path.rstrip(os.sep)
+    if os.altsep:
+        trimmed = trimmed.rstrip(os.altsep)
+    check_path = trimmed or path
+    if os.path.islink(path) or os.path.islink(check_path):
+        raise CliInputError(f"Refusing symlink path for {label}: {path}")
+
+
+def _open_text_nofollow(
+    path: str,
+    mode: str,
+    *,
+    label: str,
+    encoding: str = "utf-8",
+    newline: str | None = None,
+):
+    """Open a regular file for reading or writing while refusing symlinks (O_NOFOLLOW)."""
+    _refuse_symlink(path, label)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if mode == "r":
+        flags = os.O_RDONLY | nofollow
+    elif mode == "w":
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow
+    else:
+        raise ValueError(f"Unsupported mode: {mode!r}")
+    try:
+        fd = os.open(path, flags, 0o666)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise CliInputError(f"Refusing symlink path for {label}: {path}") from exc
+        raise
+    try:
+        return os.fdopen(fd, mode, encoding=encoding, newline=newline)
+    except Exception:
+        os.close(fd)
+        raise
 
 
 def render_approval_deck_html(
@@ -640,8 +703,8 @@ def render_approval_deck_html(
     """Render a zero-dependency, zero-cookie, zero-autopost local HTML Approval Deck.
 
     Security invariants:
-      - Every dynamic value passes through ``html.escape(..., quote=True)``.
-      - Zero dynamic values are interpolated into ``<script>`` code.
+      - Every dynamic value passes through ``_esc`` (escaping ``&``, ``<``, ``>``, quotes, ``U+2028``, ``U+2029``).
+      - Zero dynamic values are interpolated into ``<script>`` code (and ``safe_json_for_html`` escapes ``<``, ``>``, ``&``, ``\\u2028``, ``\\u2029`` for any embedded JSON).
       - Strict CSP ``default-src 'none'`` blocks all network fetches/beacons.
       - Clipboard copy reads strictly from escaped ``data-copy-text`` attributes.
     """
@@ -1100,6 +1163,24 @@ def render_approval_deck_html(
 # ---------------------------------------------------------------------------
 
 
+FORMULA_INJECTION_CHARS = ("=", "+", "-", "@")
+
+
+def sanitize_rollup_label(value: Any) -> str:
+    """Neutralize CSV/Markdown formula-injection leading chars and cell breakouts.
+
+    Prefixes any label whose first non-whitespace char is ``=``, ``+``, ``-``, or ``@``
+    with a leading apostrophe (``'``), collapses control/newline chars, and escapes
+    Markdown table/code delimiters. Idempotent on already-neutralized labels.
+    """
+    text = str(value if value is not None else "")
+    text = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", text).strip()
+    text = re.sub(r"(?<!\\)\|", r"\\|", text).replace("`", "'")
+    if text and text[0] in FORMULA_INJECTION_CHARS:
+        text = "'" + text
+    return text
+
+
 def parse_source_tag(raw_value: str | None) -> tuple[str, str, str, str, str]:
     """Parse a Kit ``fields[source]`` value strictly without retaining PII.
 
@@ -1114,8 +1195,8 @@ def parse_source_tag(raw_value: str | None) -> tuple[str, str, str, str, str]:
     if not val:
         return ("unattributed", "unknown", "organic", "unattributed", "unattributed")
 
-    # Never echo email addresses or values with whitespace/HTML/illegal characters
-    if "@" in val or EMAIL_LIKE_RE.search(val):
+    # Never echo formula-injection prefixes, email addresses, or illegal characters
+    if val[0] in FORMULA_INJECTION_CHARS or "@" in val or EMAIL_LIKE_RE.search(val):
         return ("invalid_or_redacted", "redacted", "redacted", "redacted", "redacted")
 
     if ":" in val:
@@ -1130,15 +1211,28 @@ def parse_source_tag(raw_value: str | None) -> tuple[str, str, str, str, str]:
             channel, hook_id = sep_match.group(1), sep_match.group(2)
         else:
             channel, hook_id = ref, "direct"
-        return ("attributed", page, channel, hook_id, f"{page}:{ref}")
+        return (
+            "attributed",
+            sanitize_rollup_label(page),
+            sanitize_rollup_label(channel),
+            sanitize_rollup_label(hook_id),
+            sanitize_rollup_label(f"{page}:{ref}"),
+        )
 
     m_default = DEFAULT_PAGE_SOURCE_RE.match(val)
     if m_default:
-        return ("unattributed", m_default.group(1), "organic", "default", val)
+        return (
+            "unattributed",
+            sanitize_rollup_label(m_default.group(1)),
+            "organic",
+            "default",
+            sanitize_rollup_label(val),
+        )
 
     if REF_RE.match(val):
         # Single clean legacy tag without page prefix
-        return ("unattributed", "unknown", "organic", val, val)
+        clean_val = sanitize_rollup_label(val)
+        return ("unattributed", "unknown", "organic", clean_val, clean_val)
 
     return ("invalid_or_redacted", "redacted", "redacted", "redacted", "redacted")
 
@@ -1147,13 +1241,15 @@ def rollup_kit_csv(csv_path: str) -> dict[str, Any]:
     """Compute a zero-PII attribution rollup from a Kit CSV export.
 
     Strictly inspects only allowlisted source / arc_interest columns and discards
-    every other column (emails, names, IPs, IDs) immediately on read.
+    every other column (emails, names, IPs, IDs) immediately on read. Refuses
+    symlink paths.
     """
+    _refuse_symlink(csv_path, "--csv")
     if not os.path.isfile(csv_path):
         raise CliInputError(f"Kit CSV file not found: {csv_path}")
 
     try:
-        with open(csv_path, "r", encoding="utf-8-sig", newline="") as fh:
+        with _open_text_nofollow(csv_path, "r", label="--csv", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh)
             if not reader.fieldnames:
                 raise CliInputError(f"Kit CSV has no header row: {csv_path}")
@@ -1227,7 +1323,7 @@ def rollup_kit_csv(csv_path: str) -> dict[str, Any]:
     return {
         "schema_version": "1.0.0",
         "pii_excluded": True,
-        "source_column_used": source_col,
+        "source_column_used": sanitize_rollup_label(source_col),
         "total_rows": total_rows,
         "attributed_rows": attributed_rows,
         "unattributed_rows": unattributed_rows,
@@ -1261,7 +1357,8 @@ def format_rollup_markdown(report: Mapping[str, Any]) -> str:
         "| --- | ---: | ---: |",
     ])
     for item in report["by_channel"]:
-        lines.append(f"| `{item['channel']}` | {item['count']} | {item['share_pct']:.2f}% |")
+        ch = sanitize_rollup_label(item["channel"])
+        lines.append(f"| `{ch}` | {item['count']} | {item['share_pct']:.2f}% |")
 
     lines.extend([
         "",
@@ -1271,7 +1368,8 @@ def format_rollup_markdown(report: Mapping[str, Any]) -> str:
         "| --- | ---: | ---: |",
     ])
     for item in report["by_page"]:
-        lines.append(f"| `{item['page']}` | {item['count']} | {item['share_pct']:.2f}% |")
+        pg = sanitize_rollup_label(item["page"])
+        lines.append(f"| `{pg}` | {item['count']} | {item['share_pct']:.2f}% |")
 
     lines.extend([
         "",
@@ -1281,8 +1379,12 @@ def format_rollup_markdown(report: Mapping[str, Any]) -> str:
         "| --- | --- | --- | --- | ---: | ---: |",
     ])
     for item in report["by_hook"]:
+        src_tag = sanitize_rollup_label(item["source_tag"])
+        pg = sanitize_rollup_label(item["page"])
+        ch = sanitize_rollup_label(item["channel"])
+        hk = sanitize_rollup_label(item["hook_id"])
         lines.append(
-            f"| `{item['source_tag']}` | `{item['page']}` | `{item['channel']}` | `{item['hook_id']}` | {item['count']} | {item['share_pct']:.2f}% |"
+            f"| `{src_tag}` | `{pg}` | `{ch}` | `{hk}` | {item['count']} | {item['share_pct']:.2f}% |"
         )
     lines.append("")
     return "\n".join(lines)
@@ -1294,6 +1396,9 @@ def format_rollup_markdown(report: Mapping[str, Any]) -> str:
 
 
 def _cmd_build(args: argparse.Namespace) -> int:
+    if args.out_html:
+        _refuse_symlink(args.out_html, "--out-html")
+
     try:
         queue_obj, _, _ = lcc._require_json_file(args.queue, "intent queue")
     except lcc.InputError as exc:
@@ -1316,7 +1421,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
         try:
-            with open(args.out_html, "w", encoding="utf-8") as fh:
+            with _open_text_nofollow(args.out_html, "w", label="--out-html", encoding="utf-8") as fh:
                 fh.write(html_doc)
         except OSError as exc:
             raise CliInputError(f"Unable to write HTML deck ({args.out_html}): {exc}") from exc
@@ -1361,11 +1466,12 @@ def _cmd_rollup(args: argparse.Namespace) -> int:
         rendered = format_rollup_markdown(report) + "\n```json\n" + json.dumps(report, indent=2, ensure_ascii=False) + "\n```\n"
 
     if args.out:
+        _refuse_symlink(args.out, "--out")
         out_dir = os.path.dirname(os.path.abspath(args.out))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
         try:
-            with open(args.out, "w", encoding="utf-8") as fh:
+            with _open_text_nofollow(args.out, "w", label="--out", encoding="utf-8") as fh:
                 fh.write(rendered)
         except OSError as exc:
             raise CliInputError(f"Unable to write rollup output ({args.out}): {exc}") from exc

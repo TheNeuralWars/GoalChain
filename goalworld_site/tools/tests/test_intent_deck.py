@@ -497,6 +497,79 @@ class TestHtmlDeckXssAndSecurity(unittest.TestCase):
                 f"Generated HTML deck failed living_canon_compiler:\n{canon_check.stdout}\n{canon_check.stderr}",
             )
 
+    def test_html_and_json_escape_script_breakout_and_line_separators(self):
+        payload = "</script><script>alert(1)</script>&\u2028\u2029"
+        card = ideck.CompiledCard(
+            id="CARD-ESC",
+            reel_id="FC-R01",
+            reel_title=payload,
+            visual_asset=True,
+            craft_note=f"Made with AI {payload}",
+            channel="x",
+            pillar="Hook",
+            surface="reader",
+            target_url="https://goalworld.fun/reader",
+            ref="x-h01",
+            tracked_url="https://goalworld.fun/reader?ref=x-h01",
+            source_tag="reader:x-h01",
+            x_post_composed=payload,
+            x_weighted_len=len(payload),
+            x_intent_url=f"https://x.com/intent/tweet?text={payload}",
+            meta_threads_copy=payload,
+            cta_label="Read",
+        )
+        html_out = ideck.render_approval_deck_html(
+            [card],
+            {"book_title": payload, "campaign": "fc-v71-2027"},
+        )
+        self.assertEqual(1, html_out.lower().count("</script>"))
+        self.assertNotIn("\u2028", html_out)
+        self.assertNotIn("\u2029", html_out)
+        self.assertIn("&lt;/script&gt;", html_out)
+        self.assertIn("&#x2028;", html_out)
+        self.assertIn("&#x2029;", html_out)
+
+        safe_json = ideck.safe_json_for_html({"v": payload})
+        for forbidden in ("<", ">", "&", "\u2028", "\u2029", "</script>"):
+            self.assertNotIn(forbidden, safe_json)
+        self.assertEqual({"v": payload}, json.loads(safe_json))
+
+    def test_refuses_symlink_paths_for_out_html_and_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_html = os.path.join(tmp, "target.html")
+            with open(target_html, "w", encoding="utf-8") as fh:
+                fh.write("DO_NOT_OVERWRITE")
+            link_html = os.path.join(tmp, "deck_link.html")
+            os.symlink(target_html, link_html)
+            dangling_html = os.path.join(tmp, "dangling_deck.html")
+            os.symlink(os.path.join(tmp, "nonexistent.html"), dangling_html)
+
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                rc_live = ideck.main(["build", "--strict", "--out-html", link_html])
+                rc_dangling = ideck.main(["build", "--strict", "--out-html", dangling_html])
+            self.assertEqual(2, rc_live)
+            self.assertEqual(2, rc_dangling)
+            self.assertIn("symlink", err_buf.getvalue().lower())
+            with open(target_html, "r", encoding="utf-8") as fh:
+                self.assertEqual("DO_NOT_OVERWRITE", fh.read())
+
+            real_csv = os.path.join(tmp, "real.csv")
+            with open(real_csv, "w", encoding="utf-8", newline="") as fh:
+                fh.write("fields[source]\nreader:x-h01\n")
+            link_csv = os.path.join(tmp, "link.csv")
+            os.symlink(real_csv, link_csv)
+            dangling_csv = os.path.join(tmp, "dangling.csv")
+            os.symlink(os.path.join(tmp, "missing.csv"), dangling_csv)
+
+            err_csv = io.StringIO()
+            with contextlib.redirect_stderr(err_csv):
+                rc_csv_live = ideck.main(["rollup", "--csv", link_csv])
+                rc_csv_dangling = ideck.main(["rollup", "--csv", dangling_csv])
+            self.assertEqual(2, rc_csv_live)
+            self.assertEqual(2, rc_csv_dangling)
+            self.assertIn("symlink", err_csv.getvalue().lower())
+
 
 class TestKitCsvAttributionRollupZeroPii(unittest.TestCase):
     def _write_sample_csv(self, path: str) -> None:
@@ -669,6 +742,52 @@ class TestKitCsvAttributionRollupZeroPii(unittest.TestCase):
                 fh.write("email_address,first_name\nalice@example.com,Alice\n")
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(2, ideck.main(["rollup", "--csv", no_source_csv]))
+
+    def test_rollup_neutralizes_formula_injection_source_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "formula.csv")
+            with open(csv_path, "w", encoding="utf-8", newline="") as fh:
+                writer = csv.writer(fh)
+                writer.writerow(["fields[source]"])
+                writer.writerow(["=CMD|' /C calc'!A0"])
+                writer.writerow(["+1+1"])
+                writer.writerow(["-2+3"])
+                writer.writerow(["@SUM(A1:A2)"])
+                writer.writerow(["reader:x--cmd"])
+            report = ideck.rollup_kit_csv(csv_path)
+            self.assertEqual(4, report["invalid_or_redacted_rows"])
+            self.assertEqual(1, report["attributed_rows"])
+            hooks = {h["source_tag"]: h["hook_id"] for h in report["by_hook"]}
+            self.assertEqual("'-cmd", hooks["reader:x--cmd"])
+
+            md_direct = ideck.format_rollup_markdown(
+                {
+                    "total_rows": 4,
+                    "attributed_rows": 4,
+                    "unattributed_rows": 0,
+                    "invalid_or_redacted_rows": 0,
+                    "arc_interest_yes": None,
+                    "by_channel": [
+                        {"channel": "=SUM(1,2)", "count": 2, "share_pct": 50.0},
+                        {"channel": "\t+1+1", "count": 2, "share_pct": 50.0},
+                    ],
+                    "by_page": [{"page": "-2+3", "count": 4, "share_pct": 100.0}],
+                    "by_hook": [
+                        {
+                            "source_tag": "@IMPORT(x)",
+                            "page": "-2+3",
+                            "channel": "=SUM(1,2)",
+                            "hook_id": "+evil|cell",
+                            "count": 4,
+                            "share_pct": 100.0,
+                        }
+                    ],
+                }
+            )
+            self.assertIn("| `'=SUM(1,2)` |", md_direct)
+            self.assertIn("| `'+1+1` |", md_direct)
+            self.assertIn("| `'-2+3` |", md_direct)
+            self.assertIn("| `'@IMPORT(x)` | `'-2+3` | `'=SUM(1,2)` | `'+evil\\|cell` |", md_direct)
 
 
 if __name__ == "__main__":
