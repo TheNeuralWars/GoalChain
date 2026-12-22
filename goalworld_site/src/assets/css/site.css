@@ -3287,3 +3287,30 @@ a.lang-pill:hover {
   background: var(--green);
   color: #0a0b0e;
 }
+
+/* Quote-Card Studio EN | ES preset language toggle & 4-card ES grid */
+.quote-studio-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+.quote-lang-btn {
+  min-width: 2.8rem;
+  font-family: var(--mono);
+  letter-spacing: 0.08em;
+}
+.quote-grid-es {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 900px) {
+  .quote-grid-es {
+    grid-template-columns: 1fr;
+  }
+}
+.quote-studio-footer {
+  margin: 0.85rem 0 0;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+}

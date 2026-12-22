@@ -14,10 +14,16 @@ from html.parser import HTMLParser
 
 TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE_DIR = os.path.dirname(TOOLS_DIR)
+REPO_ROOT = os.path.dirname(SITE_DIR)
 SRC_DIR = os.path.join(SITE_DIR, "src")
 DIST_DIR = os.path.join(SITE_DIR, "dist")
+EDITORIAL_DIR = os.path.join(REPO_ROOT, "scripts", "editorial_suite")
+ES_GLOSSARY_PATH = os.path.join(REPO_ROOT, "canon", "v7.1", "es_glossary_v7_1.json")
 
-sys.path.insert(0, TOOLS_DIR)
+for _p in (TOOLS_DIR, EDITORIAL_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+import bilingual_parity as bp
 import check_banned_strings as cbs
 
 LITERARY_PAGES = ("book.html", "reader.html", "dossier.html", "press.html")
@@ -1090,6 +1096,289 @@ function runScenario(opts) {
         )
         self.assertEqual(0, proc.returncode, f"Node runtime behavior test failed:\n{proc.stdout}\n{proc.stderr}")
         self.assertIn("RUNTIME_BEHAVIOR_OK", proc.stdout)
+
+    def test_spanish_quote_card_studio_presets_and_en_es_toggle_in_dist(self):
+        """Verify built dist/reader.html & dist/assets/js/reader-ui.js include 4 Spanish
+        Código Fracturado presets and an accessible EN | ES toggle defaulting to EN."""
+        rdoc = self.docs["reader.html"]
+        reader_html = self.pages["reader.html"]
+
+        toggle_btns = [b for b in rdoc.buttons if "data-quote-lang-switch" in b]
+        self.assertEqual(2, len(toggle_btns), "dist/reader.html must expose EN and ES preset toggle buttons")
+        by_lang = {b["data-quote-lang-switch"]: b for b in toggle_btns}
+        self.assertEqual({"en", "es"}, set(by_lang.keys()))
+        self.assertEqual("true", by_lang["en"].get("aria-pressed"), "EN preset must be active by default")
+        self.assertEqual("false", by_lang["es"].get("aria-pressed"), "ES preset must start inactive by default")
+        self.assertEqual("quote-panel-en", by_lang["en"].get("aria-controls"))
+        self.assertEqual("quote-panel-es", by_lang["es"].get("aria-controls"))
+        self.assertIn("quote-panel-en", rdoc.ids)
+        self.assertIn("quote-panel-es", rdoc.ids)
+        self.assertIn('data-quote-preset-panel="en"', reader_html)
+        self.assertIn('data-quote-preset-panel="es" lang="es" hidden', reader_html)
+        self.assertEqual(4, reader_html.count('data-quote-card data-quote-preset="es"'))
+
+        with open(os.path.join(DIST_DIR, "assets", "js", "reader-ui.js"), encoding="utf-8") as jf:
+            rjs = jf.read()
+        self.assertIn("GWQuoteCardPullQuotes", rjs)
+        self.assertIn("data-quote-lang-switch", rjs)
+        self.assertIn("goalworld.fun/es/book", rjs)
+        self.assertIn("es-neo-citania-2148", rjs)
+        self.assertIn("es-158-hoja", rjs)
+        self.assertIn("es-kora-vega-pareja", rjs)
+        self.assertIn("es-432-528-negativa", rjs)
+
+    def test_spanish_quote_card_presets_pass_bilingual_parity_canon_v7_1(self):
+        """Verify all 4 Spanish Quote-Card Studio presets pass bilingual_parity.py ES Canon v7.1
+        checks (Kora = pareja, 158.ª hoja, Neo-Citania 2148, 432 Hz -> 528 Hz, zero leaks)."""
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        dump_script = r"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const code = fs.readFileSync(process.argv[1], "utf8");
+const sandbox = {
+  window: { matchMedia: () => ({ matches: false }), addEventListener() {} },
+  document: {
+    body: { appendChild() {} },
+    documentElement: { lang: "en" },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    addEventListener() {},
+  },
+  navigator: {},
+};
+sandbox.window.window = sandbox.window;
+vm.runInNewContext(code, sandbox);
+console.log(JSON.stringify({
+  esPreset: sandbox.window.GWQuoteCardPresets.es,
+  esQuotes: sandbox.window.GWQuoteCardPullQuotes.es,
+}));
+"""
+        proc = subprocess.run(["node", "-e", dump_script, js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Failed to load reader-ui.js presets:\n{proc.stderr}")
+        payload = json.loads(proc.stdout)
+        es_preset = payload["esPreset"]
+        es_quotes = payload["esQuotes"]
+
+        self.assertEqual(4, len(es_quotes), "Expected exactly 4 Canon v7.1 Spanish pull-quote presets")
+        self.assertEqual("goalworld.fun/es/book", es_preset["watermark"])
+        self.assertEqual("Código Fracturado · Nico Pez · 2027", es_preset["titleLine"])
+        for q in es_quotes:
+            self.assertEqual("es", q["preset"])
+            self.assertEqual("goalworld.fun/es/book", q["watermark"])
+            self.assertIn("2027", q["copy"])
+
+        # Combined ES text from JS presets + built dist/reader.html ES panel
+        es_panel_match = re.search(
+            r'<div[^>]*id="quote-panel-es"[^>]*>([\s\S]*?)</div>\s*<p class="quote-studio-footer',
+            self.pages["reader.html"],
+        )
+        self.assertIsNotNone(es_panel_match, "Could not locate #quote-panel-es in dist/reader.html")
+        panel_text = cbs.visible_text(es_panel_match.group(1))
+        js_combined = "\n".join(
+            [es_preset["kicker"], es_preset["titleLine"], es_preset["metaLine"], es_preset["studioFooter"]]
+            + [f"{q['quote']} {q['cite']} {q['copy']}" for q in es_quotes]
+        )
+
+        # Verify all 4 required Canon v7.1 motifs exist in both JS presets and built HTML panel
+        for text_blob in (js_combined, panel_text):
+            self.assertIn("Neo-Citania", text_blob)
+            self.assertIn("2148", text_blob)
+            self.assertIn("158.ª hoja", text_blob)
+            self.assertRegex(text_blob, r"Kora\s+Vega[^.\n]{0,120}\bpareja\s+de\s+Mileo\s+Chen\b")
+            self.assertIn("432 Hz", text_blob)
+            self.assertIn("528 Hz", text_blob)
+            self.assertIn("Protocolo 23-R", text_blob)
+            self.assertIn("Espiral de la Serpiente", text_blob)
+
+        # Run bilingual_parity.py ES Canon v7.1 guards (forbidden rules, glossary drifts, neutral register)
+        glossary = bp.load_glossary(ES_GLOSSARY_PATH)
+        for label, blob in (("reader-ui.js:es-presets", js_combined), ("reader.html:#quote-panel-es", panel_text)):
+            self.assertEqual([], [f.to_dict() for f in bp._check_forbidden_es_rules(label, blob, glossary)])
+            _, _, g_hits = bp._check_glossary_compliance(label, "", blob, glossary)
+            self.assertEqual([], [f.to_dict() for f in g_hits])
+            self.assertEqual(
+                [],
+                [f.to_dict() for f in bp._check_register_consistency(label, blob, glossary, target_register="neutral")],
+            )
+            for pat in BRAND_FORBIDDEN_PATTERNS + STORE_FORBIDDEN_PATTERNS + EXACT_DATE_FORBIDDEN_PATTERNS:
+                self.assertNotRegex(blob, re.compile(pat, re.IGNORECASE), f"{label} leaked forbidden pattern {pat}")
+
+    def test_quote_card_studio_en_es_toggle_and_canvas_export_no_en_regression(self):
+        """Verify EN | ES toggle switches preset panels, aria-pressed, and PNG card footer
+        cleanly in Node while preserving EN default export behavior with zero regressions."""
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        harness = r"""
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const code = fs.readFileSync(process.argv[1], "utf8");
+
+const drawnByRun = [];
+const downloads = [];
+const dims = [];
+
+class FakeEl {
+  constructor(tag, attrs = {}, text = "") {
+    this.tagName = tag.toUpperCase();
+    this.attrs = { ...attrs };
+    this.children = [];
+    this.parentNode = null;
+    this._text = text;
+    this.listeners = {};
+    this.style = {};
+    this.classList = { add() {}, remove() {} };
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
+  set textContent(v) { this.children = []; this._text = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel.startsWith("[") && sel.endsWith("]") && cur.hasAttribute(sel.slice(1, -1))) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  click() {
+    if (this.tagName === "A") downloads.push(this.getAttribute("download"));
+    (this.listeners.click || []).forEach((fn) => fn({ preventDefault() {} }));
+  }
+  getContext() {
+    dims.push([this.width, this.height]);
+    const texts = [];
+    drawnByRun.push(texts);
+    return {
+      createRadialGradient: () => ({ addColorStop() {} }),
+      createLinearGradient: () => ({ addColorStop() {} }),
+      fillRect() {}, strokeRect() {},
+      measureText: (t) => ({ width: String(t).length * 20 }),
+      fillText: (t) => texts.push(String(t)),
+    };
+  }
+  toBlob(cb) { cb({ size: 2048, type: "image/png" }); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (n) => {
+      if (parts.some((p) => (p.startsWith("[") && p.endsWith("]") ? n.hasAttribute(p.slice(1, -1)) : n.tagName.toLowerCase() === p))) out.push(n);
+      n.children.forEach(walk);
+    };
+    this.children.forEach(walk);
+    return out;
+  }
+}
+
+const body = new FakeEl("body");
+const studio = new FakeEl("div", { "data-quote-studio": "", "data-active-quote-lang": "en" });
+const toggle = new FakeEl("div", { "data-quote-lang-toggle": "" });
+const btnEn = new FakeEl("button", { type: "button", "data-quote-lang-switch": "en", "aria-pressed": "true" }, "EN");
+const btnEs = new FakeEl("button", { type: "button", "data-quote-lang-switch": "es", "aria-pressed": "false" }, "ES");
+toggle.appendChild(btnEn);
+toggle.appendChild(btnEs);
+studio.appendChild(toggle);
+
+const heading = new FakeEl("h2", { "data-quote-studio-heading": "" }, "Pull-quotes from Chapter 1");
+const footer = new FakeEl("p", { "data-quote-studio-footer": "" }, "PNG card footer: Fractured Code · Nico Pez · 2027 · goalworld.fun/reader");
+studio.appendChild(heading);
+
+const panelEn = new FakeEl("div", { id: "quote-panel-en", "data-quote-preset-panel": "en" });
+const cardEn = new FakeEl("div", { "data-quote-card": "", "data-quote-preset": "en" });
+cardEn.appendChild(new FakeEl("blockquote", {}, "“The taste of copper was bright, jagged, and entirely his.”"));
+const footEn = new FakeEl("div", { class: "quote-card-foot" });
+footEn.appendChild(new FakeEl("cite", {}, "1: Threshold · Ch. 1"));
+const exportEn = new FakeEl("button", { type: "button", "data-quote-card-export": "" });
+exportEn.appendChild(new FakeEl("span", { "data-export-label": "" }, "Save image card"));
+footEn.appendChild(exportEn);
+cardEn.appendChild(footEn);
+panelEn.appendChild(cardEn);
+
+const panelEs = new FakeEl("div", { id: "quote-panel-es", "data-quote-preset-panel": "es", lang: "es", hidden: "" });
+const cardEs = new FakeEl("div", { "data-quote-card": "", "data-quote-preset": "es", lang: "es" });
+cardEs.appendChild(new FakeEl("blockquote", {}, "«No lo haré. Ante la onda sedante de 432 Hz del Protocolo 23-R, el duelo fue el recibo del amor y la Espiral de la Serpiente despertó a 528 Hz.»"));
+const footEs = new FakeEl("div", { class: "quote-card-foot" });
+footEs.appendChild(new FakeEl("cite", {}, "432 Hz → 528 Hz · Negativa de Mileo Chen"));
+const exportEs = new FakeEl("button", { type: "button", "data-quote-card-export": "" });
+exportEs.appendChild(new FakeEl("span", { "data-export-label": "" }, "Guardar tarjeta PNG"));
+footEs.appendChild(exportEs);
+cardEs.appendChild(footEs);
+panelEs.appendChild(cardEs);
+
+studio.appendChild(panelEn);
+studio.appendChild(panelEs);
+studio.appendChild(footer);
+body.appendChild(studio);
+
+const document = {
+  body,
+  documentElement: { clientHeight: 800, lang: "en" },
+  createElement: (t) => new FakeEl(t),
+  querySelector: (s) => body.querySelector(s),
+  querySelectorAll: (s) => body.querySelectorAll(s),
+  getElementById: () => null,
+  addEventListener() {},
+};
+const window = {
+  matchMedia: () => ({ matches: false }),
+  requestAnimationFrame: (cb) => { cb(); return 1; },
+  cancelAnimationFrame() {},
+  setTimeout: () => 1,
+  clearTimeout() {},
+  addEventListener() {},
+};
+const URL = { createObjectURL: () => "blob:mock", revokeObjectURL() {} };
+
+new Function("window", "document", "navigator", "URL", code)(window, document, {}, URL);
+
+// 1. EN default preserved with zero regressions
+assert.equal(btnEn.getAttribute("aria-pressed"), "true");
+assert.equal(btnEs.getAttribute("aria-pressed"), "false");
+assert.equal(panelEn.hasAttribute("hidden"), false);
+assert.equal(panelEs.hasAttribute("hidden"), true);
+assert.match(footer.textContent, /goalworld\.fun\/reader/);
+
+exportEn.click();
+assert.deepEqual(dims[0], [1080, 1350]);
+assert.match(downloads[0], /^fractured-code-.*\.png$/);
+assert.ok(drawnByRun[0].some((t) => t.includes("Fractured Code · Nico Pez · 2027")));
+assert.ok(drawnByRun[0].some((t) => t.includes("goalworld.fun/reader")));
+
+// 2. Switch to ES: aria-pressed flips, ES panel shown, footer & PNG export switch to Código Fracturado
+btnEs.click();
+assert.equal(btnEn.getAttribute("aria-pressed"), "false");
+assert.equal(btnEs.getAttribute("aria-pressed"), "true");
+assert.equal(panelEn.hasAttribute("hidden"), true);
+assert.equal(panelEs.hasAttribute("hidden"), false);
+assert.equal(footer.getAttribute("lang"), "es");
+assert.match(footer.textContent, /Código Fracturado · Nico Pez · 2027 · goalworld\.fun\/es\/book/);
+
+exportEs.click();
+assert.deepEqual(dims[1], [1080, 1350]);
+assert.match(downloads[1], /^codigo-fracturado-.*\.png$/);
+assert.ok(drawnByRun[1].some((t) => t.includes("LAS GUERRAS NEURONALES")));
+assert.ok(drawnByRun[1].some((t) => t.includes("Código Fracturado · Nico Pez · 2027")));
+assert.ok(drawnByRun[1].some((t) => t.includes("goalworld.fun/es/book")));
+
+// 3. Switch back to EN cleanly restores EN panel and footer
+btnEn.click();
+assert.equal(btnEn.getAttribute("aria-pressed"), "true");
+assert.equal(btnEs.getAttribute("aria-pressed"), "false");
+assert.equal(panelEn.hasAttribute("hidden"), false);
+assert.equal(panelEs.hasAttribute("hidden"), true);
+assert.equal(footer.getAttribute("lang"), null);
+assert.match(footer.textContent, /goalworld\.fun\/reader/);
+
+console.log("BILINGUAL_TOGGLE_OK");
+"""
+        proc = subprocess.run(["node", "-e", harness, js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Bilingual Quote-Card Studio toggle test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("BILINGUAL_TOGGLE_OK", proc.stdout)
 
 
 if __name__ == "__main__":

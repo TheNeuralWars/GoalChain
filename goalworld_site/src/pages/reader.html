@@ -143,16 +143,22 @@
       </div>
     </article>
 
-    <div class="quote-deck" id="quotes">
+    <div class="quote-deck" id="quotes" data-quote-studio data-active-quote-lang="en">
       <div class="quote-deck-head">
         <div>
-          <p class="kicker" style="margin-bottom:0.35rem">Shareable lines &middot; Zero trackers</p>
-          <h2 style="font-size:clamp(1.4rem,3vw,1.9rem);margin:0">Pull-quotes from Chapter 1</h2>
+          <p class="kicker" style="margin-bottom:0.35rem" data-quote-studio-kicker>Shareable lines &middot; Zero trackers</p>
+          <h2 style="font-size:clamp(1.4rem,3vw,1.9rem);margin:0" data-quote-studio-heading>Pull-quotes from Chapter 1</h2>
+          <p class="small muted" style="margin:0.35rem 0 0" data-quote-studio-sub>One-click plain-text copy or local 1080&times;1350 PNG quote card &mdash; zero servers or trackers.</p>
         </div>
-        <p class="small muted" style="margin:0">One-click plain-text copy or local 1080&times;1350 PNG quote card &mdash; zero servers or trackers.</p>
+        <div class="quote-studio-toggle" role="group" aria-label="Quote-Card Studio preset language" data-quote-lang-toggle>
+          <span class="reader-tool-label">Presets</span>
+          <button type="button" class="reader-btn quote-lang-btn" data-quote-lang-switch="en" aria-pressed="true" aria-controls="quote-panel-en" aria-label="English presets (Fractured Code)">EN</button>
+          <button type="button" class="reader-btn quote-lang-btn" data-quote-lang-switch="es" aria-pressed="false" aria-controls="quote-panel-es" lang="es" aria-label="Citas en espa&ntilde;ol (C&oacute;digo Fracturado)">ES</button>
+        </div>
       </div>
-      <div class="quote-grid">
-        <div class="quote-card" data-quote-card>
+
+      <div class="quote-grid" id="quote-panel-en" data-quote-preset-panel="en">
+        <div class="quote-card" data-quote-card data-quote-preset="en" data-quote-id="en-grief-receipt">
           <blockquote>&ldquo;Grief wasn&rsquo;t a system error. Grief was the receipt for love&mdash;and a world that deleted the receipt had bankrupted its own soul.&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>Mileo Chen &middot; Ch. 1</cite>
@@ -167,7 +173,7 @@
           </div>
         </div>
 
-        <div class="quote-card" data-quote-card>
+        <div class="quote-card" data-quote-card data-quote-preset="en" data-quote-id="en-copper-taste">
           <blockquote>&ldquo;The taste of copper was bright, jagged, and entirely his.&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>1: Threshold &middot; Ch. 1</cite>
@@ -182,7 +188,7 @@
           </div>
         </div>
 
-        <div class="quote-card" data-quote-card>
+        <div class="quote-card" data-quote-card data-quote-preset="en" data-quote-id="en-emma-lockhart">
           <blockquote>&ldquo;If you cut her out of my head, where does she go? Who keeps her if I don&rsquo;t?&rdquo;</blockquote>
           <div class="quote-card-foot">
             <cite>Emma Lockhart &middot; Ch. 1</cite>
@@ -197,6 +203,70 @@
           </div>
         </div>
       </div>
+
+      <div class="quote-grid quote-grid-es" id="quote-panel-es" data-quote-preset-panel="es" lang="es" hidden>
+        <div class="quote-card" data-quote-card data-quote-preset="es" data-quote-id="es-neo-citania-2148" lang="es">
+          <blockquote>&laquo;En Neo-Citania, a&ntilde;o 2148, la lluvia ca&iacute;a en surcos de siete mil&iacute;metros y ocho millones de mentes ard&iacute;an sin parpadeo bajo El V&iacute;nculo.&raquo;</blockquote>
+          <div class="quote-card-foot">
+            <cite>Neo-Citania, 2148 &middot; C&oacute;digo Fracturado</cite>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&laquo;En Neo-Citania, a&ntilde;o 2148, la lluvia ca&iacute;a en surcos de siete mil&iacute;metros y ocho millones de mentes ard&iacute;an sin parpadeo bajo El V&iacute;nculo.&raquo; &mdash; Nico Pez, C&oacute;digo Fracturado (Las Guerras Neuronales, Libro 1 &middot; 2027)">
+                <span data-copy-label>Copiar cita</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Guardar tarjeta de cita (1080x1350 PNG)">
+                <span data-export-label>Guardar tarjeta PNG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="quote-card" data-quote-card data-quote-preset="es" data-quote-id="es-158-hoja" lang="es">
+          <blockquote>&laquo;Cada roble de la plaza sosten&iacute;a exactamente ciento cincuenta y siete hojas, hasta que una imposible 158.&#170; hoja de cobre quebr&oacute; el algoritmo.&raquo;</blockquote>
+          <div class="quote-card-foot">
+            <cite>La 158.&#170; hoja &middot; Cap. 1: Umbral</cite>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&laquo;Cada roble de la plaza sosten&iacute;a exactamente ciento cincuenta y siete hojas, hasta que una imposible 158.&#170; hoja de cobre quebr&oacute; el algoritmo.&raquo; &mdash; Nico Pez, C&oacute;digo Fracturado (Las Guerras Neuronales, Libro 1 &middot; 2027)">
+                <span data-copy-label>Copiar cita</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Guardar tarjeta de cita (1080x1350 PNG)">
+                <span data-export-label>Guardar tarjeta PNG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="quote-card" data-quote-card data-quote-preset="es" data-quote-id="es-kora-vega-pareja" lang="es">
+          <blockquote>&laquo;En la penumbra del T&uacute;nel Seis, Kora Vega &mdash;operativa sin v&iacute;nculo de Los Fracturados y pareja de Mileo Chen&mdash; lo arranc&oacute; de la red hacia el despertar.&raquo;</blockquote>
+          <div class="quote-card-foot">
+            <cite>Kora Vega y Mileo Chen &middot; C&oacute;digo Fracturado</cite>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&laquo;En la penumbra del T&uacute;nel Seis, Kora Vega &mdash;operativa sin v&iacute;nculo de Los Fracturados y pareja de Mileo Chen&mdash; lo arranc&oacute; de la red hacia el despertar.&raquo; &mdash; Nico Pez, C&oacute;digo Fracturado (Las Guerras Neuronales, Libro 1 &middot; 2027)">
+                <span data-copy-label>Copiar cita</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Guardar tarjeta de cita (1080x1350 PNG)">
+                <span data-export-label>Guardar tarjeta PNG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="quote-card" data-quote-card data-quote-preset="es" data-quote-id="es-432-528-negativa" lang="es">
+          <blockquote>&laquo;No lo har&eacute;. Ante la onda sedante de 432 Hz del Protocolo 23-R, el duelo fue el recibo del amor y la Espiral de la Serpiente despert&oacute; a 528 Hz.&raquo;</blockquote>
+          <div class="quote-card-foot">
+            <cite>432 Hz &rarr; 528 Hz &middot; Negativa de Mileo Chen</cite>
+            <div class="quote-card-actions">
+              <button type="button" class="copy-btn" data-copy-quote="&laquo;No lo har&eacute;. Ante la onda sedante de 432 Hz del Protocolo 23-R, el duelo fue el recibo del amor y la Espiral de la Serpiente despert&oacute; a 528 Hz.&raquo; &mdash; Nico Pez, C&oacute;digo Fracturado (Las Guerras Neuronales, Libro 1 &middot; 2027)">
+                <span data-copy-label>Copiar cita</span>
+              </button>
+              <button type="button" class="copy-btn quote-export-btn" data-quote-card-export aria-label="Guardar tarjeta de cita (1080x1350 PNG)">
+                <span data-export-label>Guardar tarjeta PNG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="quote-studio-footer small muted" data-quote-studio-footer>PNG card footer: Fractured Code &middot; Nico Pez &middot; 2027 &middot; goalworld.fun/reader</p>
     </div>
 
     <div class="post-sample-cta" id="post-sample">

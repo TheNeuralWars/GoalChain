@@ -94,7 +94,9 @@
   ) {
     getToastEl();
   }
-  if (document.querySelector("[data-dossier-tabs], [data-lore-drawer], [data-reader-ambient]")) {
+  if (
+    document.querySelector("[data-dossier-tabs], [data-lore-drawer], [data-reader-ambient], [data-quote-lang-toggle]")
+  ) {
     getSrAnnouncer();
   }
 
@@ -874,6 +876,76 @@
   }
 
   // ---- 6. Zero-Server HTML5 Canvas Quote-Card Studio (1080x1350 Dark-Obsidian PNG) ----
+  var QUOTE_CARD_PULL_QUOTES = {
+    en: [
+      {
+        id: "en-grief-receipt",
+        topic: "432 Hz \u2192 528 Hz Refusal",
+        quote: "\u201CGrief wasn\u2019t a system error. Grief was the receipt for love\u2014and a world that deleted the receipt had bankrupted its own soul.\u201D",
+        cite: "Mileo Chen \u00b7 Ch. 1",
+        copy: "\u201CGrief wasn't a system error. Grief was the receipt for love\u2014and a world that deleted the receipt had bankrupted its own soul.\u201D \u2014 Nico Pez, Fractured Code (The Neural Wars, Book 1)",
+        preset: "en",
+        watermark: "goalworld.fun/reader"
+      },
+      {
+        id: "en-copper-taste",
+        topic: "1: Threshold",
+        quote: "\u201CThe taste of copper was bright, jagged, and entirely his.\u201D",
+        cite: "1: Threshold \u00b7 Ch. 1",
+        copy: "\u201CThe taste of copper was bright, jagged, and entirely his.\u201D \u2014 Nico Pez, Fractured Code (The Neural Wars, Book 1)",
+        preset: "en",
+        watermark: "goalworld.fun/reader"
+      },
+      {
+        id: "en-emma-lockhart",
+        topic: "Emma Lockhart",
+        quote: "\u201CIf you cut her out of my head, where does she go? Who keeps her if I don\u2019t?\u201D",
+        cite: "Emma Lockhart \u00b7 Ch. 1",
+        copy: "\u201CIf you cut her out of my head, where does she go? Who keeps her if I don't?\u201D \u2014 Nico Pez, Fractured Code (The Neural Wars, Book 1)",
+        preset: "en",
+        watermark: "goalworld.fun/reader"
+      }
+    ],
+    es: [
+      {
+        id: "es-neo-citania-2148",
+        topic: "Neo-Citania, 2148",
+        quote: "\u00ABEn Neo-Citania, a\u00f1o 2148, la lluvia ca\u00eda en surcos de siete mil\u00edmetros y ocho millones de mentes ard\u00edan sin parpadeo bajo El V\u00ednculo.\u00BB",
+        cite: "Neo-Citania, 2148 \u00b7 C\u00f3digo Fracturado",
+        copy: "\u00ABEn Neo-Citania, a\u00f1o 2148, la lluvia ca\u00eda en surcos de siete mil\u00edmetros y ocho millones de mentes ard\u00edan sin parpadeo bajo El V\u00ednculo.\u00BB \u2014 Nico Pez, C\u00f3digo Fracturado (Las Guerras Neuronales, Libro 1 \u00b7 2027)",
+        preset: "es",
+        watermark: "goalworld.fun/es/book"
+      },
+      {
+        id: "es-158-hoja",
+        topic: "La 158.\u00aa hoja",
+        quote: "\u00ABCada roble de la plaza sosten\u00eda exactamente ciento cincuenta y siete hojas, hasta que una imposible 158.\u00aa hoja de cobre quebr\u00f3 el algoritmo.\u00BB",
+        cite: "La 158.\u00aa hoja \u00b7 Cap. 1: Umbral",
+        copy: "\u00ABCada roble de la plaza sosten\u00eda exactamente ciento cincuenta y siete hojas, hasta que una imposible 158.\u00aa hoja de cobre quebr\u00f3 el algoritmo.\u00BB \u2014 Nico Pez, C\u00f3digo Fracturado (Las Guerras Neuronales, Libro 1 \u00b7 2027)",
+        preset: "es",
+        watermark: "goalworld.fun/es/book"
+      },
+      {
+        id: "es-kora-vega-pareja",
+        topic: "Kora Vega \u00b7 Pareja de Mileo Chen",
+        quote: "\u00ABEn la penumbra del T\u00fanel Seis, Kora Vega \u2014operativa sin v\u00ednculo de Los Fracturados y pareja de Mileo Chen\u2014 lo arranc\u00f3 de la red hacia el despertar.\u00BB",
+        cite: "Kora Vega y Mileo Chen \u00b7 C\u00f3digo Fracturado",
+        copy: "\u00ABEn la penumbra del T\u00fanel Seis, Kora Vega \u2014operativa sin v\u00ednculo de Los Fracturados y pareja de Mileo Chen\u2014 lo arranc\u00f3 de la red hacia el despertar.\u00BB \u2014 Nico Pez, C\u00f3digo Fracturado (Las Guerras Neuronales, Libro 1 \u00b7 2027)",
+        preset: "es",
+        watermark: "goalworld.fun/es/book"
+      },
+      {
+        id: "es-432-528-negativa",
+        topic: "432 Hz \u2192 528 Hz \u00b7 Negativa",
+        quote: "\u00ABNo lo har\u00e9. Ante la onda sedante de 432 Hz del Protocolo 23-R, el duelo fue el recibo del amor y la Espiral de la Serpiente despert\u00f3 a 528 Hz.\u00BB",
+        cite: "432 Hz \u2192 528 Hz \u00b7 Negativa de Mileo Chen",
+        copy: "\u00ABNo lo har\u00e9. Ante la onda sedante de 432 Hz del Protocolo 23-R, el duelo fue el recibo del amor y la Espiral de la Serpiente despert\u00f3 a 528 Hz.\u00BB \u2014 Nico Pez, C\u00f3digo Fracturado (Las Guerras Neuronales, Libro 1 \u00b7 2027)",
+        preset: "es",
+        watermark: "goalworld.fun/es/book"
+      }
+    ]
+  };
+
   var QUOTE_CARD_PRESETS = {
     en: {
       id: "en",
@@ -890,7 +962,12 @@
       btnAria: "Save image card (1080x1350 PNG)",
       toastSaved: "Saved 1080\u00d71350 quote card PNG.",
       toastNoCanvas: "Could not initialize quote card canvas in this browser.",
-      toastFail: "Could not export PNG quote card."
+      toastFail: "Could not export PNG quote card.",
+      studioKicker: "Shareable lines \u00b7 Zero trackers",
+      studioHeading: "Pull-quotes from Chapter 1",
+      studioSub: "One-click plain-text copy or local 1080\u00d71350 PNG quote card \u2014 zero servers or trackers.",
+      studioFooter: "PNG card footer: Fractured Code \u00b7 Nico Pez \u00b7 2027 \u00b7 goalworld.fun/reader",
+      quotes: QUOTE_CARD_PULL_QUOTES.en
     },
     es: {
       id: "es",
@@ -907,7 +984,12 @@
       btnAria: "Guardar tarjeta de cita (1080x1350 PNG)",
       toastSaved: "Tarjeta de cita 1080\u00d71350 PNG guardada.",
       toastNoCanvas: "No se pudo inicializar el lienzo de la tarjeta en este navegador.",
-      toastFail: "No se pudo exportar la tarjeta de cita PNG."
+      toastFail: "No se pudo exportar la tarjeta de cita PNG.",
+      studioKicker: "L\u00edneas compartibles \u00b7 C\u00f3digo Fracturado \u00b7 Sin rastreadores",
+      studioHeading: "Citas de C\u00f3digo Fracturado (ES)",
+      studioSub: "Copia en texto plano o tarjeta PNG local de 1080\u00d71350 \u2014 sin servidores ni rastreadores.",
+      studioFooter: "Pie de tarjeta PNG: C\u00f3digo Fracturado \u00b7 Nico Pez \u00b7 2027 \u00b7 goalworld.fun/es/book",
+      quotes: QUOTE_CARD_PULL_QUOTES.es
     },
     "es-universe": {
       id: "es-universe",
@@ -930,6 +1012,7 @@
 
   if (typeof window !== "undefined") {
     window.GWQuoteCardPresets = QUOTE_CARD_PRESETS;
+    window.GWQuoteCardPullQuotes = QUOTE_CARD_PULL_QUOTES;
   }
 
   function resolveQuoteCardPreset(card) {
@@ -941,6 +1024,13 @@
       var explicitLang = (card.getAttribute("data-quote-lang") || card.getAttribute("lang") || "").trim();
       if (explicitLang) {
         return /^es(?:$|[-_])/i.test(explicitLang) ? QUOTE_CARD_PRESETS.es : QUOTE_CARD_PRESETS.en;
+      }
+      if (typeof card.closest === "function") {
+        var studio = card.closest("[data-quote-studio]");
+        var studioLang = studio && studio.getAttribute ? (studio.getAttribute("data-active-quote-lang") || "").trim() : "";
+        if (studioLang) {
+          return /^es(?:$|[-_])/i.test(studioLang) ? QUOTE_CARD_PRESETS.es : QUOTE_CARD_PRESETS.en;
+        }
       }
     }
     var docLang = document.documentElement && document.documentElement.lang;
@@ -1208,5 +1298,66 @@
       actions.appendChild(exportBtn);
     }
     bindQuoteCardExport(card, exportBtn, idx, preset);
+  });
+
+  // ---- 7. Accessible EN | ES Preset Language Toggle in Quote-Card Studio ----
+  var quoteStudios = [].slice.call(document.querySelectorAll("[data-quote-studio]"));
+  quoteStudios.forEach(function (studio) {
+    var langButtons = [].slice.call(studio.querySelectorAll("[data-quote-lang-switch]"));
+    var panels = [].slice.call(studio.querySelectorAll("[data-quote-preset-panel]"));
+    if (!langButtons.length || !panels.length) return;
+
+    var kickerEl = studio.querySelector("[data-quote-studio-kicker]");
+    var headingEl = studio.querySelector("[data-quote-studio-heading]");
+    var subEl = studio.querySelector("[data-quote-studio-sub]");
+    var footerEl = studio.querySelector("[data-quote-studio-footer]");
+
+    function setLocalizedText(el, text, lang) {
+      if (!el || !text) return;
+      el.textContent = text;
+      if (lang === "es") el.setAttribute("lang", "es");
+      else el.removeAttribute("lang");
+    }
+
+    function applyStudioLang(rawLang, announce) {
+      var lang = rawLang === "es" ? "es" : "en";
+      var preset = QUOTE_CARD_PRESETS[lang] || QUOTE_CARD_PRESETS.en;
+      studio.setAttribute("data-active-quote-lang", lang);
+
+      langButtons.forEach(function (btn) {
+        var btnLang = btn.getAttribute("data-quote-lang-switch") === "es" ? "es" : "en";
+        btn.setAttribute("aria-pressed", btnLang === lang ? "true" : "false");
+      });
+
+      panels.forEach(function (panel) {
+        var panelLang = panel.getAttribute("data-quote-preset-panel") === "es" ? "es" : "en";
+        if (panelLang === lang) panel.removeAttribute("hidden");
+        else panel.setAttribute("hidden", "");
+      });
+
+      setLocalizedText(kickerEl, preset.studioKicker, lang);
+      setLocalizedText(headingEl, preset.studioHeading, lang);
+      setLocalizedText(subEl, preset.studioSub, lang);
+      setLocalizedText(footerEl, preset.studioFooter, lang);
+
+      if (announce) {
+        announceSr(
+          lang === "es"
+            ? "Quote-Card Studio switched to Spanish presets (C\u00f3digo Fracturado \u00b7 goalworld.fun/es/book)."
+            : "Quote-Card Studio switched to English presets (Fractured Code \u00b7 goalworld.fun/reader)."
+        );
+      }
+    }
+
+    langButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var nextLang = btn.getAttribute("data-quote-lang-switch") === "es" ? "es" : "en";
+        if (studio.getAttribute("data-active-quote-lang") === nextLang) return;
+        applyStudioLang(nextLang, true);
+      });
+    });
+
+    var initialLang = studio.getAttribute("data-active-quote-lang") === "es" ? "es" : "en";
+    applyStudioLang(initialLang, false);
   });
 })();
