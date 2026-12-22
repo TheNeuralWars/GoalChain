@@ -39,9 +39,39 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
 export const MAX_U64 = 18_446_744_073_709_551_615n;
+export const MAX_UINT32 = 0xffff_ffff;
 export const BPS_DENOMINATOR = 10_000n;
 export const DEFAULT_SEED = 20261222;
 export const DEFAULT_FUZZ_TRIALS = 25;
+export const MAX_FUZZ_TRIALS = 500;
+
+/**
+ * Strictly validates a uint32 seed in [0, 4_294_967_295].
+ * Rejects NaN, Infinity, floats, negatives, > uint32::MAX, and non-numbers.
+ */
+export function normalizeSeed(raw, defaultValue = DEFAULT_SEED) {
+  if (raw === undefined) return defaultValue;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > MAX_UINT32) {
+    throw new RangeError(
+      `Invalid seed: expected uint32 integer in [0, ${MAX_UINT32}] (got ${String(raw)})`,
+    );
+  }
+  return raw;
+}
+
+/**
+ * Strictly validates fuzz trial count in [1, MAX_FUZZ_TRIALS].
+ * Prevents NaN or <= 0 from silently running 0 trials (false-green).
+ */
+export function normalizeFuzzTrials(raw, defaultValue = DEFAULT_FUZZ_TRIALS) {
+  if (raw === undefined) return defaultValue;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > MAX_FUZZ_TRIALS) {
+    throw new RangeError(
+      `Invalid fuzzTrials: expected integer in [1, ${MAX_FUZZ_TRIALS}] (got ${String(raw)})`,
+    );
+  }
+  return raw;
+}
 
 /**
  * Thrown whenever code under test attempts an unmocked outbound fetch call.
@@ -57,9 +87,10 @@ export class OfflineNetworkEscapeError extends Error {
 
 /**
  * Deterministic mulberry32 PRNG for reproducible chaos and fuzz trials.
+ * Seed 0 is valid and distinct from seed 1 (mulberry32 has no 0 fixed point).
  */
 export function createSeededRng(seed = DEFAULT_SEED) {
-  let state = (Number(seed) >>> 0) || 1;
+  let state = normalizeSeed(seed, DEFAULT_SEED) >>> 0;
   function nextFloat() {
     state = (state + 0x6d2b79f5) >>> 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);
@@ -67,21 +98,29 @@ export function createSeededRng(seed = DEFAULT_SEED) {
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   }
   function nextInt(minInclusive, maxInclusive) {
-    if (maxInclusive < minInclusive) {
-      throw new RangeError(`Invalid range [${minInclusive}, ${maxInclusive}]`);
+    if (
+      !Number.isSafeInteger(minInclusive) ||
+      !Number.isSafeInteger(maxInclusive) ||
+      maxInclusive < minInclusive
+    ) {
+      throw new RangeError(`Invalid integer range [${minInclusive}, ${maxInclusive}]`);
     }
     const span = maxInclusive - minInclusive + 1;
     return minInclusive + Math.floor(nextFloat() * span);
   }
   function nextBigInt(minInclusive, maxInclusive) {
-    const min = BigInt(minInclusive);
-    const max = BigInt(maxInclusive);
+    const min = typeof minInclusive === 'bigint' ? minInclusive : BigInt(minInclusive);
+    const max = typeof maxInclusive === 'bigint' ? maxInclusive : BigInt(maxInclusive);
     if (max < min) throw new RangeError(`Invalid BigInt range [${min}, ${max}]`);
     const span = max - min + 1n;
-    const hi = BigInt(Math.floor(nextFloat() * 0x1_0000_0000));
-    const lo = BigInt(Math.floor(nextFloat() * 0x1_0000_0000));
-    const rand64 = (hi << 32n) | lo;
-    return min + (rand64 % span);
+    if (span === 1n) return min;
+    let bits = 0n;
+    let rand = 0n;
+    while ((1n << bits) < span) {
+      rand = (rand << 32n) | BigInt(Math.floor(nextFloat() * 0x1_0000_0000));
+      bits += 32n;
+    }
+    return min + (rand % span);
   }
   function pick(items) {
     if (!Array.isArray(items) || items.length === 0) {
@@ -96,26 +135,31 @@ export function createSeededRng(seed = DEFAULT_SEED) {
  * Deterministic virtual clock (milliseconds & Unix seconds) with zero wall-clock drift.
  */
 export function createMockClock(initialMs = 1_798_000_000_000) {
+  if (typeof initialMs !== 'number' || !Number.isFinite(initialMs) || initialMs < 0) {
+    throw new RangeError(`createMockClock requires finite non-negative initialMs (got ${initialMs})`);
+  }
   let currentMs = initialMs;
   return {
     now: () => currentMs,
     unixSeconds: () => Math.floor(currentMs / 1000),
     advanceMs: (deltaMs) => {
-      if (!Number.isFinite(deltaMs) || deltaMs < 0) {
+      if (typeof deltaMs !== 'number' || !Number.isFinite(deltaMs) || deltaMs < 0) {
         throw new RangeError(`advanceMs requires finite non-negative delta (got ${deltaMs})`);
       }
       currentMs += deltaMs;
       return currentMs;
     },
     advanceSeconds: (deltaSec) => {
-      if (!Number.isFinite(deltaSec) || deltaSec < 0) {
+      if (typeof deltaSec !== 'number' || !Number.isFinite(deltaSec) || deltaSec < 0) {
         throw new RangeError(`advanceSeconds requires finite non-negative delta (got ${deltaSec})`);
       }
       currentMs += Math.floor(deltaSec * 1000);
       return currentMs;
     },
     setMs: (ms) => {
-      if (!Number.isFinite(ms)) throw new RangeError(`setMs requires finite timestamp (got ${ms})`);
+      if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+        throw new RangeError(`setMs requires finite non-negative timestamp (got ${ms})`);
+      }
       currentMs = ms;
       return currentMs;
     },
@@ -224,6 +268,9 @@ function assertFiniteMetric(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new Error(`Invariant violation (${label}): non-finite numeric metric (${String(value)})`);
   }
+  if (value < 0) {
+    throw new Error(`Invariant violation (${label}): negative numeric metric (${String(value)})`);
+  }
 }
 
 /**
@@ -231,6 +278,9 @@ function assertFiniteMetric(value, label) {
  * Exported so unit tests can inject corrupted ledgers and prove violations are caught.
  */
 export function assertLedgerInvariants(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || !snapshot.users || !snapshot.fixtures) {
+    throw new Error('Invariant violation (snapshot): malformed ledger snapshot');
+  }
   assertU64(snapshot.initialTotalSupply, 'initialTotalSupply');
   assertU64(snapshot.treasuryBalance, 'treasuryBalance');
   assertU64(snapshot.jackpotBalance, 'jackpotBalance');
@@ -254,6 +304,11 @@ export function assertLedgerInvariants(snapshot) {
 
     const totalPool = fx.poolA + fx.poolB + fx.poolDraw;
     assertU64(totalPool, `fixture:${matchId}:totalPool`);
+    if (fx.totalClaimed > 0n && fx.totalRefunded > 0n) {
+      throw new Error(
+        `Invariant violation (fixture:${matchId}): mutually exclusive outflows (totalClaimed=${fx.totalClaimed}, totalRefunded=${fx.totalRefunded})`,
+      );
+    }
     if (fx.totalClaimed > totalPool) {
       throw new Error(
         `Invariant violation (fixture:${matchId}): totalClaimed (${fx.totalClaimed}) > totalPool (${totalPool})`,
@@ -265,6 +320,21 @@ export function assertLedgerInvariants(snapshot) {
       );
     }
     const accountedVaultOut = fx.totalClaimed + fx.totalRefunded + fx.totalDustSwept;
+    if ((fx.status === 'Upcoming' || fx.status === 'Live') && accountedVaultOut > 0n) {
+      throw new Error(
+        `Invariant violation (fixture:${matchId}): outflows (${accountedVaultOut}) recorded while fixture status is ${fx.status}`,
+      );
+    }
+    if (
+      fx.status === 'Completed' &&
+      fx.winner !== 'TeamA' &&
+      fx.winner !== 'TeamB' &&
+      fx.winner !== 'Draw'
+    ) {
+      throw new Error(
+        `Invariant violation (fixture:${matchId}): Completed fixture missing valid winner (${String(fx.winner)})`,
+      );
+    }
     if (accountedVaultOut > totalPool) {
       throw new Error(
         `Invariant violation (fixture:${matchId}): vault outflows (${accountedVaultOut}) > totalPool (${totalPool})`,
@@ -322,8 +392,8 @@ export class FixtureLedgerSimulator {
     if (feeBurnBps < 0n || feeJackpotBps < 0n || feeBurnBps + feeJackpotBps > BPS_DENOMINATOR) {
       throw new Error('InvalidConfig: feeBurnBps + feeJackpotBps exceeds 10_000');
     }
-    if (!Number.isInteger(cutoffBufferSeconds) || cutoffBufferSeconds < 0) {
-      throw new Error('InvalidConfig: cutoffBufferSeconds must be a non-negative integer');
+    if (!Number.isInteger(cutoffBufferSeconds) || cutoffBufferSeconds < 0 || cutoffBufferSeconds > 24 * 60 * 60) {
+      throw new Error('InvalidConfig: cutoffBufferSeconds must be an integer in [0, 86400]');
     }
 
     this.config = { feeBps, feeBurnBps, feeJackpotBps, cutoffBufferSeconds };
@@ -349,7 +419,11 @@ export class FixtureLedgerSimulator {
   createFixture({ matchId, teamA, teamB, startTimestamp }) {
     if (!matchId || typeof matchId !== 'string') throw new Error('InvalidMatchId');
     if (this.fixtures.has(matchId)) throw new Error(`FixtureAlreadyExists: ${matchId}`);
-    if (!Number.isInteger(startTimestamp) || startTimestamp <= 0) {
+    if (
+      !Number.isSafeInteger(startTimestamp) ||
+      startTimestamp <= 0 ||
+      startTimestamp < this.config.cutoffBufferSeconds
+    ) {
       throw new Error('InvalidStartTimestamp');
     }
     const fx = {
@@ -375,6 +449,7 @@ export class FixtureLedgerSimulator {
   placeBet({ matchId, user, prediction, amount }) {
     const fx = this.fixtures.get(matchId);
     if (!fx) throw new Error(`FixtureNotFound: ${matchId}`);
+    if (!user || typeof user !== 'string') throw new Error('InvalidUser');
     if (fx.status !== 'Upcoming') throw new Error('BettingClosed');
 
     const cutoffTs = fx.startTimestamp - this.config.cutoffBufferSeconds;
@@ -397,19 +472,19 @@ export class FixtureLedgerSimulator {
       throw new Error('BetAlreadyExists');
     }
 
-    const userBal = this.users.get(user) ?? 0n;
-    if (userBal < amount) {
-      throw new Error('InsufficientUserBalance');
-    }
-
     const nextPoolA = prediction === 'TeamA' ? fx.poolA + amount : fx.poolA;
     const nextPoolB = prediction === 'TeamB' ? fx.poolB + amount : fx.poolB;
     const nextPoolDraw = prediction === 'Draw' ? fx.poolDraw + amount : fx.poolDraw;
     const nextTotalPool = nextPoolA + nextPoolB + nextPoolDraw;
 
-    // Atomic overflow check BEFORE mutating any state (matches Anchor checked_add rollback)
+    // Atomic u64 overflow check BEFORE balance debit / state mutation (mirrors Anchor lib.rs checked_add order)
     if (nextPoolA > MAX_U64 || nextPoolB > MAX_U64 || nextPoolDraw > MAX_U64 || nextTotalPool > MAX_U64) {
       throw new Error('MathOverflow');
+    }
+
+    const userBal = this.users.get(user) ?? 0n;
+    if (userBal < amount) {
+      throw new Error('InsufficientUserBalance');
     }
 
     this.users.set(user, userBal - amount);
@@ -437,10 +512,21 @@ export class FixtureLedgerSimulator {
     if (!['Upcoming', 'Live', 'Completed', 'Cancelled'].includes(status)) {
       throw new Error(`InvalidMatchStatus: ${String(status)}`);
     }
+    if (fx.totalClaimed > 0n || fx.totalRefunded > 0n || fx.totalDustSwept > 0n) {
+      throw new Error('FixtureAlreadySettled');
+    }
+    if (fx.status === 'Cancelled' && status !== 'Cancelled') {
+      throw new Error('InvalidStatusTransition');
+    }
+    if (fx.status === 'Completed' && (status === 'Upcoming' || status === 'Live')) {
+      throw new Error('InvalidStatusTransition');
+    }
     if (status === 'Completed') {
       if (winner !== 'TeamA' && winner !== 'TeamB' && winner !== 'Draw') {
         throw new Error('NoWinnerDeclared');
       }
+    } else if (winner !== null) {
+      throw new Error('UnexpectedWinnerForStatus');
     }
     fx.status = status;
     fx.winner = winner;
@@ -559,8 +645,11 @@ export class FixtureLedgerSimulator {
   }
 
   snapshot() {
-    const users = Object.fromEntries(this.users.entries());
-    const fixtures = {};
+    const users = Object.create(null);
+    for (const [u, bal] of this.users.entries()) {
+      users[u] = bal;
+    }
+    const fixtures = Object.create(null);
     for (const [id, fx] of this.fixtures.entries()) {
       fixtures[id] = {
         ...fx,
@@ -640,12 +729,13 @@ export async function loadGoalchainModules(rootDir = DEFAULT_ROOT) {
   };
 }
 
-function makeScenarioRunner() {
+function makeScenarioRunner(networkTracker = null) {
   const scenarios = [];
   let totalAssertions = 0;
 
   async function runScenario(id, title, fn) {
     const start = performance.now();
+    const extBefore = networkTracker ? networkTracker.externalCallsAttempted : 0;
     let scenarioAssertions = 0;
     const check = (condition, message) => {
       scenarioAssertions += 1;
@@ -653,6 +743,15 @@ function makeScenarioRunner() {
     };
     try {
       const details = (await fn({ check })) ?? {};
+      if (scenarioAssertions === 0) {
+        throw new Error(`Scenario "${id}" executed 0 assertions (false-green guard)`);
+      }
+      if (networkTracker && networkTracker.externalCallsAttempted > extBefore) {
+        const delta = networkTracker.externalCallsAttempted - extBefore;
+        throw new Error(
+          `Scenario "${id}" triggered ${delta} unmocked external network attempt(s) (caught/swallowed escape)`,
+        );
+      }
       const durationMs = Number((performance.now() - start).toFixed(2));
       totalAssertions += scenarioAssertions;
       scenarios.push({
@@ -682,7 +781,7 @@ function makeScenarioRunner() {
     return {
       id,
       name,
-      status: failed === 0 ? 'PASS' : 'FAIL',
+      status: failed === 0 && scenarios.length > 0 ? 'PASS' : 'FAIL',
       totalScenarios: scenarios.length,
       passedScenarios: scenarios.length - failed,
       failedScenarios: failed,
@@ -743,11 +842,11 @@ function makeSimTeam(id, name, baseSpeed) {
  */
 export async function runFixtureLifecycleSimulation(options = {}) {
   const startMs = performance.now();
-  const seed = (Number(options.seed ?? DEFAULT_SEED) >>> 0) || DEFAULT_SEED;
-  const fuzzTrials = Math.min(500, Math.max(1, Math.floor(Number(options.fuzzTrials ?? DEFAULT_FUZZ_TRIALS))));
+  const seed = normalizeSeed(options.seed, DEFAULT_SEED);
+  const fuzzTrials = normalizeFuzzTrials(options.fuzzTrials, DEFAULT_FUZZ_TRIALS);
   const mods = options.modules ?? (await loadGoalchainModules(options.rootDir ?? DEFAULT_ROOT));
   const { canonicalConfig, SimEngine, vaultCrank, rarityYield } = mods;
-  const runner = makeScenarioRunner();
+  const runner = makeScenarioRunner(options.networkTracker ?? null);
 
   const GCH_LAMPORTS = BigInt(canonicalConfig?.core_parameters?.gch_lamports ?? 1_000_000);
   const MAX_FEE_BPS = BigInt(canonicalConfig?.core_parameters?.max_fee_bps ?? 100);
@@ -771,6 +870,7 @@ export async function runFixtureLifecycleSimulation(options = {}) {
       const simB = new SimEngine(simConfig, home, away);
 
       let steps = 0;
+      let reachedFulltime = false;
       for (let i = 0; i < 6000; i++) {
         const outA = simA.step();
         simB.step();
@@ -780,8 +880,12 @@ export async function runFixtureLifecycleSimulation(options = {}) {
           check(Number.isFinite(outA.state.ballPosition.y), 'ballPosition.y finite');
           check(Number.isFinite(outA.state.minute), 'match minute finite');
         }
-        if (outA.event?.type === 'FULLTIME') break;
+        if (outA.event?.type === 'FULLTIME') {
+          reachedFulltime = true;
+          break;
+        }
       }
+      check(reachedFulltime, 'SimEngine reached FULLTIME within step budget');
       const digestA = simA.getReplayDigest();
       const digestB = simB.getReplayDigest();
       check(digestA === digestB, 'SimEngine replay digest must be deterministic across identical seeds');
@@ -834,6 +938,15 @@ export async function runFixtureLifecycleSimulation(options = {}) {
         sim.placeBet({ matchId, user, prediction, amount });
       }
 
+      // Dust sweep must be rejected while fixture is Upcoming or Live
+      let upcomingSweepBlocked = false;
+      try {
+        sim.sweepFixtureDust({ matchId });
+      } catch (err) {
+        upcomingSweepBlocked = err.message === 'MatchNotFinished';
+      }
+      check(upcomingSweepBlocked, 'sweepFixtureDust on Upcoming fixture must fail with MatchNotFinished');
+
       // Transition to Live and verify betting closes immediately
       sim.updateFixtureStatus({ matchId, status: 'Live', winner: null });
       let lateBetRejected = false;
@@ -844,8 +957,25 @@ export async function runFixtureLifecycleSimulation(options = {}) {
       }
       check(lateBetRejected, 'Betting after Live transition must fail with BettingClosed');
 
+      let liveSweepBlocked = false;
+      try {
+        sim.sweepFixtureDust({ matchId });
+      } catch (err) {
+        liveSweepBlocked = err.message === 'MatchNotFinished';
+      }
+      check(liveSweepBlocked, 'sweepFixtureDust on Live fixture must fail with MatchNotFinished');
+
       // Settle Completed with deterministic SimEngine winner
       sim.updateFixtureStatus({ matchId, status: 'Completed', winner });
+
+      // Post-settlement bet on Completed fixture must fail with BettingClosed
+      let postSettleBetRejected = false;
+      try {
+        sim.placeBet({ matchId, user: 'late_user', prediction: 'TeamA', amount: 1000n });
+      } catch (err) {
+        postSettleBetRejected = err.message === 'BettingClosed';
+      }
+      check(postSettleBetRejected, 'Post-settlement bet on Completed fixture must fail with BettingClosed');
 
       // Refund on Completed fixture must fail
       let refundBlocked = false;
@@ -896,6 +1026,15 @@ export async function runFixtureLifecycleSimulation(options = {}) {
       check(sweptDust === preSweepVault, 'Swept dust must equal remaining vault dust');
       check(sim.fixtures.get(matchId).vaultBalance === 0n, 'Vault must be strictly 0 after dust sweep');
       check(sweptDust < BigInt(winnersClaimed), 'Rounding dust must stay strictly below winner count');
+
+      // Post-settlement status flip must be rejected once payouts/sweeps occurred
+      let flipAfterClaimBlocked = false;
+      try {
+        sim.updateFixtureStatus({ matchId, status: 'Cancelled', winner: null });
+      } catch (err) {
+        flipAfterClaimBlocked = err.message === 'FixtureAlreadySettled';
+      }
+      check(flipAfterClaimBlocked, 'Post-settlement status change must fail with FixtureAlreadySettled');
 
       const finalCheck = sim.assertInvariants();
       check(finalCheck.conserved === true, 'Exact base-unit conservation verified');
@@ -950,6 +1089,15 @@ export async function runFixtureLifecycleSimulation(options = {}) {
       }
 
       sim.updateFixtureStatus({ matchId, status: 'Cancelled', winner: null });
+
+      // Post-cancellation bet must fail with BettingClosed
+      let postCancelBetBlocked = false;
+      try {
+        sim.placeBet({ matchId, user: 'u_late', prediction: 'TeamA', amount: 100n });
+      } catch (err) {
+        postCancelBetBlocked = err.message === 'BettingClosed';
+      }
+      check(postCancelBetBlocked, 'placeBet on Cancelled fixture must fail with BettingClosed');
 
       // Claiming on cancelled fixture must fail with UseRefundForCancelledFixture
       let claimBlocked = false;
@@ -1079,12 +1227,13 @@ export async function runFixtureLifecycleSimulation(options = {}) {
         check(Number.isFinite(v), `High-magnitude telemetry.${k} is finite (no NaN/Infinity)`);
       }
 
-      // Exact u64::MAX totalPool boundary check: verify u128 intermediate never overflows u128::MAX
+      // Exact u64::MAX totalPool boundary check: verify real nextTotalPool > MAX_U64 overflow rollback
+      // AND verify u128 intermediate never overflows u128::MAX
       const MAX_U128 = (1n << 128n) - 1n;
       const edgeSim = new FixtureLedgerSimulator({
         config: { feeBps: 100, feeBurnBps: 4000, feeJackpotBps: 4000, cutoffBufferSeconds: 60 },
         clock,
-        initialAccounts: { maxA: MAX_U64 - 10n, maxB: 10n },
+        initialAccounts: { maxA: MAX_U64 - 1n, maxB: 1n },
       });
       edgeSim.createFixture({
         matchId: 'WC2026-CHAOS-EXACT-U64MAX',
@@ -1092,9 +1241,30 @@ export async function runFixtureLifecycleSimulation(options = {}) {
         teamB: 'MaxB',
         startTimestamp: clock.unixSeconds() + 3600,
       });
-      edgeSim.placeBet({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxA', prediction: 'TeamA', amount: MAX_U64 - 10n });
-      edgeSim.placeBet({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxB', prediction: 'TeamB', amount: 10n });
-      check((MAX_U64 - 10n) * MAX_U64 <= MAX_U128, 'Exact u64::MAX pool multiplication stays within Rust u128::MAX');
+      edgeSim.placeBet({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxA', prediction: 'TeamA', amount: MAX_U64 - 1n });
+      edgeSim.placeBet({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxB', prediction: 'TeamB', amount: 1n });
+
+      // Valid u64 bet (1n) on a pool already at MAX_U64 MUST hit checked_add MathOverflow and roll back atomically
+      const exactVaultBefore = edgeSim.fixtures.get('WC2026-CHAOS-EXACT-U64MAX').vaultBalance;
+      let poolOverflowRejected = false;
+      try {
+        edgeSim.placeBet({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxC', prediction: 'Draw', amount: 1n });
+      } catch (err) {
+        poolOverflowRejected = err.message === 'MathOverflow';
+      }
+      check(poolOverflowRejected, 'Valid 1n bet pushing totalPool past u64::MAX rejected with MathOverflow');
+      check(
+        edgeSim.fixtures.get('WC2026-CHAOS-EXACT-U64MAX').vaultBalance === exactVaultBefore,
+        'Pool overflow rollback leaves exact u64::MAX vault untouched',
+      );
+
+      // Verify extreme impliedOdds (MAX_U64 / 1n) telemetry remains finite
+      const extremeTelemetry = edgeSim.computeTelemetry('WC2026-CHAOS-EXACT-U64MAX');
+      for (const [k, v] of Object.entries(extremeTelemetry)) {
+        check(Number.isFinite(v) && v >= 0, `Extreme u64::MAX/1n telemetry.${k} finite and non-negative`);
+      }
+
+      check((MAX_U64 - 1n) * MAX_U64 <= MAX_U128, 'Exact u64::MAX pool multiplication stays within Rust u128::MAX');
       edgeSim.updateFixtureStatus({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', status: 'Completed', winner: 'TeamA' });
       const maxPayout = edgeSim.claimBetPayout({ matchId: 'WC2026-CHAOS-EXACT-U64MAX', user: 'maxA' });
       check(maxPayout.grossUserShare === MAX_U64, 'Exact u64::MAX gross payout conserved');
@@ -1174,7 +1344,7 @@ export async function runFixtureLifecycleSimulation(options = {}) {
     'fixture-seeded-fuzz-and-oracle-economy',
     `${fuzzTrials} seeded randomized fixture lifecycles + Oracle vault_crank & rarityYield zero-NaN invariants`,
     async ({ check }) => {
-      const rng = createSeededRng(seed ^ 0x9e3779b9);
+      const rng = createSeededRng((seed ^ 0x9e3779b9) >>> 0);
       const sides = ['TeamA', 'TeamB', 'Draw'];
       let completedTrials = 0;
       let cancelledTrials = 0;
@@ -1240,6 +1410,12 @@ export async function runFixtureLifecycleSimulation(options = {}) {
           completedTrials++;
         }
       }
+
+      check(
+        completedTrials + cancelledTrials === fuzzTrials,
+        `Executed exact fuzz trial count (${completedTrials + cancelledTrials} === ${fuzzTrials})`,
+      );
+      check(totalBetsPlaced >= fuzzTrials * 3, `Placed >= ${fuzzTrials * 3} randomized bets (${totalBetsPlaced})`);
 
       // Cross-check real Oracle vault_crank & rarityYield zero-NaN / conservation invariants
       const crankPlan = vaultCrank.computeVaultCrankSplit({
@@ -1315,7 +1491,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
     mockedCallsHandled: 0,
   };
 
-  const runner = makeScenarioRunner();
+  const runner = makeScenarioRunner(tracker);
 
   // Scenario 2.1: HTTP 429/503 storm & recovery via fetchWithTimeoutAndRetry
   await runner.runScenario(
@@ -1554,6 +1730,8 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
       const { Keypair } = deps.web3;
       const anchor = deps.anchor;
 
+      let spoofedVectorsBlocked = 0;
+
       // 1. Neutral proxy domain spoofing mainnet-beta genesis -> BLOCKED
       let proxyBlocked = false;
       try {
@@ -1565,6 +1743,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         proxyBlocked = err instanceof DevnetGuardrailError;
       }
       check(proxyBlocked, 'Neutral proxy returning mainnet genesis rejected with DevnetGuardrailError');
+      if (proxyBlocked) spoofedVectorsBlocked++;
 
       // 2. Loopback SSH tunnel forwarding mainnet-beta genesis -> BLOCKED
       let tunnelBlocked = false;
@@ -1577,6 +1756,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         tunnelBlocked = err instanceof DevnetGuardrailError;
       }
       check(tunnelBlocked, 'Loopback tunnel returning mainnet genesis rejected with DevnetGuardrailError');
+      if (tunnelBlocked) spoofedVectorsBlocked++;
 
       // 3. Remote endpoint with unknown/random genesis -> BLOCKED
       const randomGenesis = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
@@ -1590,6 +1770,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         unknownRemoteBlocked = err instanceof DevnetGuardrailError;
       }
       check(unknownRemoteBlocked, 'Remote unknown genesis rejected');
+      if (unknownRemoteBlocked) spoofedVectorsBlocked++;
 
       // 4. Malformed genesis hashes -> BLOCKED
       for (const badHash of ['', null, undefined, 'short', '0OIl' + '1'.repeat(35)]) {
@@ -1600,6 +1781,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
           badBlocked = err instanceof DevnetGuardrailError;
         }
         check(badBlocked, `Malformed genesis hash ${JSON.stringify(badHash)} rejected`);
+        if (badBlocked) spoofedVectorsBlocked++;
       }
 
       // 5. Blocked mainnet URL must reject BEFORE dialing getGenesisHash
@@ -1617,6 +1799,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         preDialBlocked = err instanceof DevnetGuardrailError;
       }
       check(preDialBlocked && !dialedMainnet, 'Mainnet URL blocked before calling getGenesisHash');
+      if (preDialBlocked && !dialedMainnet) spoofedVectorsBlocked++;
 
       // 6. OracleService & executeVaultCrankBundle enforce runtime genesis proof before signing
       const payer = Keypair.generate();
@@ -1631,6 +1814,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         oracleBlocked = err instanceof DevnetGuardrailError;
       }
       check(oracleBlocked, 'OracleService.ensureDevnetConnection blocks spoofed mainnet genesis');
+      if (oracleBlocked) spoofedVectorsBlocked++;
 
       let jitoCrankBlocked = false;
       try {
@@ -1648,6 +1832,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         jitoCrankBlocked = err instanceof DevnetGuardrailError;
       }
       check(jitoCrankBlocked, 'executeVaultCrankBundle blocks spoofed mainnet genesis before fetchTipAccounts');
+      if (jitoCrankBlocked) spoofedVectorsBlocked++;
 
       // 7. Positive controls: devnet, testnet, and loopback random localnet accepted
       const devCluster = await verifyDevnetConnection({
@@ -1667,7 +1852,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
       check(localCluster === 'localnet', 'Valid loopback localnet genesis accepted');
 
       return {
-        spoofedVectorsBlocked: 9,
+        spoofedVectorsBlocked,
         positiveControlsAccepted: 3,
       };
     },
@@ -1686,6 +1871,7 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         calculateJitoTip,
         createTipInstruction,
         fetchTipAccounts,
+        selectTipAccount,
         waitForBundleConfirmation,
         submitBundle,
       } = deps.jito;
@@ -1818,13 +2004,23 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
 
       const payer = Keypair.generate().publicKey;
       const tipAcc = Keypair.generate().publicKey;
-      let overTipBlocked = false;
-      try {
-        createTipInstruction(payer, tipAcc, MAX_JITO_TIP_LAMPORTS + 1);
-      } catch (err) {
-        overTipBlocked = err instanceof RangeError;
+      for (const badTip of [MAX_JITO_TIP_LAMPORTS + 1, 0, -1, Number.NaN, 1.5]) {
+        let badTipBlocked = false;
+        try {
+          createTipInstruction(payer, tipAcc, badTip);
+        } catch (err) {
+          badTipBlocked = err instanceof RangeError;
+        }
+        check(badTipBlocked, `createTipInstruction rejects invalid tip ${String(badTip)}`);
       }
-      check(overTipBlocked, 'createTipInstruction rejects tip > MAX_JITO_TIP_LAMPORTS');
+      if (typeof selectTipAccount === 'function') {
+        check(
+          selectTipAccount([{ account: 'not-a-pubkey' }, { account: '__proto__' }]) === null,
+          'selectTipAccount returns null when all candidates are malformed',
+        );
+      }
+      const emptyBundleRes = await submitBundle(BLOCK_ENGINE_URLS.devnet, []);
+      check(emptyBundleRes.success === false, 'submitBundle rejects 0-transaction bundle on devnet engine');
 
       // Mainnet / regional Jito block engines blocked
       for (const badEngine of [
@@ -1900,10 +2096,15 @@ export async function runAdversarialRpcFaultSuite(options = {}) {
         'https://rpc.example.com/%256d%2561%2569%256e%256e%2565%2574',
         'https://rpc.example.com/?cluster=%6d%61%69%6e%6e%65%74-beta',
         'https://rpc.example.com/#mainnet-beta',
-        // Non-HTTPS remote & bad schemes
+        // Non-HTTPS remote & bad schemes & empty/non-string inputs
         'http://api.devnet.solana.com',
         'file:///etc/passwd',
         'javascript:alert(1)',
+        '',
+        '   ',
+        null,
+        undefined,
+        123,
       ];
 
       let rejectedHttp = 0;
@@ -1999,7 +2200,7 @@ export async function runApiSecurityStressSuite(options = {}) {
   const sec = options.deps?.apiSecurity ?? mods.apiSecurity;
   const createRateLimiter =
     options.deps?.createRateLimiter ?? sec.createBoundedRateLimiter ?? sec.createRateLimiter;
-  const runner = makeScenarioRunner();
+  const runner = makeScenarioRunner(options.networkTracker ?? null);
 
   // Scenario 3.1: IPv6 /64 rotation burst + dual-stack collapse + 2,000-key bounded-memory flood
   await runner.runScenario(
@@ -2071,10 +2272,34 @@ export async function runApiSecurityStressSuite(options = {}) {
       }
       check(peakSize <= maxEntries, `Peak map size (${peakSize}) stayed <= maxEntries (${maxEntries})`);
 
-      // 4. Deterministic MockClock expiry & NaN/throwing clock resilience
+      // 4. Deterministic MockClock expiry, expired-bucket pruning, LRU eviction & faulty-clock/options resilience
       clock.advanceMs(60_001);
       const afterReset = limiter.check('2001:db8:cafe:1::9999');
       check(afterReset.allowed === true, 'Quota cleanly resets after windowMs elapses on MockClock');
+      check(limiter.size() === 1, `Expired buckets pruned when clock advances past windowMs (size=${limiter.size()})`);
+
+      // Verify LRU eviction on saturated small limiter
+      const lruLimiter = createRateLimiter({
+        windowMs: 60_000,
+        maxRequests: 2,
+        maxEntries: 2,
+        now: () => clock.now(),
+      });
+      lruLimiter.check('198.51.100.10'); // oldest
+      lruLimiter.check('198.51.100.11');
+      lruLimiter.check('198.51.100.10'); // refresh .10 -> .11 becomes oldest
+      lruLimiter.check('198.51.100.12'); // evicts .11, preserves .10
+      check(lruLimiter.size() === 2, 'LRU limiter stays capped at maxEntries=2');
+      check(lruLimiter.check('198.51.100.10').allowed === false, 'Recently-used bucket .10 retained across LRU eviction');
+
+      // Verify invalid options (NaN / negative / zero) clamp to safe positive defaults without disabling limits
+      const badOptLimiter = createRateLimiter({
+        windowMs: Number.NaN,
+        maxRequests: -5,
+        maxEntries: 0,
+        now: () => clock.now(),
+      });
+      check(badOptLimiter.check('198.51.100.55').allowed === true, 'Invalid-option limiter defaults safely and tracks requests');
 
       const nanClockLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 1, now: () => Number.NaN });
       check(nanClockLimiter.check('198.51.100.1').allowed === true, 'NaN-clock limiter allows first req');
@@ -2137,6 +2362,7 @@ export async function runApiSecurityStressSuite(options = {}) {
       });
       let directAllowed = 0;
       let direct429 = 0;
+      let headerChecksOk = true;
       for (let i = 0; i < 50; i++) {
         const spoofXff = i % 3 === 0
           ? `127.0.0.1, 10.0.0.${i}`
@@ -2144,13 +2370,22 @@ export async function runApiSecurityStressSuite(options = {}) {
             ? [`1.2.3.${i}`, `8.8.8.${i}`]
             : `2001:db8:${i}::1`;
         const out = invokeMw(directLimiter, { 'x-forwarded-for': spoofXff }, '203.0.113.50');
-        if (out.nextCalled) directAllowed++;
-        else if (out.statusCode === 429 && Number(out.setHeaders['retry-after']) >= 1) direct429++;
+        if (out.setHeaders['x-ratelimit-limit'] !== '5') headerChecksOk = false;
+        if (out.nextCalled) {
+          directAllowed++;
+        } else if (
+          out.statusCode === 429 &&
+          Number(out.setHeaders['retry-after']) >= 1 &&
+          out.setHeaders['x-ratelimit-remaining'] === '0'
+        ) {
+          direct429++;
+        }
       }
+      check(headerChecksOk, 'Middleware sets accurate X-RateLimit-Limit header on every response');
       check(directAllowed === 5, `trustProxy=false allowed exactly 5 (got ${directAllowed})`);
-      check(direct429 === 45, `trustProxy=false returned 429 + Retry-After on 45 spoofed XFF bursts (got ${direct429})`);
+      check(direct429 === 45, `trustProxy=false returned 429 + Retry-After + Remaining=0 on 45 spoofed XFF bursts (got ${direct429})`);
 
-      // 2. trustProxy=true: attacker prepends forged left-hand hops while proxy appends right-most real IP
+      // 2. trustProxy=true: attacker prepends forged left-hand hops (string & array headers) while proxy appends right-most real IP
       const proxyLimiter = createRateLimiter({
         windowMs: 60_000,
         maxRequests: 5,
@@ -2161,13 +2396,20 @@ export async function runApiSecurityStressSuite(options = {}) {
       let proxyAllowed = 0;
       let proxy429 = 0;
       for (let i = 0; i < 50; i++) {
-        const spoofChain = `1.1.1.${i}, 127.0.0.1, 198.51.100.99`;
+        const spoofChain =
+          i % 2 === 0
+            ? `1.1.1.${i}, 127.0.0.1, 198.51.100.99`
+            : [`1.1.1.${i}, 2.2.2.${i}`, '198.51.100.99, , '];
         const out = invokeMw(proxyLimiter, { 'x-forwarded-for': spoofChain }, '127.0.0.1');
         if (out.nextCalled) proxyAllowed++;
         else if (out.statusCode === 429) proxy429++;
       }
       check(proxyAllowed === 5, `trustProxy=true right-most hop allowed exactly 5 (got ${proxyAllowed})`);
       check(proxy429 === 45, `trustProxy=true blocked 45 forged left-hop XFF requests (got ${proxy429})`);
+
+      // Missing remoteAddress falls back cleanly to "unknown" bucket without throwing
+      const missingAddrOut = invokeMw(directLimiter, {}, undefined);
+      check(missingAddrOut.nextCalled === true, 'Missing socket remoteAddress handled cleanly via fallback bucket');
 
       // 3. Ops auth spoofing: reverse proxy headers, ambiguous/conflicting auth headers, case/whitespace NODE_ENV
       const spoofOpsCases = [
@@ -2277,9 +2519,28 @@ export async function runApiSecurityStressSuite(options = {}) {
       }
       check(cycleBlocked, 'canonicalJson rejects circular reference with TypeError');
 
-      // Path traversal defense
+      // Path traversal defense (sanitizeRunId + resolveSafeChildPath) & CORS origin sanitization
       for (const badId of ['../etc/passwd', '..\\secret', 'run/escape', 'run..id', '']) {
         check(sec.sanitizeRunId(badId) === null, `sanitizeRunId blocked traversal "${badId}"`);
+      }
+      if (typeof sec.resolveSafeChildPath === 'function') {
+        for (const badChild of ['../etc/passwd', '/etc/passwd', 'nested\\escape', 'bad\0file', '']) {
+          check(
+            sec.resolveSafeChildPath('/tmp/goalchain-logs', badChild) === null,
+            `resolveSafeChildPath blocked escape ${JSON.stringify(badChild)}`,
+          );
+        }
+        check(
+          sec.resolveSafeChildPath('/tmp/goalchain-logs', 'run-2026.log') === '/tmp/goalchain-logs/run-2026.log',
+          'resolveSafeChildPath allows benign child filename',
+        );
+      }
+      if (typeof sec.getAllowedCorsOrigins === 'function') {
+        const origins = sec.getAllowedCorsOrigins({
+          CORS_ALLOWED_ORIGINS: '*,null,javascript:alert(1),file:///etc/passwd,https://staging.goalworld.fun/path',
+        });
+        check(!origins.has('*') && !origins.has('null'), 'CORS allowlist rejects wildcard * and null');
+        check(origins.has('https://staging.goalworld.fun'), 'CORS allowlist normalizes valid HTTPS origin');
       }
 
       return {
@@ -2295,10 +2556,15 @@ export async function runApiSecurityStressSuite(options = {}) {
     '100% rejection of cloud IMDS, RFC1918, TEST-NET, IPv6-mapped/compat/SIIT/NAT64/6to4/ULA, bad scheme, and Unicode SSRF webhook URLs',
     async ({ check }) => {
       const ssrfUrls = [
-        // Cloud metadata endpoints
+        // Cloud metadata endpoints (including alternate IPv4 encodings & EC2 alias)
         'http://169.254.169.254/latest/meta-data/',
         'https://169.254.169.254./latest/meta-data/',
         'https://169.254.170.2/v2/credentials',
+        'https://instance-data/latest/meta-data/',
+        'https://2852039166/latest/meta-data/',
+        'https://0xa9.0xfe.0xa9.0xfe/latest/meta-data/',
+        'https://0251.0376.0251.0376/latest/meta-data/',
+        'https://169.254.43518/latest/meta-data/',
         'https://metadata.google.internal/computeMetadata/v1',
         'https://metadata.google.internal./computeMetadata/v1',
         'https://metadata.goog/computeMetadata/v1',
@@ -2317,8 +2583,9 @@ export async function runApiSecurityStressSuite(options = {}) {
         'https://198.18.0.1/hook',
         'https://198.51.100.1/hook',
         'https://203.0.113.1/hook',
-        // IPv6 tunneling / translation / private ranges
+        // IPv6 tunneling / translation / private / multicast / unspecified ranges
         'https://[::ffff:169.254.169.254]/latest/meta-data/',
+        'https://[::ffff:a9fe:a9fe]/latest/meta-data/',
         'https://[::169.254.169.254]/latest/meta-data/',
         'https://[::ffff:0:169.254.169.254]/latest/meta-data/',
         'https://[64:ff9b::169.254.169.254]/latest/meta-data/',
@@ -2327,10 +2594,13 @@ export async function runApiSecurityStressSuite(options = {}) {
         'https://[2002:0a00:0001::1]/hook',
         'https://[fe80::1]/hook',
         'https://[fc00::1]/hook',
+        'https://[ff02::1]/hook',
         'https://[::]/hook',
-        // Protocol, creds, parser differentials, Unicode invisibles, CRLF
+        'https://[0:0:0:0:0:0:0:0]/hook',
+        // Protocol, creds, parser differentials, Unicode invisibles, CRLF, empty/non-string
         'file:///etc/passwd',
         'gopher://127.0.0.1:6379/_INFO',
+        'javascript:alert(1)',
         'http://hooks.example.com/alert',
         'https://user:pass@hooks.example.com/alert',
         'https://@hooks.example.com/alert',
@@ -2338,6 +2608,11 @@ export async function runApiSecurityStressSuite(options = {}) {
         'https://hooks.ex\u200Bample.com/alert',
         'https://hooks.\u202Eexample.com/alert',
         'https://hooks.example.com/\r\nhook',
+        '',
+        '   ',
+        null,
+        undefined,
+        123,
       ];
 
       let rejectedCount = 0;
@@ -2401,8 +2676,8 @@ export function computeDeterministicReportDigest(seed, fuzzTrials, suites) {
 export async function runChaosHarness(options = {}) {
   const startMs = performance.now();
   const rootDir = path.resolve(options.rootDir ?? DEFAULT_ROOT);
-  const seed = (Number(options.seed ?? DEFAULT_SEED) >>> 0) || DEFAULT_SEED;
-  const fuzzTrials = Math.min(500, Math.max(1, Math.floor(Number(options.fuzzTrials ?? DEFAULT_FUZZ_TRIALS))));
+  const seed = normalizeSeed(options.seed, DEFAULT_SEED);
+  const fuzzTrials = normalizeFuzzTrials(options.fuzzTrials, DEFAULT_FUZZ_TRIALS);
   const strict = Boolean(options.strict);
 
   const networkTracker = {
@@ -2418,19 +2693,26 @@ export async function runChaosHarness(options = {}) {
       const modules = options.modules ?? (await loadGoalchainModules(rootDir));
 
       const suites = [
-        await runFixtureLifecycleSimulation({ rootDir, seed, fuzzTrials, modules, deps: options.deps }),
+        await runFixtureLifecycleSimulation({ rootDir, seed, fuzzTrials, modules, deps: options.deps, networkTracker }),
         await runAdversarialRpcFaultSuite({ rootDir, seed, modules, deps: options.deps, networkTracker }),
-        await runApiSecurityStressSuite({ rootDir, seed, modules, deps: options.deps }),
+        await runApiSecurityStressSuite({ rootDir, seed, modules, deps: options.deps, networkTracker }),
       ];
 
       const totalScenarios = suites.reduce((acc, s) => acc + s.totalScenarios, 0);
       const passedScenarios = suites.reduce((acc, s) => acc + s.passedScenarios, 0);
       const failedScenarios = suites.reduce((acc, s) => acc + s.failedScenarios, 0);
       const totalAssertions = suites.reduce((acc, s) => acc + s.assertions, 0);
-      const warnings = networkTracker.externalCallsAttempted > 0 ? 1 : 0;
+      const warnings =
+        networkTracker.externalCallsAttempted > 0 || networkTracker.externalCallsBlocked > 0 ? 1 : 0;
 
       const status =
-        failedScenarios === 0 && (!strict || warnings === 0) && networkTracker.externalCallsAttempted === 0
+        totalScenarios > 0 &&
+        passedScenarios === totalScenarios &&
+        failedScenarios === 0 &&
+        totalAssertions > 0 &&
+        (!strict || warnings === 0) &&
+        networkTracker.externalCallsAttempted === 0 &&
+        networkTracker.externalCallsBlocked === 0
           ? 'PASS'
           : 'FAIL';
 
@@ -2511,17 +2793,28 @@ export function parseCliArgs(argv) {
     if (arg === '--strict') opts.strict = true;
     else if (arg === '--json') opts.json = true;
     else if (arg === '--help' || arg === '-h') opts.help = true;
-    else if (arg === '--root' && argv[i + 1]) opts.root = path.resolve(argv[++i]);
-    else if (arg === '--seed' && argv[i + 1]) {
-      const raw = argv[++i];
-      if (!/^\d+$/.test(raw)) throw new RangeError(`Invalid --seed value: "${raw}"`);
-      opts.seed = Number(raw) >>> 0;
-    } else if (arg === '--fuzz-trials' && argv[i + 1]) {
-      const raw = argv[++i];
-      if (!/^\d+$/.test(raw) || Number(raw) < 1) {
-        throw new RangeError(`Invalid --fuzz-trials value: "${raw}"`);
+    else if (arg === '--root') {
+      const next = argv[++i];
+      if (!next || next.trim().length === 0 || next.startsWith('-')) {
+        throw new RangeError('Missing value for --root');
       }
-      opts.fuzzTrials = Number(raw);
+      opts.root = path.resolve(next);
+    } else if (arg === '--seed') {
+      const raw = argv[++i];
+      if (raw === undefined || !/^\d+$/.test(raw) || BigInt(raw) > BigInt(MAX_UINT32)) {
+        throw new RangeError(`Invalid --seed value (expected uint32 0..${MAX_UINT32}): "${raw ?? ''}"`);
+      }
+      opts.seed = Number(raw);
+    } else if (arg === '--fuzz-trials') {
+      const raw = argv[++i];
+      if (raw === undefined || !/^\d+$/.test(raw)) {
+        throw new RangeError(`Invalid --fuzz-trials value: "${raw ?? ''}"`);
+      }
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_FUZZ_TRIALS) {
+        throw new RangeError(`Invalid --fuzz-trials value (expected 1..${MAX_FUZZ_TRIALS}): "${raw}"`);
+      }
+      opts.fuzzTrials = parsed;
     } else {
       throw new RangeError(`Unknown CLI argument: "${arg}"`);
     }

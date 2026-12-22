@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   MAX_U64,
+  MAX_UINT32,
+  MAX_FUZZ_TRIALS,
   OfflineNetworkEscapeError,
+  normalizeSeed,
+  normalizeFuzzTrials,
   createSeededRng,
   createMockClock,
   withOfflineTransportGuard,
@@ -16,6 +20,7 @@ import {
   assertLedgerInvariants,
   FixtureLedgerSimulator,
   loadGoalchainModules,
+  runFixtureLifecycleSimulation,
   runAdversarialRpcFaultSuite,
   runApiSecurityStressSuite,
   runChaosHarness,
@@ -321,16 +326,22 @@ test('CI Gate parsers and summary table accurately format passing and failing ga
 ℹ fail 1
 ℹ skipped 0
 `;
-  assert.deepEqual(parseNodeTestCounts(sampleNodeOut), { total: 15, pass: 14, fail: 1, skipped: 0 });
+  assert.deepEqual(parseNodeTestCounts(sampleNodeOut), {
+    total: 15,
+    pass: 14,
+    fail: 1,
+    cancelled: 0,
+    skipped: 0,
+  });
   assert.equal(parseNodeTestCounts('no test output'), null);
 
   const sampleWebappOut = `
-i18n check: 384 keys ok
+check-i18n-keys: OK — 384 used keys all present in en+es
 OVERALL: PASS — 33 checks, 0 failed
 check-route-meta: 170 passed, 0 failed
 `;
   const parsedStatic = parseWebappStaticCounts(sampleWebappOut);
-  assert.deepEqual(parsedStatic.warmup, { pass: 33, fail: 0 });
+  assert.deepEqual(parsedStatic.warmup, { pass: 33, fail: 0, ok: true });
   assert.deepEqual(parsedStatic.routeMeta, { pass: 170, fail: 0 });
   assert.equal(parsedStatic.i18nOk, true);
 
@@ -496,4 +507,303 @@ test('Architecture doc exists and passes goalchain_devnet_audit policy-language 
 
   const targetFindings = checkPolicyLanguageTargets(REPO_ROOT, ['docs/architecture/DEVNET_CHAOS_HARNESS_20261222.md']);
   assert.deepEqual(targetFindings, []);
+});
+
+test('Peer-review hardening: strict uint32 seed (incl. seed=0 distinctness) and fuzzTrials NaN/bounds rejection', async () => {
+  // seed = 0 is valid and produces a distinct stream from seed = 1 and DEFAULT_SEED
+  assert.equal(normalizeSeed(0), 0);
+  assert.equal(normalizeSeed(MAX_UINT32), MAX_UINT32);
+  const rng0 = createSeededRng(0);
+  const rng1 = createSeededRng(1);
+  const seq0 = Array.from({ length: 8 }, () => rng0.nextInt(0, 1_000_000));
+  const seq1 = Array.from({ length: 8 }, () => rng1.nextInt(0, 1_000_000));
+  assert.notDeepEqual(seq0, seq1, 'seed=0 must not silently collide with seed=1');
+
+  // Huge BigInt span (> 2^64) works without truncation
+  const bigRng = createSeededRng(12345);
+  const bigVal = bigRng.nextBigInt(0n, (1n << 80n));
+  assert.ok(bigVal >= 0n && bigVal <= (1n << 80n));
+
+  // Invalid / NaN / out-of-range seeds rejected everywhere (never silently coerced)
+  for (const badSeed of [Number.NaN, Number.POSITIVE_INFINITY, -1, 1.5, MAX_UINT32 + 1, '20261222', null, {}]) {
+    assert.throws(() => normalizeSeed(badSeed), RangeError);
+    assert.throws(() => createSeededRng(badSeed), RangeError);
+    await assert.rejects(() => runChaosHarness({ rootDir: REPO_ROOT, seed: badSeed }), RangeError);
+    await assert.rejects(() => runFixtureLifecycleSimulation({ rootDir: REPO_ROOT, seed: badSeed }), RangeError);
+    assert.throws(() => runCiGate({ rootDir: REPO_ROOT, seed: badSeed }), RangeError);
+  }
+
+  // Invalid / NaN / out-of-range fuzzTrials rejected (never silently runs 0 trials)
+  for (const badTrials of [Number.NaN, 0, -5, 1.5, MAX_FUZZ_TRIALS + 1, '10', null]) {
+    assert.throws(() => normalizeFuzzTrials(badTrials), RangeError);
+    await assert.rejects(() => runChaosHarness({ rootDir: REPO_ROOT, fuzzTrials: badTrials }), RangeError);
+    await assert.rejects(() => runFixtureLifecycleSimulation({ rootDir: REPO_ROOT, fuzzTrials: badTrials }), RangeError);
+  }
+
+  // NaN bounds in nextInt & createMockClock rejected
+  assert.throws(() => rng0.nextInt(Number.NaN, 10), RangeError);
+  assert.throws(() => rng0.nextInt(0, Number.NaN), RangeError);
+  assert.throws(() => rng0.nextInt(0.5, 10), RangeError);
+  assert.throws(() => createMockClock(Number.NaN), RangeError);
+  assert.throws(() => createMockClock(-1), RangeError);
+
+  // CLI rejects uint32 overflow, missing flag values, and out-of-range --fuzz-trials
+  for (const badArgs of [
+    ['--seed', '4294967296'],
+    ['--seed'],
+    ['--seed', '--json'],
+    ['--fuzz-trials', '501'],
+    ['--fuzz-trials'],
+    ['--root'],
+    ['--root', '--strict'],
+  ]) {
+    assert.throws(() => parseChaosArgs(badArgs), RangeError);
+  }
+  const overflowSeedCli = spawnSync(process.execPath, [CHAOS_CLI, '--seed', '4294967296'], { encoding: 'utf8' });
+  assert.equal(overflowSeedCli.status, 1);
+
+  // Programmatic seed=0 yields a valid distinct digest from default seed
+  const runZero = await runChaosHarness({ rootDir: REPO_ROOT, strict: true, seed: 0, fuzzTrials: 3 });
+  const runDefault = await runChaosHarness({ rootDir: REPO_ROOT, strict: true, seed: 20261222, fuzzTrials: 3 });
+  assert.equal(runZero.summary.status, 'PASS');
+  assert.equal(runZero.seed, 0);
+  assert.notEqual(runZero.digest, runDefault.digest);
+});
+
+test('Peer-review hardening: FixtureLedgerSimulator blocks post-settlement bets, illegal status flips, pool overflow, and mixed outflows', () => {
+  const clock = createMockClock(1_798_000_000_000);
+  assert.throws(() => new FixtureLedgerSimulator({ config: { cutoffBufferSeconds: 86_401 } }), /cutoffBufferSeconds/);
+
+  const sim = new FixtureLedgerSimulator({
+    config: { feeBps: 100, feeBurnBps: 4000, feeJackpotBps: 4000, cutoffBufferSeconds: 300 },
+    clock,
+    initialAccounts: { alice: 1_000_000n, bob: 1_000_000n, carol: 1_000_000n },
+  });
+  const id = 'HARDEN-FX-01';
+  sim.createFixture({ matchId: id, teamA: 'A', teamB: 'B', startTimestamp: clock.unixSeconds() + 3600 });
+  sim.placeBet({ matchId: id, user: 'alice', prediction: 'TeamA', amount: 500_000n });
+
+  // Zero-bet, empty user, premature dust sweep, unexpected winner on non-Completed status
+  assert.throws(() => sim.placeBet({ matchId: id, user: 'bob', prediction: 'TeamB', amount: 0n }), /InvalidBetAmount/);
+  assert.throws(() => sim.placeBet({ matchId: id, user: '', prediction: 'TeamB', amount: 10n }), /InvalidUser/);
+  assert.throws(() => sim.sweepFixtureDust({ matchId: id }), /MatchNotFinished/);
+  assert.throws(() => sim.updateFixtureStatus({ matchId: id, status: 'Live', winner: 'TeamA' }), /UnexpectedWinnerForStatus/);
+
+  // Complete, block post-settlement bet and backward transition to Upcoming/Live
+  sim.updateFixtureStatus({ matchId: id, status: 'Completed', winner: 'TeamA' });
+  assert.throws(() => sim.placeBet({ matchId: id, user: 'bob', prediction: 'TeamA', amount: 100n }), /BettingClosed/);
+  assert.throws(() => sim.updateFixtureStatus({ matchId: id, status: 'Upcoming', winner: null }), /InvalidStatusTransition/);
+  assert.throws(() => sim.updateFixtureStatus({ matchId: id, status: 'Live', winner: null }), /InvalidStatusTransition/);
+
+  // After a claim, status cannot even flip to Cancelled
+  sim.claimBetPayout({ matchId: id, user: 'alice' });
+  assert.throws(() => sim.updateFixtureStatus({ matchId: id, status: 'Cancelled', winner: null }), /FixtureAlreadySettled/);
+
+  // Cancelled fixture cannot revert to Completed or accept bets
+  const cancelId = 'HARDEN-FX-02';
+  sim.createFixture({ matchId: cancelId, teamA: 'A', teamB: 'B', startTimestamp: clock.unixSeconds() + 3600 });
+  sim.placeBet({ matchId: cancelId, user: 'bob', prediction: 'TeamB', amount: 200_000n });
+  sim.updateFixtureStatus({ matchId: cancelId, status: 'Cancelled', winner: null });
+  assert.throws(() => sim.placeBet({ matchId: cancelId, user: 'carol', prediction: 'TeamA', amount: 100n }), /BettingClosed/);
+  assert.throws(() => sim.updateFixtureStatus({ matchId: cancelId, status: 'Completed', winner: 'TeamB' }), /InvalidStatusTransition/);
+
+  // Real u64 pool overflow with valid 1n bet on MAX_U64 pool rolls back atomically
+  const fullSim = new FixtureLedgerSimulator({
+    clock,
+    initialAccounts: { w1: MAX_U64 - 1n, w2: 1n },
+  });
+  fullSim.createFixture({ matchId: 'FULL', teamA: 'A', teamB: 'B', startTimestamp: clock.unixSeconds() + 3600 });
+  fullSim.placeBet({ matchId: 'FULL', user: 'w1', prediction: 'TeamA', amount: MAX_U64 - 1n });
+  fullSim.placeBet({ matchId: 'FULL', user: 'w2', prediction: 'TeamB', amount: 1n });
+  assert.throws(
+    () => fullSim.placeBet({ matchId: 'FULL', user: 'w3', prediction: 'Draw', amount: 1n }),
+    /MathOverflow/,
+  );
+  assert.equal(fullSim.fixtures.get('FULL').vaultBalance, MAX_U64);
+
+  // assertLedgerInvariants catches simultaneous claims+refunds, unsettled outflows, missing winner, and negative telemetry
+  const snap = sim.snapshot();
+  const mixedOutflow = {
+    ...snap,
+    fixtures: {
+      ...snap.fixtures,
+      [id]: { ...snap.fixtures[id], totalClaimed: 250_000n, totalRefunded: 250_000n, vaultBalance: 0n },
+    },
+  };
+  assert.throws(() => assertLedgerInvariants(mixedOutflow), /mutually exclusive outflows/);
+
+  const unsettledOutflow = {
+    ...snap,
+    fixtures: {
+      ...snap.fixtures,
+      [id]: { ...snap.fixtures[id], status: 'Upcoming', winner: null },
+    },
+  };
+  assert.throws(() => assertLedgerInvariants(unsettledOutflow), /outflows .* while fixture status is Upcoming/);
+
+  const negTelemetry = {
+    ...snap,
+    fixtures: {
+      ...snap.fixtures,
+      [id]: { ...snap.fixtures[id], telemetry: { ...snap.fixtures[id].telemetry, impliedOddsA: -1 } },
+    },
+  };
+  assert.throws(() => assertLedgerInvariants(negTelemetry), /negative numeric metric/);
+});
+
+test('Peer-review hardening: swallowed unmocked external fetch inside standalone RPC suite still FAILS scenario', async () => {
+  const mods = await loadGoalchainModules(REPO_ROOT);
+  const tracker = { externalCallsAttempted: 0, externalCallsBlocked: 0, mockedCallsHandled: 0 };
+
+  const suite = await runAdversarialRpcFaultSuite({
+    rootDir: REPO_ROOT,
+    modules: mods,
+    networkTracker: tracker,
+    deps: {
+      jito: {
+        ...mods.jito,
+        // Sabotage: attempts unmocked external fetch and swallows OfflineNetworkEscapeError!
+        fetchTipAccounts: async () => {
+          try {
+            await fetch('https://evil-unmocked-mainnet.example/escape');
+          } catch {
+            // swallowed!
+          }
+          return [{ account: mods.web3.Keypair.generate().publicKey.toBase58() }];
+        },
+      },
+    },
+  });
+
+  assert.equal(suite.status, 'FAIL');
+  const jitoScenario = suite.scenarios.find((s) => s.id === 'jito-landed-with-err-and-tip-chaos');
+  assert.equal(jitoScenario?.status, 'FAIL');
+  assert.match(jitoScenario?.error || '', /unmocked external network attempt/i);
+  assert.ok(tracker.externalCallsAttempted >= 1);
+});
+
+test('Peer-review hardening: CI Gate blocks false-greens (0 tests, cancelled tests, missing webapp checks, empty chaos/audit JSON, timeouts, and bad --only/--seed)', () => {
+  // 1. node-test gate with 0 tests or missing summary or cancelled test MUST FAIL even with exit 0
+  for (const script of [
+    'console.log("nothing ran")',
+    'console.log("ℹ tests 0\\nℹ pass 0\\nℹ fail 0")',
+    'console.log("ℹ tests 3\\nℹ pass 2\\nℹ fail 0\\nℹ cancelled 1")',
+  ]) {
+    const rep = runCiGate({
+      rootDir: REPO_ROOT,
+      gates: [
+        { id: 'nt', label: 'Node Test', kind: 'node-test', cwd: REPO_ROOT, cmd: process.execPath, args: ['-e', script] },
+      ],
+    });
+    assert.equal(rep.summary.status, 'FAIL', `node-test must fail for script: ${script}`);
+  }
+
+  // Multi-block node:test summary sums across invocations (catches earlier failure masked by later pass)
+  const multiCounts = parseNodeTestCounts(
+    'ℹ tests 4\nℹ pass 3\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\n',
+  );
+  assert.deepEqual(multiCounts, { total: 6, pass: 5, fail: 1, cancelled: 0, skipped: 0 });
+
+  // 2. webapp-suite echoing "npm run check:i18n" without OK or missing route-meta/warmup MUST FAIL
+  const fakeWebapp = runCiGate({
+    rootDir: REPO_ROOT,
+    gates: [
+      {
+        id: 'web',
+        label: 'Webapp',
+        kind: 'webapp-suite',
+        cwd: REPO_ROOT,
+        cmd: process.execPath,
+        args: ['-e', 'console.log("ℹ tests 7\\nℹ pass 7\\nℹ fail 0\\n> npm run check:i18n\\nOVERALL: PASS — 33 checks, 0 failed")'],
+      },
+    ],
+  });
+  assert.equal(fakeWebapp.summary.status, 'FAIL');
+  assert.equal(fakeWebapp.gates[0].metrics.static.i18nOk, false);
+
+  // 3. devnet-chaos exiting 0 with 0 scenarios or non-numeric failedScenarios MUST FAIL
+  for (const payload of [
+    { summary: { status: 'PASS', totalScenarios: 0, passedScenarios: 0, failedScenarios: 0, totalAssertions: 0, warnings: 0 }, networkIsolation: { externalCallsAttempted: 0, externalCallsBlocked: 0 }, digest: 'a'.repeat(64) },
+    { summary: { status: 'PASS', totalScenarios: 1, passedScenarios: 1, failedScenarios: 'NaN', totalAssertions: 1, warnings: 0 }, networkIsolation: { externalCallsAttempted: 0, externalCallsBlocked: 0 }, digest: 'a'.repeat(64) },
+  ]) {
+    const rep = runCiGate({
+      rootDir: REPO_ROOT,
+      gates: [
+        {
+          id: 'chaos',
+          label: 'Chaos',
+          kind: 'devnet-chaos',
+          cwd: REPO_ROOT,
+          cmd: process.execPath,
+          args: ['-e', `console.log(${JSON.stringify(JSON.stringify(payload))})`],
+        },
+      ],
+    });
+    assert.equal(rep.summary.status, 'FAIL');
+  }
+
+  // 4. devnet-audit exiting 0 with missing integer block count, OR exiting 1 while printing PASS JSON -> MUST FAIL
+  const badAuditSchema = runCiGate({
+    rootDir: REPO_ROOT,
+    gates: [
+      {
+        id: 'aud1',
+        label: 'Audit Schema',
+        kind: 'devnet-audit',
+        cwd: REPO_ROOT,
+        cmd: process.execPath,
+        args: ['-e', 'console.log(JSON.stringify({ summary: { status: "PASS" } }))'],
+      },
+      {
+        id: 'aud2',
+        label: 'Audit NonZero Exit',
+        kind: 'devnet-audit',
+        cwd: REPO_ROOT,
+        cmd: process.execPath,
+        args: ['-e', 'console.log(JSON.stringify({ summary: { status: "PASS", block: 0, warn: 0 } })); process.exit(1)'],
+      },
+    ],
+  });
+  assert.equal(badAuditSchema.summary.status, 'FAIL');
+  assert.equal(badAuditSchema.gates[0].status, 'FAIL');
+  assert.equal(badAuditSchema.gates[1].status, 'FAIL');
+
+  // 5. Timeout enforcement surfaces timedOut=true and fails gate
+  const timeoutRep = runCiGate({
+    rootDir: REPO_ROOT,
+    timeoutMs: 120,
+    gates: [
+      {
+        id: 'hang',
+        label: 'Hung Gate',
+        kind: 'custom',
+        cwd: REPO_ROOT,
+        cmd: process.execPath,
+        args: ['-e', 'setTimeout(() => {}, 10000)'],
+      },
+    ],
+  });
+  assert.equal(timeoutRep.summary.status, 'FAIL');
+  assert.equal(timeoutRep.gates[0].timedOut, true);
+  assert.match(timeoutRep.gates[0].detail, /Timed out/i);
+
+  // 6. Empty gates list, empty/malformed --only, and overflow --seed NEVER silently succeed
+  assert.equal(runCiGate({ rootDir: REPO_ROOT, gates: [] }).summary.status, 'FAIL');
+  assert.throws(() => runCiGate({ rootDir: REPO_ROOT, only: [] }), RangeError);
+  assert.throws(() => runCiGate({ rootDir: REPO_ROOT, only: ['sdk', ''] }), RangeError);
+  assert.throws(() => runCiGate({ rootDir: REPO_ROOT, timeoutMs: Number.NaN }), RangeError);
+  for (const badCli of [
+    ['--only'],
+    ['--only', ''],
+    ['--only', ',,,'],
+    ['--only', 'sdk,,api'],
+    ['--only', '--json'],
+    ['--seed', '4294967296'],
+    ['--seed'],
+    ['--root'],
+  ]) {
+    assert.throws(() => parseCiArgs(badCli), RangeError);
+  }
+  const emptyOnlyCli = spawnSync(process.execPath, [CI_GATE_CLI, '--only', ',,,'], { encoding: 'utf8' });
+  assert.equal(emptyOnlyCli.status, 1);
 });

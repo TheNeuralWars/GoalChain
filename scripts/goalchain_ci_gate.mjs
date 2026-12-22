@@ -27,46 +27,87 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_GATE_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_BUFFER = 16 * 1024 * 1024;
+const MAX_UINT32 = 0xffff_ffff;
+const SCRUBBED_CHILD_ENV_KEYS = [
+  'SOLANA_RPC_URL',
+  'RPC_URL',
+  'MAINNET_RPC_URL',
+  'HELIUS_API_KEY',
+  'GOALCHAIN_OPS_API_KEY',
+  'JITO_BLOCK_ENGINE_URL',
+];
+
+function normalizeOptionalSeed(raw) {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > MAX_UINT32) {
+    throw new RangeError(`Invalid seed: expected uint32 integer in [0, ${MAX_UINT32}] (got ${String(raw)})`);
+  }
+  return raw;
+}
 
 /**
- * Parses `node:test` summary lines (`ℹ tests N`, `ℹ pass N`, `ℹ fail N`).
+ * Parses and aggregates all `node:test` summary blocks (`ℹ tests N`, `ℹ pass N`, `ℹ fail N`, `ℹ cancelled N`).
  */
 export function parseNodeTestCounts(output) {
   const text = String(output || '');
-  const matchLast = (rx) => {
+  const sumMatches = (rx) => {
     const matches = [...text.matchAll(rx)];
     if (matches.length === 0) return null;
-    return Number(matches[matches.length - 1][1]);
+    return matches.reduce((acc, m) => acc + Number(m[1]), 0);
   };
 
-  const total = matchLast(/(?:^|\n)[ℹi#]\s*tests\s+(\d+)/g);
-  const pass = matchLast(/(?:^|\n)[ℹi#]\s*pass\s+(\d+)/g);
-  const fail = matchLast(/(?:^|\n)[ℹi#]\s*fail\s+(\d+)/g);
-  const skipped = matchLast(/(?:^|\n)[ℹi#]\s*skipped\s+(\d+)/g);
+  const total = sumMatches(/(?:^|\n)[ℹi#]\s*tests\s+(\d+)/g);
+  const pass = sumMatches(/(?:^|\n)[ℹi#]\s*pass\s+(\d+)/g);
+  const fail = sumMatches(/(?:^|\n)[ℹi#]\s*fail\s+(\d+)/g);
+  const cancelled = sumMatches(/(?:^|\n)[ℹi#]\s*cancelled\s+(\d+)/g);
+  const skipped = sumMatches(/(?:^|\n)[ℹi#]\s*skipped\s+(\d+)/g);
 
   if (total === null && pass === null && fail === null) {
     return null;
   }
   return {
-    total: total ?? (pass ?? 0) + (fail ?? 0),
+    total: total ?? (pass ?? 0) + (fail ?? 0) + (cancelled ?? 0),
     pass: pass ?? 0,
     fail: fail ?? 0,
+    cancelled: cancelled ?? 0,
     skipped: skipped ?? 0,
   };
 }
 
 /**
  * Parses webapp static check metrics (`check-wallet-warmup`, `check-route-meta`, `check:i18n`).
+ * Strictly requires explicit PASS/OK result markers so echoing command names cannot false-green.
  */
 export function parseWebappStaticCounts(output) {
   const text = String(output || '');
-  const warmupMatch = text.match(/OVERALL:\s*(?:PASS|FAIL)\s*[—-]\s*(\d+)\s+checks?,\s*(\d+)\s+failed/i)
-    ?? text.match(/wallet-warmup:\s*(\d+)\s+passed,\s*(\d+)\s+failed/i);
+  const overallWarmup = text.match(/OVERALL:\s*(PASS|FAIL)\s*[—-]\s*(\d+)\s+checks?,\s*(\d+)\s+failed/i);
+  const legacyWarmup = overallWarmup
+    ? null
+    : text.match(/wallet-warmup:\s*(\d+)\s+passed,\s*(\d+)\s+failed/i);
   const routeMatch = text.match(/check-route-meta:\s*(\d+)\s+passed,\s*(\d+)\s+failed/i);
-  const i18nOk = /i18n/i.test(text) && !/missing i18n|i18n.*fail/i.test(text);
+  const i18nHasOk =
+    /(?:check-i18n-keys:\s*OK\b|\bi18n\s+check:[^\n]*\bok\b)/i.test(text);
+  const i18nHasFail =
+    /(?:check-i18n-keys:\s*FAIL\b|missing i18n|\bi18n\b[^\n]*\bfail\b)/i.test(text);
+  const i18nOk = i18nHasOk && !i18nHasFail;
+
+  let warmup = null;
+  if (overallWarmup) {
+    const pass = Number(overallWarmup[2]);
+    const fail = Number(overallWarmup[3]);
+    warmup = {
+      pass,
+      fail,
+      ok: overallWarmup[1].toUpperCase() === 'PASS' && pass > 0 && fail === 0,
+    };
+  } else if (legacyWarmup) {
+    const pass = Number(legacyWarmup[1]);
+    const fail = Number(legacyWarmup[2]);
+    warmup = { pass, fail, ok: pass > 0 && fail === 0 };
+  }
 
   return {
-    warmup: warmupMatch ? { pass: Number(warmupMatch[1]), fail: Number(warmupMatch[2]) } : null,
+    warmup,
     routeMeta: routeMatch ? { pass: Number(routeMatch[1]), fail: Number(routeMatch[2]) } : null,
     i18nOk,
   };
@@ -81,7 +122,11 @@ function tailLines(text, maxLines = 25) {
 
 function buildChildEnv() {
   const env = { ...process.env };
+  for (const key of SCRUBBED_CHILD_ENV_KEYS) {
+    delete env[key];
+  }
   env.GOALCHAIN_CLUSTER = 'devnet';
+  env.SOLANA_CLUSTER = 'devnet';
   env.NODE_ENV = 'test';
   env.CI = '1';
   return env;
@@ -95,14 +140,17 @@ export function buildDefaultGates(rootDir = DEFAULT_ROOT, opts = {}) {
   const webappDir = path.join(resolvedRoot, 'goalchain_webapp');
   const webappDistIndex = path.join(webappDir, 'dist', 'index.html');
   const needsWebappBuild = Boolean(opts.buildWebapp) || !fs.existsSync(webappDistIndex);
+  const validatedSeed = normalizeOptionalSeed(opts.seed);
 
   const chaosArgs = [
     path.join(resolvedRoot, 'scripts/goalchain_devnet_chaos_harness.mjs'),
+    '--root',
+    resolvedRoot,
     '--strict',
     '--json',
   ];
-  if (opts.seed !== undefined && opts.seed !== null) {
-    chaosArgs.push('--seed', String(opts.seed));
+  if (validatedSeed !== undefined) {
+    chaosArgs.push('--seed', String(validatedSeed));
   }
 
   return [
@@ -185,13 +233,19 @@ export function buildDefaultGates(rootDir = DEFAULT_ROOT, opts = {}) {
  * Executes a single gate via argument-array `spawnSync` (no shell interpolation).
  */
 export function runSingleGate(gate, opts = {}) {
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
+  const rawTimeout = opts.timeoutMs ?? DEFAULT_GATE_TIMEOUT_MS;
+  if (typeof rawTimeout !== 'number' || !Number.isInteger(rawTimeout) || rawTimeout < 1) {
+    throw new RangeError(`Invalid timeoutMs: expected positive integer (got ${String(rawTimeout)})`);
+  }
+  const timeoutMs = rawTimeout;
   const startMs = performance.now();
   const env = buildChildEnv();
 
   let combinedStdout = '';
   let combinedStderr = '';
   let exitCode = 0;
+  let signal = null;
+  let timedOut = false;
   let spawnError = null;
 
   const stepsToRun = [
@@ -212,8 +266,16 @@ export function runSingleGate(gate, opts = {}) {
     combinedStdout += res.stdout || '';
     combinedStderr += res.stderr || '';
 
+    if (res.signal) {
+      signal = res.signal;
+    }
     if (res.error) {
+      timedOut = res.error.code === 'ETIMEDOUT';
       spawnError = res.error.message;
+      exitCode = 1;
+      break;
+    }
+    if (res.signal) {
       exitCode = 1;
       break;
     }
@@ -226,45 +288,76 @@ export function runSingleGate(gate, opts = {}) {
   const durationMs = Number((performance.now() - startMs).toFixed(2));
   const combinedAll = `${combinedStdout}\n${combinedStderr}`;
 
-  let status = exitCode === 0 ? 'PASS' : 'FAIL';
+  let status = exitCode === 0 && !signal && !spawnError ? 'PASS' : 'FAIL';
   let detail = '';
   let metrics = {};
 
-  if (spawnError) {
+  if (timedOut) {
+    status = 'FAIL';
+    detail = `Timed out after ${timeoutMs}ms${signal ? ` (${signal})` : ''}`;
+  } else if (spawnError) {
     status = 'FAIL';
     detail = `Spawn error: ${spawnError}`;
+  } else if (signal) {
+    status = 'FAIL';
+    detail = `Terminated by signal ${signal}`;
   } else if (gate.kind === 'node-test') {
     const counts = parseNodeTestCounts(combinedAll);
     if (counts) {
       metrics = { tests: counts };
-      if (counts.fail > 0) status = 'FAIL';
-      detail = `${counts.pass}/${counts.total} passed${counts.fail > 0 ? `, ${counts.fail} failed` : ''}`;
+      if (counts.total <= 0 || counts.pass <= 0 || counts.fail > 0 || counts.cancelled > 0) {
+        status = 'FAIL';
+      }
+      detail = `${counts.pass}/${counts.total} passed` +
+        (counts.fail > 0 ? `, ${counts.fail} failed` : '') +
+        (counts.cancelled > 0 ? `, ${counts.cancelled} cancelled` : '');
     } else {
-      detail = status === 'PASS' ? 'exit 0' : `exit ${exitCode}`;
+      status = 'FAIL';
+      detail = exitCode === 0 ? 'Missing node:test summary (0 tests detected)' : `exit ${exitCode}`;
     }
   } else if (gate.kind === 'webapp-suite') {
     const counts = parseNodeTestCounts(combinedAll);
     const staticCounts = parseWebappStaticCounts(combinedAll);
     metrics = { tests: counts, static: staticCounts };
-    if (counts && counts.fail > 0) status = 'FAIL';
-    if (staticCounts.routeMeta && staticCounts.routeMeta.fail > 0) status = 'FAIL';
-    if (staticCounts.warmup && staticCounts.warmup.fail > 0) status = 'FAIL';
+    const missingChecks = [];
+    if (!counts || counts.total <= 0 || counts.pass <= 0 || counts.fail > 0 || counts.cancelled > 0) {
+      status = 'FAIL';
+      if (!counts || counts.total <= 0) missingChecks.push('unit');
+    }
+    if (!staticCounts.warmup || !staticCounts.warmup.ok) {
+      status = 'FAIL';
+      if (!staticCounts.warmup) missingChecks.push('warmup');
+    }
+    if (!staticCounts.routeMeta || staticCounts.routeMeta.pass <= 0 || staticCounts.routeMeta.fail > 0) {
+      status = 'FAIL';
+      if (!staticCounts.routeMeta) missingChecks.push('route-meta');
+    }
+    if (!staticCounts.i18nOk) {
+      status = 'FAIL';
+      missingChecks.push('i18n');
+    }
 
     const parts = [];
     if (counts) parts.push(`${counts.pass}/${counts.total} unit`);
     if (staticCounts.warmup) parts.push(`${staticCounts.warmup.pass} warmup`);
     if (staticCounts.routeMeta) parts.push(`${staticCounts.routeMeta.pass} route-meta`);
     if (staticCounts.i18nOk) parts.push('i18n');
+    if (missingChecks.length > 0) parts.push(`missing/failed: ${missingChecks.join(',')}`);
     detail = parts.length > 0 ? parts.join(' · ') : status === 'PASS' ? 'exit 0' : `exit ${exitCode}`;
   } else if (gate.kind === 'devnet-audit') {
     try {
       const parsed = JSON.parse(combinedStdout);
-      const block = Number(parsed?.summary?.block ?? 0);
-      const warn = Number(parsed?.summary?.warn ?? 0);
+      const rawBlock = parsed?.summary?.block;
+      const rawWarn = parsed?.summary?.warn;
       const auditStatus = parsed?.summary?.status;
-      metrics = { block, warn, auditStatus };
-      if (auditStatus !== 'PASS' || block > 0) status = 'FAIL';
-      detail = `${block} block, ${warn} warn (--strict)`;
+      if (!Number.isInteger(rawBlock) || !Number.isInteger(rawWarn) || typeof auditStatus !== 'string') {
+        status = 'FAIL';
+        detail = 'Incomplete audit JSON summary (missing integer block/warn or status)';
+      } else {
+        metrics = { block: rawBlock, warn: rawWarn, auditStatus };
+        if (auditStatus !== 'PASS' || rawBlock !== 0) status = 'FAIL';
+        detail = `${rawBlock} block, ${rawWarn} warn (--strict)`;
+      }
     } catch (err) {
       status = 'FAIL';
       detail = `Invalid audit JSON output: ${err instanceof Error ? err.message : String(err)}`;
@@ -272,17 +365,53 @@ export function runSingleGate(gate, opts = {}) {
   } else if (gate.kind === 'devnet-chaos') {
     try {
       const parsed = JSON.parse(combinedStdout);
-      const passed = Number(parsed?.summary?.passedScenarios ?? 0);
-      const total = Number(parsed?.summary?.totalScenarios ?? 0);
-      const failed = Number(parsed?.summary?.failedScenarios ?? 0);
-      const assertions = Number(parsed?.summary?.totalAssertions ?? 0);
-      const extCalls = Number(parsed?.networkIsolation?.externalCallsAttempted ?? 0);
+      const passed = parsed?.summary?.passedScenarios;
+      const total = parsed?.summary?.totalScenarios;
+      const failed = parsed?.summary?.failedScenarios;
+      const assertions = parsed?.summary?.totalAssertions;
+      const warnings = parsed?.summary?.warnings;
+      const extCalls = parsed?.networkIsolation?.externalCallsAttempted;
+      const extBlocked = parsed?.networkIsolation?.externalCallsBlocked;
       const digest = parsed?.digest ?? null;
-      metrics = { passedScenarios: passed, totalScenarios: total, failedScenarios: failed, assertions, externalCallsAttempted: extCalls, digest };
-      if (parsed?.summary?.status !== 'PASS' || failed > 0 || extCalls > 0) {
+      const validSchema =
+        Number.isInteger(passed) &&
+        Number.isInteger(total) &&
+        Number.isInteger(failed) &&
+        Number.isInteger(assertions) &&
+        Number.isInteger(warnings) &&
+        Number.isInteger(extCalls) &&
+        Number.isInteger(extBlocked) &&
+        typeof digest === 'string' &&
+        /^[0-9a-f]{64}$/.test(digest);
+
+      if (!validSchema) {
         status = 'FAIL';
+        detail = 'Incomplete or malformed chaos JSON summary';
+      } else {
+        metrics = {
+          passedScenarios: passed,
+          totalScenarios: total,
+          failedScenarios: failed,
+          assertions,
+          warnings,
+          externalCallsAttempted: extCalls,
+          externalCallsBlocked: extBlocked,
+          digest,
+        };
+        if (
+          parsed?.summary?.status !== 'PASS' ||
+          total <= 0 ||
+          passed !== total ||
+          failed !== 0 ||
+          assertions <= 0 ||
+          warnings !== 0 ||
+          extCalls !== 0 ||
+          extBlocked !== 0
+        ) {
+          status = 'FAIL';
+        }
+        detail = `${passed}/${total} scenarios · ${assertions} assertions · ${extCalls} ext net`;
       }
-      detail = `${passed}/${total} scenarios · ${assertions} assertions · ${extCalls} ext net`;
     } catch (err) {
       status = 'FAIL';
       detail = `Invalid chaos JSON output: ${err instanceof Error ? err.message : String(err)}`;
@@ -298,6 +427,8 @@ export function runSingleGate(gate, opts = {}) {
     command: gate.displayCmd ?? `${gate.cmd} ${(gate.args || []).join(' ')}`.trim(),
     status,
     exitCode,
+    signal,
+    timedOut,
     durationMs,
     detail,
     metrics,
@@ -317,14 +448,32 @@ export function runCiGate(options = {}) {
   const startMs = performance.now();
   const rootDir = path.resolve(options.rootDir ?? DEFAULT_ROOT);
   const failFast = Boolean(options.failFast);
+  const validatedSeed = normalizeOptionalSeed(options.seed);
+  if (
+    options.timeoutMs !== undefined &&
+    (typeof options.timeoutMs !== 'number' || !Number.isInteger(options.timeoutMs) || options.timeoutMs < 1)
+  ) {
+    throw new RangeError(`Invalid timeoutMs: expected positive integer (got ${String(options.timeoutMs)})`);
+  }
   const allGates = options.gates ?? buildDefaultGates(rootDir, {
     buildWebapp: options.buildWebapp,
-    seed: options.seed,
+    seed: validatedSeed,
   });
 
   let selectedGates = allGates;
-  if (Array.isArray(options.only) && options.only.length > 0) {
-    const wanted = new Set(options.only.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  if (options.only !== undefined && options.only !== null) {
+    if (!Array.isArray(options.only) || options.only.length === 0) {
+      throw new RangeError(
+        `Empty or invalid --only gate selector. Valid gates: ${allGates.map((g) => g.id).join(', ')}`,
+      );
+    }
+    const normalizedEntries = options.only.map((s) => (typeof s === 'string' ? s.trim().toLowerCase() : ''));
+    if (normalizedEntries.some((s) => s.length === 0)) {
+      throw new RangeError(
+        `--only selector contains an empty gate ID. Valid gates: ${allGates.map((g) => g.id).join(', ')}`,
+      );
+    }
+    const wanted = new Set(normalizedEntries);
     selectedGates = allGates.filter((g) => wanted.has(g.id.toLowerCase()));
     const unknown = [...wanted].filter((id) => !allGates.some((g) => g.id.toLowerCase() === id));
     if (unknown.length > 0 || selectedGates.length === 0) {
@@ -388,7 +537,8 @@ export function runCiGate(options = {}) {
     }
   }
 
-  const overallStatus = failedGates === 0 && passedGates === selectedGates.length ? 'PASS' : 'FAIL';
+  const overallStatus =
+    selectedGates.length > 0 && failedGates === 0 && passedGates === selectedGates.length ? 'PASS' : 'FAIL';
 
   return {
     gate: 'goalchain-ci-quality-gate',
@@ -500,13 +650,28 @@ export function parseCliArgs(argv) {
     else if (arg === '--build-webapp') opts.buildWebapp = true;
     else if (arg === '--verbose') opts.verbose = true;
     else if (arg === '--help' || arg === '-h') opts.help = true;
-    else if (arg === '--root' && argv[i + 1]) opts.root = path.resolve(argv[++i]);
-    else if (arg === '--only' && argv[i + 1]) {
-      opts.only = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
-    } else if (arg === '--seed' && argv[i + 1]) {
+    else if (arg === '--root') {
+      const next = argv[++i];
+      if (!next || next.trim().length === 0 || next.startsWith('-')) {
+        throw new RangeError('Missing value for --root');
+      }
+      opts.root = path.resolve(next);
+    } else if (arg === '--only') {
       const raw = argv[++i];
-      if (!/^\d+$/.test(raw)) throw new RangeError(`Invalid --seed value: "${raw}"`);
-      opts.seed = Number(raw) >>> 0;
+      if (raw === undefined || raw.trim().length === 0 || raw.startsWith('-')) {
+        throw new RangeError(`Missing or empty value for --only: ${JSON.stringify(raw ?? '')}`);
+      }
+      const parts = raw.split(',').map((s) => s.trim());
+      if (parts.length === 0 || parts.some((p) => p.length === 0)) {
+        throw new RangeError(`Invalid --only selector (empty gate ID): "${raw}"`);
+      }
+      opts.only = parts;
+    } else if (arg === '--seed') {
+      const raw = argv[++i];
+      if (raw === undefined || !/^\d+$/.test(raw) || BigInt(raw) > BigInt(MAX_UINT32)) {
+        throw new RangeError(`Invalid --seed value (expected uint32 0..${MAX_UINT32}): "${raw ?? ''}"`);
+      }
+      opts.seed = Number(raw);
     } else {
       throw new RangeError(`Unknown CLI argument: "${arg}"`);
     }
