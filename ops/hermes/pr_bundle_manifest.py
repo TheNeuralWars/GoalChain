@@ -164,21 +164,27 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "goalworld-site": {
         "kind": "consolidated_bundle",
         "merge_order": 1,
-        "head_sha": "a20181fc",
+        "head_sha": "93762d03",
         "pr_title": "feat(site): consolidate GoalWorld Site, Living Canon v7.1 & EN/ES Reader Wave (2026-12-22)",
         "merge_rationale": (
             "Merge #1 — establishes the locked Canon v7.1 source of truth "
             "(`canon/v7.1/canon_facts.json`), strict Living Canon Compiler, "
-            "EN/ES literary surfaces including the cross-account peer-reviewed Bilingual Interactive "
-            "Canon v7.1 Character & Faction Explorer + Reading Guide (`/universe`, `/es/universe`), "
-            "hardened Bilingual SEO/hreflang/JSON-LD parity, "
-            "Press-Kit/Intent-Queue EN/ES, Kit 10366763 endpoint allowlist & XSS-safe deck integrity, "
-            "and brand-wall CI baseline (4/4 strict CI gates PASS) relied on by all downstream PRs."
+            "EN/ES literary surfaces including the Bilingual EN/ES Honest '2027' Launch Milestone "
+            "Roadmap & XSS-safe Shareable Canon Quote Deep-Links (`/book`, `/es/book`), the "
+            "cross-account peer-reviewed Bilingual Interactive Canon v7.1 Character & Faction "
+            "Explorer + Reading Guide (`/universe`, `/es/universe`), hardened Bilingual "
+            "SEO/hreflang/JSON-LD parity, Press-Kit/Intent-Queue EN/ES, Kit 10366763 endpoint "
+            "allowlist & XSS-safe deck integrity, and brand-wall CI baseline (4/4 strict CI gates "
+            "PASS) relied on by all downstream PRs."
         ),
         "summary": (
             "Consolidates the GoalWorld literary web platform and Living Canon v7.1 toolchain "
-            "into a single verified PR (`a20181fc`) spanning 18 built pages and 12 literary surfaces: "
-            "EN/ES book landing pages (`/book`, `/es/book`), interactive spoiler-free Universe Atlas "
+            "into a single verified PR (`93762d03`) spanning 18 built pages and 12 literary surfaces: "
+            "EN/ES book landing pages (`/book`, `/es/book`) with the Bilingual EN/ES Honest '2027' "
+            "Launch Milestone Roadmap and XSS-safe Shareable Canon Quote Deep-Links "
+            "(`goalworld_site/src/assets/js/book-quotes.js`, `book.html`, `es-book.html`, `site.css`, "
+            "`build.mjs`: zero-dependency XSS/prototype-pollution resistance, clipboard/ARIA polish, "
+            "and Canon v7.1 Kit 10366763 CTA compliance), interactive spoiler-free Universe Atlas "
             "with cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & "
             "Faction Explorer + Reading Guide (`goalworld_site/src/assets/js/canon-explorer.js`: "
             "zero-dependency XSS & prototype-pollution resistance, NFD diacritic keyword search, "
@@ -191,7 +197,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "allowlist & XSS-safe deck escaping), Studio Pulse gate, strict Bilingual EN/ES "
             "SEO/hreflang/sitemap/JSON-LD parity + Press-Kit/Intent-Queue EN/ES/Kit 10366763 integrity "
             "suites, bilingual editorial parity verification, and unified strict site CI "
-            "(228 site unit tests across 4/4 strict CI gates PASS + 13 editorial parity tests = 241 verified tests)."
+            "(233 site unit tests across 4/4 strict CI gates PASS, 0 errors, 0 warnings + 13 editorial parity tests = 246 verified tests)."
         ),
         "included_branches": (
             "feat/book-funnel-brand-sep-20261221",
@@ -213,7 +219,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 "scope": "build",
             },
             {
-                "label": "Run full GoalWorld Site & Canon unittest suite (228 tests, 4/4 strict CI gates PASS)",
+                "label": "Run full GoalWorld Site & Canon unittest suite (233 tests, 4/4 strict CI gates PASS)",
                 "command": "python3 -m unittest discover -s goalworld_site/tools/tests -v",
                 "scope": "unit_tests",
             },
@@ -224,7 +230,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 241,
+            "total": 246,
             "runner": (
                 "python3 -m unittest discover -s goalworld_site/tools/tests -v && "
                 "python3 -m unittest discover -s scripts/editorial_suite/tests -v"
@@ -232,6 +238,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "suites": (
                 {"file": "goalworld_site/tools/tests/test_bilingual_seo_schema.py", "count": 8},
                 {"file": "goalworld_site/tools/tests/test_book_funnel.py", "count": 8},
+                {"file": "goalworld_site/tools/tests/test_book_roadmap_and_quotes.py", "count": 5},
                 {"file": "goalworld_site/tools/tests/test_check_banned_strings.py", "count": 9},
                 {"file": "goalworld_site/tools/tests/test_es_book_surface.py", "count": 11},
                 {"file": "goalworld_site/tools/tests/test_es_universe_surface.py", "count": 9},
@@ -249,7 +256,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             ),
         },
         "checklist": (
-            "Verified head `a20181fc`: 228 site unit tests (4/4 strict CI gates PASS) + 13 editorial parity tests (`241` total, including cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
+            "Verified head `93762d03`: 233 site unit tests (4/4 strict CI gates PASS, 0 errors, 0 warnings) + 13 editorial parity tests (`246` total, including Bilingual EN/ES Honest '2027' Launch Milestone Roadmap & XSS-safe Shareable Canon Quote Deep-Links in `book-quotes.js` / `book.html` / `es-book.html` / `site.css` / `build.mjs` / `test_book_roadmap_and_quotes.py` [5 tests], plus cross-account peer-reviewed Bilingual EN/ES Interactive Canon v7.1 Character & Faction Explorer + Reading Guide in `canon-explorer.js` / `test_universe_canon_explorer.py` [9 tests] with XSS/prototype-pollution resistance, NFD diacritic keyword search, NFKC/ZWSP/NFD policy folding & EN/ES entity parity in `build.mjs`, plus hardened Bilingual SEO, Canon v7.1 guards, Kit 10366763 endpoint allowlist & XSS-safe deck) across 18 built pages, 12 literary surfaces, and EN+ES Quote Studio & Intent Decks.",
             "Canon v7.1 locked facts verified: 15 chapters + epilogue, $0.99 launch week / $3.99 regular, Neo-Citania, 432 Hz / 528 Hz resonance.",
             "Public release window strictly `2027` only (zero exact day/month/quarter launch dates, zero unverified retailer/store names, waitlist-only Kit form 10366763).",
             "Character relationship invariant verified: Kora Vega is Mileo Chen's partner / pareja (zero Book 1 ending spoilers).",
@@ -261,7 +268,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
     "film-pipeline": {
         "kind": "consolidated_bundle",
         "merge_order": 2,
-        "head_sha": "d2b5d0f4",
+        "head_sha": "1603f7c7",
         "pr_title": "feat(film): consolidate Neural Wars Film Pipeline, Continuity QC & Pre-QC Review Board (2026-12-22)",
         "merge_rationale": (
             "Merge #2 — builds on Canon v7.1 locked tokens from Merge #1 to land visual "
@@ -270,12 +277,14 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "cross-account peer-reviewed hardening across `festival_bundle.py`, `canon_lint.py`, "
             "and `visual_drift_preqc.py` (expanded homoglyph/ZWSP/Braille filler folding, "
             "`O_NONBLOCK` FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs & "
-            "symlink/traversal refusal), `preqc review-sheet` + `preqc director-pack`, and the "
-            "deterministic `preqc festival-bundle` Festival Dossier & Tech-Spec Pack CLI (8 fail-closed gates)."
+            "symlink/traversal refusal), `preqc review-sheet` + `preqc director-pack`, the "
+            "deterministic `preqc festival-bundle` Festival Dossier & Tech-Spec Pack CLI (8 fail-closed gates), "
+            "and the deterministic `preqc trailer-pack` Teaser/Trailer Cut Readiness & Shot-Continuity "
+            "Matrix CLI (7 fail-closed gates)."
         ),
         "summary": (
-            "Consolidates The Neural Wars visual production and offline QC pipeline (`d2b5d0f4`, "
-            "143 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
+            "Consolidates The Neural Wars visual production and offline QC pipeline (`1603f7c7`, "
+            "152 pipeline unit tests): Canon v7.1 prompt/storyboard linter, continuity validator, "
             "Asset-to-Reel 9:16 vertical shortform factory with 12 verified reel recipes (`FC-R01..FC-R12`) "
             "and pure-NumPy 528 Hz sound bed for the 2027 campaign, chapter-to-shot lineage graph, "
             "hardened `preqc review-sheet` HTML visual-drift review board (WCAG toolbar, palette swatches, "
@@ -291,6 +300,12 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "gates (Canon v7.1 compliance, explicit `'Made with AI'` disclosure, zero-AI-voice, SHA-256 "
             "asset checksums inside allowed root, strict finite tech-spec schema, strict finite JSON, "
             "`O_NOFOLLOW` symlink/traversal refusal, and zero secrets/placeholders), "
+            "the deterministic `preqc trailer-pack` CLI subcommand (`tools/neural_wars_pipeline/trailer_pack.py`, "
+            "wired into `visual_drift_preqc.py` & `__main__.py`) generating byte-deterministic JSON + "
+            "Markdown Teaser/Trailer Cut Readiness & Shot-Continuity Matrices enforcing 7 fail-closed gates "
+            "(beat pacing/runtime, aspect/FPS uniformity, shot continuity, explicit `'Made with AI'` "
+            "end-card & captions, zero-AI-voice with homoglyph/ZWSP folding, Canon v7.1 lint, and "
+            "symlink/FIFO/strict finite JSON safety), "
             "plus the Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite."
         ),
         "included_branches": (
@@ -301,7 +316,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Run full Neural Wars Film Pipeline unittest suite (143 tests)",
+                "label": "Run full Neural Wars Film Pipeline unittest suite (152 tests)",
                 "command": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
                 "scope": "unit_tests",
             },
@@ -315,7 +330,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 143,
+            "total": 152,
             "runner": "python3 -m unittest discover -s tools/neural_wars_pipeline/tests -v",
             "suites": (
                 {"file": "tools/neural_wars_pipeline/tests/test_canon_continuity_qc.py", "count": 36},
@@ -324,23 +339,24 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
                 {"file": "tools/neural_wars_pipeline/tests/test_qc_reviewer.py", "count": 6},
                 {"file": "tools/neural_wars_pipeline/tests/test_reel_canon_and_disclosure_gate.py", "count": 13},
                 {"file": "tools/neural_wars_pipeline/tests/test_shortform_assembler.py", "count": 20},
+                {"file": "tools/neural_wars_pipeline/tests/test_trailer_pack.py", "count": 9},
                 {"file": "tools/neural_wars_pipeline/tests/test_visual_drift_preqc.py", "count": 39},
             ),
         },
         "checklist": (
-            "Verified head `d2b5d0f4`: 143 film-pipeline unit tests green; includes cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/ZWSP/Braille filler folding, `O_NONBLOCK` FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs & symlink/traversal refusal), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
-            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, director packs, and festival bundles.",
-            "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels, festival dossiers, and tooling).",
+            "Verified head `1603f7c7`: 152 film-pipeline unit tests green; includes `preqc trailer-pack` deterministic Teaser/Trailer Cut Readiness & Shot-Continuity Matrix CLI (`trailer_pack.py`, wired into `visual_drift_preqc.py` & `__main__.py`, `test_trailer_pack.py` [9 tests] enforcing 7 fail-closed gates: beat pacing/runtime, aspect/FPS uniformity, shot continuity, `'Made with AI'` end-card & captions, zero-AI-voice with homoglyph/ZWSP folding, Canon v7.1 lint, symlink/FIFO/strict finite JSON safety), cross-account peer-reviewed `preqc festival-bundle` deterministic Festival Dossier & Tech-Spec Pack CLI (`festival_bundle.py` / `test_festival_bundle.py`, 13 tests enforcing 8 fail-closed gates) plus hardened `canon_lint.py` and `visual_drift_preqc.py` (expanded homoglyph/ZWSP/Braille filler folding, `O_NONBLOCK` FIFO safety, strict finite JSON/bool-as-int/secret-key guards, canonical IDs & symlink/traversal refusal), `preqc director-pack`, `preqc review-sheet`, Canon v7.1 / 'Made with AI' disclosure / zero-AI-voice / lineage integrity suite, and 12 verified reel recipes (`FC-R01..FC-R12`) validated.",
+            "Explicit `'Made with AI'` disclosure enforced across all AI video assets, recipes, Pre-QC review sheets, director packs, festival bundles, and trailer packs.",
+            "Zero AI voice policy strictly enforced (Nico's human voice or captions-only across all reels, festival dossiers, trailer packs, and tooling).",
             "Canon v7.1 visual invariants enforced: Neo-Citania palette, Mileo Chen, Kora Vega (Mileo Chen's partner / pareja), Sierra Catalano, 432 Hz -> 528 Hz visual resonance, release window `2027` only.",
             "Strict literary/film brand wall preserved (zero unverified retailer/store names, zero exact launch dates, zero Book 1 ending spoilers).",
-            "`preqc review-sheet`, `preqc director-pack` & `preqc festival-bundle` hardened against XSS/Markdown injection, homoglyph/ZWSP evasion, non-finite JSON, malformed hex/world/tech-spec tokens, SHA-256 asset mismatch, subprocess hangs, non-deterministic timestamp drift, craft-gate bypasses, and parent/target symlink/traversal (`O_NOFOLLOW`).",
+            "`preqc review-sheet`, `preqc director-pack`, `preqc festival-bundle` & `preqc trailer-pack` hardened against XSS/Markdown injection, homoglyph/ZWSP evasion, non-finite JSON, malformed hex/world/tech-spec tokens, SHA-256 asset mismatch, subprocess hangs, non-deterministic timestamp drift, craft-gate bypasses, FIFO traps, and parent/target symlink/traversal (`O_NOFOLLOW`).",
             "Zero secrets, zero paid API calls during offline QC, zero production deploy; awaits human review gate before merge to `main`.",
         ),
     },
     "goalchain-devnet": {
         "kind": "consolidated_bundle",
         "merge_order": 3,
-        "head_sha": "745ae459",
+        "head_sha": "a1b32461",
         "pr_title": "feat(goalchain): consolidate Devnet Arcade Sandbox, Proof-of-Matchday & Ephemeral Session Keys (2026-12-22)",
         "merge_rationale": (
             "Merge #3 — isolated GoalChain Play Devnet sandbox kept cleanly separated from "
@@ -349,24 +365,32 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "clock-boundary / no-mainnet fail-closed hardening, the cross-account peer-reviewed "
             "pure offline-testable Deterministic Devnet Achievement-Proof & Leaderboard Replay "
             "Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`), "
+            "the Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier "
+            "(`goalchain-sdk/src/seasonSnapshot.ts` + rebuilt `goalchain-sdk/dist/`), "
             "and Devnet-only guardrails."
         ),
         "summary": (
-            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`745ae459`) across SDK, API, "
+            "Consolidates the GoalChain Play Devnet-only arcade sandbox (`a1b32461`) across SDK, API, "
             "and webapp: Anchor IDL & Devnet guardrails, offline chaos/simulation harness, webapp "
             "E2E/i18n/a11y audit fixes (0 a11y/i18n/E2E findings), deterministic SHA-256 Proof-of-Matchday "
             "verifier with EN/ES Tactical Copilot, gasless ephemeral Devnet session keys (<15s arcade "
             "onboarding) with cross-account peer-reviewed Devnet session LRU tombstone survival, "
             "clock-boundary & cross-type nonce replay defense, and zero-mainnet fail-closed hardening, "
-            "plus the cross-account peer-reviewed pure offline-testable Deterministic Devnet "
+            "the cross-account peer-reviewed pure offline-testable Deterministic Devnet "
             "Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` "
             "+ rebuilt `goalchain-sdk/dist/`: SHA-256/HMAC-SHA256 receipts, prototype-pollution & "
             "BigInt/numeric bounds hardening, bounded anti-replay nonce store with watermark eviction "
             "boundary & tombstone tracking, order-invariant deterministic leaderboard replay with "
             "Merkle odd-leaf/single-leaf SHA-256 snapshot verification, and Unicode zero-mainnet & "
-            "zero-investment fail-closed guards), all 8 Node suites green (115 verified Node tests "
-            "across SDK, API, Webapp, E2E/chaos/hygiene & 11/11 Leaderboard Replay Verifier) plus "
-            "unified offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
+            "zero-investment fail-closed guards), and the Deterministic Devnet Season Snapshot & "
+            "Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, "
+            "rebuilt `goalchain-sdk/dist/`: canonical JSON + odd-leaf domain-separated Merkle roots & "
+            "proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema "
+            "versioning, prototype-pollution & BigInt bounds hardening, and strict devnet-only & "
+            "zero-investment/zero-yield fail-closed guards), all 9 Node suites green (119 verified Node "
+            "tests across core 72 [SDK, Season Snapshot, API, Webapp, Arcade E2E] + extended 47 "
+            "[a11y/i18n, chaos, Devnet hygiene, 11/11 Leaderboard Replay Verifier]) plus unified "
+            "offline Devnet Arcade E2E smoke harness (`7/7` checks, `229` assertions)."
         ),
         "included_branches": (
             "feat/agy-goalchain-audit-innovation-20261221",
@@ -377,9 +401,10 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "extra_verification_commands": (
             {
-                "label": "Run core GoalChain SDK, API, Webapp & Arcade E2E Node tests (68 tests)",
+                "label": "Run core GoalChain SDK, Season Snapshot, API, Webapp & Arcade E2E Node tests (72 tests)",
                 "command": (
                     "node --test goalchain-sdk/tests/sdk.test.mjs "
+                    "goalchain-sdk/tests/seasonSnapshot.test.mjs "
                     "goalchain_api/tests/api.test.mjs "
                     "goalchain_webapp/tests/webapp.test.mjs "
                     "tests/test_goalchain_arcade_e2e.mjs"
@@ -406,15 +431,17 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             },
         ),
         "test_counts": {
-            "total": 115,
+            "total": 119,
             "runner": (
-                "node --test goalchain-sdk/tests/sdk.test.mjs goalchain_api/tests/api.test.mjs "
-                "goalchain_webapp/tests/webapp.test.mjs goalchain_webapp/tests/webapp_a11y_i18n_e2e.test.mjs "
+                "node --test goalchain-sdk/tests/sdk.test.mjs goalchain-sdk/tests/seasonSnapshot.test.mjs "
+                "goalchain_api/tests/api.test.mjs goalchain_webapp/tests/webapp.test.mjs "
+                "goalchain_webapp/tests/webapp_a11y_i18n_e2e.test.mjs "
                 "tests/test_goalchain_arcade_e2e.mjs tests/test_goalchain_chaos_harness.mjs "
                 "tests/test_goalchain_devnet_hygiene.mjs tests/test_goalchain_leaderboard_verifier.mjs"
             ),
             "suites": (
                 {"file": "goalchain-sdk/tests/sdk.test.mjs", "count": 23},
+                {"file": "goalchain-sdk/tests/seasonSnapshot.test.mjs", "count": 4},
                 {"file": "goalchain_api/tests/api.test.mjs", "count": 19},
                 {"file": "goalchain_webapp/tests/webapp.test.mjs", "count": 12},
                 {"file": "tests/test_goalchain_arcade_e2e.mjs", "count": 14},
@@ -425,8 +452,8 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             ),
         },
         "checklist": (
-            "Verified head `745ae459`: Devnet-only; includes cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary) and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 8 Node suites green (`115` Node tests + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
-            "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, leaderboard replay verifier, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
+            "Verified head `a1b32461`: Devnet-only; includes Deterministic Devnet Season Snapshot & Badge-Claim Export Verifier (`goalchain-sdk/src/seasonSnapshot.ts`, exported in `index.ts`, rebuilt `goalchain-sdk/dist/`, `goalchain-sdk/tests/seasonSnapshot.test.mjs` [4 tests]: canonical JSON + odd-leaf domain-separated Merkle roots & proofs, duplicate-claim/double-mint prevention via `DevnetBadgeClaimRegistry`, schema versioning, prototype-pollution & BigInt bounds hardening, strict devnet-only & zero-investment/zero-yield fail-closed guards), cross-account peer-reviewed Deterministic Devnet Achievement-Proof & Leaderboard Replay Verifier (`goalchain-sdk/src/leaderboardVerifier.ts` + rebuilt `goalchain-sdk/dist/`, `tests/test_goalchain_leaderboard_verifier.mjs` [11 tests] hardening prototype-pollution, BigInt/numeric bounds, Merkle odd-leaf/single-leaf edge cases, Unicode zero-mainnet and zero-investment guards, and nonce watermark eviction boundary), and cross-account peer-reviewed Devnet session LRU tombstone/clock-boundary/no-mainnet fail-closed hardening; all 9 Node suites green (`119` Node tests: core 72 + extended 47 + `7/7` offline Arcade E2E smoke with `229` assertions + `0` a11y/i18n/E2E findings).",
+            "Solana Devnet / Localnet sandbox strictly enforced across SDK, API, webapp, season snapshot verifier, leaderboard replay verifier, and smoke harness (zero mainnet RPC endpoints, zero mainnet deployment, zero real-money claims).",
             "Arcade copy compliance verified: zero investment language, zero presale language, zero revenue-share language, zero yield language, zero P2E language.",
             "Brand-wall book guard verified in `goalchain_arcade_e2e_smoke.mjs --strict` (literary surfaces remain completely decoupled from Devnet arcade tooling).",
             "Canon v7.1 global copy discipline respected where referenced: `2027` window only, zero unverified retailer/store names, Kora Vega = Mileo Chen's partner / pareja, `'Made with AI'` & zero AI voice.",
@@ -519,7 +546,7 @@ _PR_SUPPLEMENTAL_SPECS: Dict[str, Dict[str, Any]] = {
             "Python 3 stdlib only; zero external network calls, zero destructive git ops, zero third-party packages, zero spend (`peer_qa_relay.py` schema `1.2.0` + `pr_bundle_manifest.py` + `verify_all_bundles.py`, 59 ops unit tests green).",
             "Kernel-enforced `O_DIRECTORY | O_NOFOLLOW` ancestor & target symlink refusal, trailing-slash/FIFO rejection, and atomic temp+replace writes verified on `--out-md`, `--out-json`, `--verify-json`, and `--bundle-status`.",
             "Unicode NFKC/NFD & zero-width/BiDi bypass hardening verified on forbidden-term, secret, and offline-command guards; strict finite RFC 8259 JSON (`allow_nan=False`) and fail-closed rejection enforced on empty/malformed PR titles, branch names, and SHAs.",
-            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`a20181fc`, `d2b5d0f4`, `745ae459`) + standalone ops branch (`4/4` branches, 558 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
+            "Deterministic JSON verification manifest & offline runner matrix cover all 3 consolidated PR bundles (`93762d03`, `1603f7c7`, `a1b32461`) + standalone ops branch (`4/4` branches, 576 verified automated tests, 19/19 dry-run checks) with 1:1 branch/SHA cross-consistency testing.",
             "Strict public-copy compliance verified across all generated PR descriptions: `2027` window only, zero unverified retailer/store names, zero exact launch dates, Kora Vega = Mileo Chen's partner / pareja, Devnet-only sandbox, zero investment language, `'Made with AI'` & zero AI voice.",
             "Zero secrets in code, manifests, docs, or test fixtures; defense-in-depth secret redaction active.",
             "Zero production deploy, zero automatic git push/merge; awaits human review gate before merge to `main`.",
