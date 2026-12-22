@@ -145,7 +145,7 @@ export function NFTMarketplace() {
 
       alert(t('purchase_confirmed') + ' ' + player.name + ' (' + signature.slice(0, 10) + ')');
       window.dispatchEvent(new Event('storage'));
-      window.open(explorerTxUrl(signature, connection), '_blank');
+      window.open(explorerTxUrl(signature, connection), '_blank', 'noopener,noreferrer');
 
     } catch (err) {
       console.error('Solana transaction error:', err);

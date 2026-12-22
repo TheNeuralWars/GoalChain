@@ -11,8 +11,10 @@ import {
   extractPlaceholders,
   findDuplicateJsonKeys,
   isSecretPath,
+  parseHtmlOpeningTags,
   parseJsxOpeningTag,
   runWebappAudit,
+  scanLocaleValueForPolicyViolations,
 } from '../scripts/check_webapp_a11y_i18n_e2e.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -397,9 +399,193 @@ test('Unit helpers: balanced JSX parser, placeholder extraction, duplicate JSON 
   const dups = findDuplicateJsonKeys('{\n  "nested": { "a": "1", "a": "2" }\n}');
   assert.equal(dups.length, 1);
   assert.equal(dups[0].key, 'a');
+  assert.equal(dups[0].path, 'nested.a');
 
   assert.equal(isSecretPath('/repo/.env'), true);
   assert.equal(isSecretPath('/repo/.env.production'), true);
   assert.equal(isSecretPath('/repo/creds/wallet.json'), true);
   assert.equal(isSecretPath('/repo/src/i18n/locales/en.json'), false);
+});
+
+test('Hardening regression: escaped duplicate JSON keys with nested paths and strict malformed placeholder detection', () => {
+  // Unicode-escaped duplicate key inside nested objects
+  const rawEscaped = [
+    '{',
+    '  "outer": {',
+    '    "inner": {',
+    '      "dup": "first",',
+    '      "\\u0064up": "second"',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  const dups = findDuplicateJsonKeys(rawEscaped);
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].key, 'dup');
+  assert.equal(dups[0].path, 'outer.inner.dup');
+  assert.equal(dups[0].firstLine, 4);
+  assert.equal(dups[0].duplicateLine, 5);
+
+  // Triple braces, empty braces, spaced single-brace, and stray/unbalanced braces
+  for (const bad of ['{{{token}}}', '{{}}', '{}', '{ token }', 'Hi {name', 'Hi name}']) {
+    const ph = extractPlaceholders(bad);
+    assert.equal(ph.hasMalformed, true, `expected malformed flag for "${bad}"`);
+    assert.equal(ph.hasMalformedDouble, true, `expected backward-compat hasMalformedDouble for "${bad}"`);
+    assert.equal(ph.all.length, 0, `expected no valid tokens extracted from "${bad}"`);
+  }
+
+  // End-to-end fixture enforcement for malformed placeholder + escaped duplicate key
+  const dir = createCleanTempFixture();
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'src', 'i18n', 'locales', 'en.json'),
+      '{\n  "welcome_user": "Hello {{{username}}}",\n  "action_close": "Close",\n  "\\u0061ction_close": "Close 2"\n}\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(dir, 'src', 'i18n', 'locales', 'es.json'),
+      '{\n  "welcome_user": "Hola { username }",\n  "action_close": "Cerrar"\n}\n',
+      'utf8',
+    );
+    const report = runWebappAudit({ rootDir: dir, strict: true });
+    assert.equal(report.summary.status, 'FAIL');
+    const ruleIds = report.findings.map((f) => f.ruleId);
+    assert.ok(ruleIds.includes('i18n-duplicate-key'), 'must catch Unicode-escaped duplicate key');
+    assert.ok(ruleIds.includes('i18n-malformed-placeholder'), 'must catch triple/spaced brace placeholders');
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('Hardening regression: multi-occurrence, clause-boundary, and inline-HTML policy scanning in locale values', () => {
+  // First-match disclaimer masking & cross-clause negation must not hide later violations
+  const maskedHits = scanLocaleValueForPolicyViolations(
+    'Zero passive income; earn guaranteed returns today.',
+  );
+  assert.deepEqual(
+    maskedHits.map((h) => h.ruleId),
+    ['i18n-no-investment-promise'],
+  );
+
+  // Same-rule second occurrence after negated first occurrence
+  const secondOccHits = scanLocaleValueForPolicyViolations(
+    'No passive income. Earn passive income daily!',
+  );
+  assert.equal(secondOccHits.length, 1);
+  assert.equal(secondOccHits[0].ruleId, 'i18n-no-investment-promise');
+
+  // Adversative clause boundaries (", but" / ", pero") break negation scope
+  assert.equal(
+    scanLocaleValueForPolicyViolations('No fees, but guaranteed profits').length,
+    1,
+  );
+  assert.equal(
+    scanLocaleValueForPolicyViolations('Sin tarifas, pero rentabilidad pasiva').length,
+    1,
+  );
+
+  // Inline HTML tags splitting prohibited phrases must still be detected
+  const htmlSplitHits = scanLocaleValueForPolicyViolations(
+    'Earn <strong>guaranteed</strong> <em>returns</em> with <span>real funds</span>',
+  );
+  const htmlRuleIds = new Set(htmlSplitHits.map((h) => h.ruleId));
+  assert.ok(htmlRuleIds.has('i18n-no-investment-promise'));
+  assert.ok(htmlRuleIds.has('i18n-no-mainnet-sol'));
+
+  // Expanded APY / token-sale / mainnet patterns
+  const expandedIds = new Set(
+    scanLocaleValueForPolicyViolations('Up to 18% APY in the public token sale live on mainnet').map(
+      (h) => h.ruleId,
+    ),
+  );
+  assert.ok(expandedIds.has('i18n-no-apy-guarantee'));
+  assert.ok(expandedIds.has('i18n-no-token-sale'));
+  assert.ok(expandedIds.has('i18n-no-mainnet-sol'));
+
+  // Legitimate same-clause disclaimers remain 0 false positives
+  const safeHits = scanLocaleValueForPolicyViolations(
+    'Zero guaranteed returns, no token-sale, simulated 12% APY on Devnet (no real funds).',
+  );
+  assert.equal(safeHits.length, 0);
+
+  // End-to-end fixture enforcement
+  const dir = createCleanTempFixture();
+  try {
+    writeFileEnsureDir(
+      path.join(dir, 'src', 'i18n', 'locales', 'en.json'),
+      JSON.stringify({
+        welcome_user: 'No fees, but <b>guaranteed</b> returns for {username}',
+        match_summary: 'Club {{club}} scored {goals} goals on Devnet.',
+        action_close: 'Close',
+      }),
+    );
+    const report = runWebappAudit({ rootDir: dir, strict: true });
+    assert.equal(report.summary.status, 'FAIL');
+    assert.ok(report.findings.some((f) => f.ruleId === 'i18n-no-investment-promise'));
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test('Hardening regression: HTML unquoted self-closing attrs, commented <title>, empty id, and multiline <script> placeholder line numbers', () => {
+  // Unquoted attribute immediately preceding "/>" must not swallow the trailing "/"
+  const parsedTags = parseHtmlOpeningTags('<img src=/assets/app-clean.js/><link rel=stylesheet href=/assets/a.css/>');
+  assert.equal(parsedTags.length, 2);
+  assert.equal(parsedTags[0].attrs.get('src'), '/assets/app-clean.js');
+  assert.equal(parsedTags[1].attrs.get('href'), '/assets/a.css');
+
+  const dir = createCleanTempFixture();
+  try {
+    const htmlLines = [
+      '<!doctype html>',
+      '<html lang="en">',
+      '  <head>',
+      '    <meta charset="UTF-8" />',
+      '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+      '    <meta name="description" content="GoalChain Devnet Sandbox" />',
+      '    <!-- <title>Commented Out Title Should Not Pass</title> -->',
+      '    <link rel=modulepreload href=/assets/app-clean.js/>',
+      '    <script type="module" src="/assets/app-clean.js"></script>',
+      '    <script>',
+      '      const ok = "{{IGNORED_INSIDE_INLINE_SCRIPT}}";',
+      '      const multi = 2;',
+      '    </script>',
+      '  </head>',
+      '  <body>',
+      '    <div id="root"></div>',
+      '    <div id=""></div>',
+      '    <span id="   "></span>',
+      '    <p>{{LEAKED_AFTER_SCRIPT}}</p>',
+      '  </body>',
+      '</html>',
+    ];
+    writeFileEnsureDir(path.join(dir, 'dist', 'index.html'), htmlLines.join('\n'));
+
+    const report = runWebappAudit({ rootDir: dir, strict: true });
+    assert.equal(report.summary.status, 'FAIL');
+
+    // Commented <title> does not satisfy html-missing-title
+    assert.ok(report.findings.some((f) => f.ruleId === 'html-missing-title'));
+
+    // Unquoted self-closing <link href=/assets/app-clean.js/> resolves cleanly (0 broken-asset findings)
+    assert.equal(
+      report.findings.filter((f) => f.ruleId === 'html-broken-asset').length,
+      0,
+    );
+
+    // Empty / whitespace-only HTML id attributes are caught with exact line numbers
+    const emptyIdFindings = report.findings.filter((f) => f.ruleId === 'html-empty-id');
+    assert.equal(emptyIdFindings.length, 2);
+    assert.deepEqual(
+      emptyIdFindings.map((f) => f.line),
+      [17, 18],
+    );
+
+    // Inline <script> body is masked with preserved newlines so line number stays exact (line 19)
+    const phFindings = report.findings.filter((f) => f.ruleId === 'html-unresolved-placeholder');
+    assert.equal(phFindings.length, 1);
+    assert.equal(phFindings[0].line, 19);
+  } finally {
+    cleanupTempDir(dir);
+  }
 });

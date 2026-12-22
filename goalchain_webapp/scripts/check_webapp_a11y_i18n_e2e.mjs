@@ -130,7 +130,7 @@ function lineNumberAt(text, index) {
  */
 export function findDuplicateJsonKeys(rawJson) {
   const duplicates = [];
-  const stack = []; // { type: 'object'|'array', keys: Map<string, number>, expectingKey: boolean }
+  const stack = []; // { type: 'object'|'array', keys: Map<string, number>, expectingKey: boolean, currentKey: string|null }
   let i = 0;
   let line = 1;
   const n = rawJson.length;
@@ -146,13 +146,13 @@ export function findDuplicateJsonKeys(rawJson) {
 
   function readString() {
     const startLine = line;
-    let str = '';
+    const startIdx = i;
     i++; // opening "
     while (i < n) {
       const ch = rawJson[i];
       if (ch === '\\') {
         if (i + 1 < n) {
-          str += ch + rawJson[i + 1];
+          if (rawJson[i + 1] === '\n') line++;
           i += 2;
           continue;
         }
@@ -160,13 +160,29 @@ export function findDuplicateJsonKeys(rawJson) {
       }
       if (ch === '"') {
         i++;
-        return { value: str, line: startLine };
+        const rawToken = rawJson.slice(startIdx, i);
+        let decoded;
+        try {
+          decoded = JSON.parse(rawToken);
+        } catch {
+          decoded = rawToken.slice(1, -1);
+        }
+        return { value: decoded, line: startLine };
       }
       if (ch === '\n') line++;
-      str += ch;
       i++;
     }
-    return { value: str, line: startLine };
+    return { value: rawJson.slice(startIdx + 1, i), line: startLine };
+  }
+
+  function currentObjectPrefix() {
+    const parts = [];
+    for (const frame of stack) {
+      if (frame.type === 'object' && frame.currentKey !== null) {
+        parts.push(frame.currentKey);
+      }
+    }
+    return parts.join('.');
   }
 
   while (i < n) {
@@ -176,16 +192,19 @@ export function findDuplicateJsonKeys(rawJson) {
     const top = stack[stack.length - 1];
 
     if (ch === '{') {
-      stack.push({ type: 'object', keys: new Map(), expectingKey: true });
+      stack.push({ type: 'object', keys: new Map(), expectingKey: true, currentKey: null });
       i++;
     } else if (ch === '[') {
-      stack.push({ type: 'array' });
+      stack.push({ type: 'array', currentKey: null });
       i++;
     } else if (ch === '}' || ch === ']') {
       stack.pop();
       i++;
     } else if (ch === ',') {
-      if (top && top.type === 'object') top.expectingKey = true;
+      if (top && top.type === 'object') {
+        top.expectingKey = true;
+        top.currentKey = null;
+      }
       i++;
     } else if (ch === ':') {
       if (top && top.type === 'object') top.expectingKey = false;
@@ -195,15 +214,19 @@ export function findDuplicateJsonKeys(rawJson) {
       skipWs();
       if (top && top.type === 'object' && top.expectingKey && rawJson[i] === ':') {
         const keyName = strTok.value;
+        const prefix = currentObjectPrefix();
+        const keyPath = prefix ? `${prefix}.${keyName}` : keyName;
         if (top.keys.has(keyName)) {
           duplicates.push({
             key: keyName,
+            path: keyPath,
             firstLine: top.keys.get(keyName),
             duplicateLine: strTok.line,
           });
         } else {
           top.keys.set(keyName, strTok.line);
         }
+        top.currentKey = keyName;
         top.expectingKey = false;
       }
     } else {
@@ -218,37 +241,40 @@ export function findDuplicateJsonKeys(rawJson) {
  * Extracts interpolation placeholders from a translation string.
  * Captures BOTH mustache-style `{{token}}` and single-brace `{token}` tokens
  * (the webapp's `t()` runtime in src/i18n/index.tsx uses `{token}`).
+ * Also detects triple-braces (`{{{token}}}`), empty (`{{}}`, `{}`), spaced
+ * single-brace (`{ token }`), and unbalanced/stray brace tokens.
  */
 export function extractPlaceholders(value) {
   const doubleTokens = [];
   const singleTokens = [];
   const text = String(value);
 
-  // First extract {{...}}
-  const strippedDouble = text.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_m, tok) => {
+  const hasTripleOrExcess = /\{\{\{|\}\}\}/.test(text);
+
+  // Extract strictly double-brace {{token}} (not part of {{{...}}})
+  const strippedDouble = text.replace(/(?<!\{)\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}(?!\})/g, (_m, tok) => {
     doubleTokens.push(`{{${tok}}}`);
     return ' ';
   });
 
-  // Then extract remaining single-brace {token}
-  for (const m of strippedDouble.matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)) {
-    singleTokens.push(`{${m[1]}}`);
-  }
+  // Extract strictly single-brace {token} (no inner whitespace, not double-brace)
+  const remainder = strippedDouble.replace(/(?<!\{)\{([a-zA-Z0-9_.-]+)\}(?!\})/g, (_m, tok) => {
+    singleTokens.push(`{${tok}}`);
+    return ' ';
+  });
 
   doubleTokens.sort();
   singleTokens.sort();
 
-  // Detect unbalanced double braces like "{{foo}" or "{foo}}"
-  const hasMalformedDouble =
-    /\{\{[^}]*$/.test(strippedDouble) ||
-    /\{\{[^}]*\}(?!\})/.test(strippedDouble) ||
-    /(?<!\{)\{[^{}]*\}\}/.test(strippedDouble);
+  // Any leftover brace character indicates unbalanced, empty, spaced, or triple-brace syntax
+  const hasMalformedDouble = hasTripleOrExcess || /[{}]/.test(remainder);
 
   return {
     all: [...doubleTokens, ...singleTokens].sort(),
     doubleTokens,
     singleTokens,
     hasMalformedDouble,
+    hasMalformed: hasMalformedDouble,
   };
 }
 
@@ -272,32 +298,60 @@ function flattenLocaleEntries(obj, prefix = '') {
   return entries;
 }
 
+const CLAUSE_SPLIT_RX = /(?:[.!?;:—–|\n]|,\s*(?:but|yet|however|pero|aunque|sino)\b)/gi;
+
 const I18N_FORBIDDEN_RULES = [
   {
     id: 'i18n-no-investment-promise',
-    rx: /\b(guaranteed\s+returns?|passive\s+income|passive\s+yield|rentabilidad\s+pasiva|yield\s+pasivo|ingresos\s+pasivos|rendimiento\s+garantizado|financial\s+return|investment\s+opportunit\w*|revenue[- ]share|profit[- ]share|roi\s+of\s+\d+%|perpetual\s+buying\s+pressure|presi[oó]n\s+de\s+compra\s+infinita|dividends?|dividendos?)\b/i,
-    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|prohibit\w*|forbid\w*|ban\w*|block\w*)\b[^.\n]{0,60}$/i,
+    rx: /\b(guaranteed\s+(?:returns?|profits?|yields?|roi)|passive\s+income|passive\s+yield|rentabilidad\s+pasiva|yield\s+pasivo|ingresos\s+pasivos|ganancias?\s+pasivas?|rendimientos?\s+pasivos?|rendimiento\s+garantizado|retornos?\s+garantizados?|financial\s+returns?|retornos?\s+financieros?|rendimientos?\s+financieros?|investment\s+opportunit\w*|oportunidad(?:es)?\s+de\s+inversi[oó]n|revenue[- ]shar(?:e|ing)|profit[- ]shar(?:e|ing)|reparto\s+de\s+(?:ingresos|beneficios)|roi\s+of\s+\d+(?:\.\d+)?%|\d+(?:\.\d+)?%\s*roi|high\s+roi|perpetual\s+buying\s+pressure|presi[oó]n\s+de\s+compra\s+infinita|dividends?|dividendos?)\b/gi,
+    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|prohibit\w*|forbid\w*|ban\w*|block\w*)\b[^.!?;:—–|\n]{0,45}$/i,
     msg: 'Forbidden investment / passive-return / dividend language in locale string',
   },
   {
     id: 'i18n-no-token-sale',
-    rx: /\b(official\s+\$?gch\s+presale|preventa\s+oficial|contribute\s+in\s+the\s+presale|contribuir\s+en\s+la\s+preventa|presale\s+allocation|descuento\s+de\s+preventa|presale\s+smart\s+contract|smart\s+contract\s+de\s+preventa|token[- ]sale|venta\s+de\s+tokens|ico\s+launch|ido\s+launch|presale\s+open|buy\s+\$?gch\s+now)\b/i,
-    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|prohibit\w*|forbid\w*)\b[^.\n]{0,60}$/i,
+    rx: /\b(official\s+\$?gch\s+presale|preventa\s+oficial|contribute\s+in\s+the\s+presale|contribuir\s+en\s+la\s+preventa|presale\s+allocation|descuento\s+de\s+preventa|presale\s+smart\s+contract|smart\s+contract\s+de\s+preventa|token[- ]sale|token\s+presale|venta\s+de\s+tokens|ico\s+launch|ido\s+launch|presale\s+(?:is\s+)?(?:open|live|now)|join\s+(?:the\s+)?presale|preventa\s+(?:abierta|en\s+vivo)|[uú]nete\s+a\s+la\s+preventa|public\s+token\s+sale|seed\s+sale|private\s+sale|buy\s+\$?gch\s+now|compra(?:r)?\s+\$?gch\s+ahora)\b/gi,
+    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|prohibit\w*|forbid\w*|ban\w*|block\w*)\b[^.!?;:—–|\n]{0,45}$/i,
     msg: 'Forbidden token-sale / presale language in locale string',
   },
   {
     id: 'i18n-no-apy-guarantee',
-    rx: /\b(?:generating|generando|earn(?:ing)?|gana(?:ndo)?)\s+\d+(?:\.\d+)?%\s*(?:apy|apr)\b/i,
-    allowPrecededBy: /\b(zero|no|sin|simulated|simulada|demo|devnet)\b[^.\n]{0,50}$/i,
+    rx: /\b(?:(?:generating|generando|earn(?:ing)?|gana(?:ndo)?|up\s+to|hasta|fixed|fijo|guaranteed|garantizado|get|obt[eé]n)\s+\d+(?:\.\d+)?%\s*(?:apy|apr)|\d+(?:\.\d+)?%\s*(?:apy|apr)\s*(?:guaranteed|garantizado|fixed|fijo)|(?:apy|apr)\s+(?:of|del?)\s+\d+(?:\.\d+)?%)\b/gi,
+    allowPrecededBy: /\b(zero|no|sin|simulated|simulada|demo|devnet)\b[^.!?;:—–|\n]{0,40}$/i,
     msg: 'Forbidden live APY/APR return claim in locale string',
   },
   {
     id: 'i18n-no-mainnet-sol',
-    rx: /\b(mainnet(?:-beta)?|solana\s+mainnet|real\s+sol\b|sol\s+real\b|dinero\s+real|fondos\s+reales|real\s+funds|real\s+money|real\s+capital|capital\s+real|real\s+rewards|recompensas\s+reales)\b/i,
-    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|not\s+using|no\s+se\s+(?:usa|utiliza|requiere)|not\s+required)\b[^.\n]{0,60}$/i,
+    rx: /\b(mainnet(?:-beta)?|solana\s+mainnet|live\s+on\s+mainnet|mainnet\s+launch|lanzamiento\s+en\s+mainnet|real[- ]sol\b|sol\s+reales?\b|dinero\s+real|fondos\s+reales|real[- ]funds|real[- ]money|real[- ]capital|capital\s+real|real[- ]rewards|recompensas\s+reales)\b/gi,
+    allowPrecededBy: /\b(zero|no|sin|never|nunca|not|without|not\s+using|no\s+se\s+(?:usa|utiliza|requiere)|not\s+required)\b[^.!?;:—–|\n]{0,45}$/i,
     msg: 'Forbidden mainnet / real-SOL / real-funds claim in locale string',
   },
 ];
+
+/**
+ * Scans every occurrence of every policy rule inside a locale value after
+ * normalizing inline HTML tags, preventing first-match disclaimer masking and
+ * cross-clause negation leakage.
+ */
+export function scanLocaleValueForPolicyViolations(val) {
+  const hits = [];
+  const normalized = String(val)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  for (const rule of I18N_FORBIDDEN_RULES) {
+    const rx = new RegExp(rule.rx.source, 'gi');
+    for (const m of normalized.matchAll(rx)) {
+      const windowBefore = normalized.slice(Math.max(0, m.index - 65), m.index);
+      const clauses = windowBefore.split(CLAUSE_SPLIT_RX);
+      const sameClauseBefore = clauses[clauses.length - 1] ?? '';
+      if (rule.allowPrecededBy && rule.allowPrecededBy.test(sameClauseBefore)) {
+        continue;
+      }
+      hits.push({ ruleId: rule.id, msg: rule.msg, match: m[0] });
+    }
+  }
+  return hits;
+}
 
 function checkLocalePair({ baseLabel, baseFile, targetLabel, targetFile, rootDir, findings, metrics }) {
   const relBase = path.relative(rootDir, baseFile);
@@ -368,13 +422,9 @@ function checkLocalePair({ baseLabel, baseFile, targetLabel, targetFile, rootDir
         makeFinding('i18n', 'i18n-malformed-placeholder', 'block', relTarget, `Key "${key}" contains malformed brace placeholder syntax`),
       );
     }
-    for (const rule of I18N_FORBIDDEN_RULES) {
-      const m = rule.rx.exec(val);
-      if (!m) continue;
-      const before = val.slice(Math.max(0, m.index - 70), m.index);
-      if (rule.allowPrecededBy && rule.allowPrecededBy.test(before)) continue;
+    for (const hit of scanLocaleValueForPolicyViolations(val)) {
       findings.push(
-        makeFinding('i18n', rule.id, 'block', relTarget, `${rule.msg} at key "${key}": "${m[0]}"`),
+        makeFinding('i18n', hit.ruleId, 'block', relTarget, `${hit.msg} at key "${key}": "${hit.match}"`),
       );
     }
   }
@@ -655,7 +705,7 @@ export function parseHtmlOpeningTags(html) {
           if (html[j] === quote) j++;
         } else {
           const startVal = j;
-          while (j < n && !/[\s>]/.test(html[j])) j++;
+          while (j < n && !/[\s>]/.test(html[j]) && !(html[j] === '/' && html[j + 1] === '>')) j++;
           attrVal = html.slice(startVal, j);
         }
       }
@@ -841,8 +891,9 @@ export function auditBuiltRouteShells({ rootDir, distDir, routeMetaPath }) {
       );
     }
 
-    // 2. Non-empty <title>
-    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    // 2. Non-empty <title> (ignore HTML comments so commented-out <title> cannot false-green)
+    const htmlNoComments = html.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
+    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(htmlNoComments);
     if (!titleMatch || titleMatch[1].trim().length === 0) {
       findings.push(
         makeFinding('route-shells', 'html-missing-title', 'block', relHtml, 'Missing or empty <title> element'),
@@ -876,12 +927,23 @@ export function auditBuiltRouteShells({ rootDir, distDir, routeMetaPath }) {
       );
     }
 
-    // 5. Root mount element (#root) on SPA route shells
+    // 5. Root mount element (#root) on SPA route shells & empty-ID guard
     const idCounts = new Map();
     for (const t of tags) {
       if (t.attrs.has('id')) {
         const idVal = t.attrs.get('id').trim();
-        if (idVal) {
+        if (!idVal) {
+          findings.push(
+            makeFinding(
+              'route-shells',
+              'html-empty-id',
+              'block',
+              relHtml,
+              `Empty HTML id attribute on <${t.tagName}>`,
+              t.line,
+            ),
+          );
+        } else {
           const prev = idCounts.get(idVal) || [];
           prev.push(t.line);
           idCounts.set(idVal, prev);
@@ -962,9 +1024,11 @@ export function auditBuiltRouteShells({ rootDir, distDir, routeMetaPath }) {
     }
 
     // 8. Zero unresolved template placeholders
-    // Strip inline <script> bodies before checking template placeholders so valid JS isn't flagged,
-    // while keeping full HTML markup, <title>, <meta>, attributes, and text nodes.
-    const htmlNoScriptBodies = html.replace(/(<script\b[^>]*>)[\s\S]*?(<\/script>)/gi, '$1$2');
+    // Mask inline <script> bodies preserving newlines so valid JS isn't flagged and line numbers stay exact.
+    const htmlNoScriptBodies = html.replace(
+      /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi,
+      (_m, open, body, close) => `${open}${body.replace(/[^\n]/g, ' ')}${close}`,
+    );
     const placeholderPatterns = [
       { id: 'mustache', rx: /\{\{\s*[a-zA-Z0-9_.-]+\s*\}\}/g },
       { id: 'vite-env', rx: /%(?:VITE_[A-Z0-9_]+|BASE_URL|MODE)%/g },
