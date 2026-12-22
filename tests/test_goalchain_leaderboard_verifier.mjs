@@ -234,3 +234,77 @@ test('rejects prototype pollution keys, unsafe integers, NaN/Infinity, and futur
   assert.equal(driftRes.valid, false);
   assert.equal(driftRes.reason, 'clock_drift_future');
 });
+
+test('peer-review: rejects constructor/prototype metadata keys, BigInt values, and negative clock skew bounds', () => {
+  for (const key of ['constructor', 'prototype']) {
+    const meta = Object.create(null);
+    meta[key] = 'evil';
+    assert.throws(
+      () => createAchievementReceipt(makeProof({ metadata: meta })),
+      (err) => err instanceof LeaderboardVerifierError && err.code === 'PROTOTYPE_POLLUTION_KEY'
+    );
+  }
+  assert.throws(
+    () => createAchievementReceipt(makeProof({ metadata: { raw: 10n } })),
+    (err) => err instanceof LeaderboardVerifierError
+  );
+  // Boundary check: exact maxFutureDriftMs passes, +1ms fails
+  const r = createAchievementReceipt(makeProof({ achievedAtMs: BASE_TS + 60_000 }), { hmacSecret: HMAC_SECRET });
+  assert.equal(
+    verifyAchievementReceipt(r, { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS, maxFutureDriftMs: 60_000 }).valid,
+    true
+  );
+  assert.equal(
+    verifyAchievementReceipt(r, { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS, maxFutureDriftMs: 59_999 }).valid,
+    false
+  );
+});
+
+test('peer-review: Merkle proof single-leaf, odd-leaf (3 leaves) & tampered sibling rejection', () => {
+  const r1 = createAchievementReceipt(makeProof({ nonce: 'n-m1', playerId: 'p1', score: 100 }), { hmacSecret: HMAC_SECRET });
+  const r2 = createAchievementReceipt(makeProof({ nonce: 'n-m2', playerId: 'p2', score: 200 }), { hmacSecret: HMAC_SECRET });
+  const r3 = createAchievementReceipt(makeProof({ nonce: 'n-m3', playerId: 'p3', score: 300 }), { hmacSecret: HMAC_SECRET });
+
+  // Single-leaf snapshot
+  const singleSnap = replayLeaderboard([r1], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS });
+  assert.equal(verifyLeaderboardSnapshot(singleSnap, [r1], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS }).valid, true);
+
+  // Odd-leaf (3 receipts) snapshot + tampered root fails closed
+  const oddSnap = replayLeaderboard([r1, r2, r3], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS });
+  assert.equal(verifyLeaderboardSnapshot(oddSnap, [r3, r1, r2], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS }).valid, true);
+  assert.equal(
+    verifyLeaderboardSnapshot({ ...oddSnap, receiptsMerkleRoot: '0'.repeat(64) }, [r1, r2, r3], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS }).valid,
+    false
+  );
+});
+
+test('peer-review: Unicode/ZWSP/homoglyph mainnet cluster & RPC URL bypass resistance', () => {
+  for (const trickyCluster of ['MAINNET', 'mainnet\u200B-beta', 'm\u0430innet', 'devnet ', ' devnet']) {
+    if (trickyCluster.trim() === 'devnet') continue;
+    assert.throws(() => assertStrictDevnetCluster(trickyCluster));
+  }
+  for (const trickyUrl of [
+    'https://api.mainnet-beta.solana.com/?cluster=devnet',
+    'https://api.devnet.solana.com@api.mainnet-beta.solana.com',
+    'javascript:alert(1)',
+    'http://api.devnet.solana.com',
+  ]) {
+    assert.throws(() => assertStrictDevnetRpcUrl(trickyUrl));
+  }
+});
+
+test('peer-review: duplicate nonce replay & BoundedAntiReplayNonceStore eviction boundary fail closed', () => {
+  const store = new BoundedAntiReplayNonceStore({ maxNonces: 2 });
+  assert.equal(store.consume('n1', BASE_TS + 1000).accepted, true);
+  assert.equal(store.consume('n1', BASE_TS + 1000).accepted, false);
+  assert.equal(store.consume('n2', BASE_TS + 2000).accepted, true);
+  assert.equal(store.consume('n3', BASE_TS + 3000).accepted, true);
+  // Boundary: exact watermark timestamp (BASE_TS + 1000) is rejected fail-closed
+  assert.equal(store.consume('n-eq-wm', BASE_TS + 1000).accepted, false);
+  // Out-of-order duplicate nonce in replayLeaderboard rejects the duplicate cleanly
+  const a = createAchievementReceipt(makeProof({ nonce: 'dup-nonce-99', playerId: 'p1', score: 150, achievedAtMs: BASE_TS + 1000 }), { hmacSecret: HMAC_SECRET });
+  const b = createAchievementReceipt(makeProof({ nonce: 'dup-nonce-99', playerId: 'p1', score: 250, achievedAtMs: BASE_TS + 2000 }), { hmacSecret: HMAC_SECRET });
+  const snap = replayLeaderboard([b, a], { hmacSecret: HMAC_SECRET, requireHmac: true, nowMs: BASE_TS + 5000 });
+  assert.equal(snap.acceptedCount, 1);
+  assert.equal(snap.rejectedCount, 1);
+});

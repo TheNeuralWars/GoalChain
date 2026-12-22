@@ -28,6 +28,9 @@ export declare const ACHIEVEMENT_HMAC_DOMAIN: "goalchain:devnet-achievement-hmac
 export declare const LEADERBOARD_SNAPSHOT_DOMAIN: "goalchain:devnet-leaderboard-snapshot:v1";
 export declare const LEADERBOARD_MERKLE_LEAF_DOMAIN: "goalchain:devnet-leaderboard-leaf:v1";
 export declare const LEADERBOARD_MERKLE_NODE_DOMAIN: "goalchain:devnet-leaderboard-node:v1";
+export declare const MERKLE_LEAF_PREFIX_BYTE: 0;
+export declare const MERKLE_NODE_PREFIX_BYTE: 1;
+export declare const MERKLE_EMPTY_PREFIX_BYTE: 2;
 export declare const DEFAULT_MAX_NONCES: 4096;
 export declare const HARD_MAX_NONCES: 100000;
 export declare const DEFAULT_MAX_CLOCK_DRIFT_MS: 60000;
@@ -194,6 +197,28 @@ export interface FinancialLanguageScanResult {
     readonly matchedRules: readonly string[];
     readonly normalizedText: string;
 }
+export type MerkleSiblingPosition = 'left' | 'right';
+export interface MerkleProofStep {
+    readonly position: MerkleSiblingPosition;
+    readonly sibling: string;
+}
+export interface MerkleInclusionProof {
+    readonly version: typeof LEADERBOARD_VERIFIER_VERSION;
+    readonly leaf: string;
+    readonly leafHash: string;
+    readonly leafIndex: number;
+    readonly leafCount: number;
+    readonly proof: readonly MerkleProofStep[];
+    readonly root: string;
+}
+export type MerkleProofVerificationReason = 'verified' | 'invalid_proof' | 'prototype_pollution_key' | 'invalid_proof_length' | 'invalid_sibling_order' | 'invalid_hash_format' | 'leaf_hash_mismatch' | 'root_mismatch';
+export interface MerkleProofVerificationResult {
+    readonly valid: boolean;
+    readonly reason: MerkleProofVerificationReason;
+    readonly error?: string;
+    readonly computedRoot: string | null;
+    readonly expectedRoot: string | null;
+}
 /**
  * Constant-time equality comparison for SHA-256 / HMAC-SHA256 hex digests using
  * Node's `crypto.timingSafeEqual` (without leaking length mismatches via `RangeError`).
@@ -202,8 +227,8 @@ export declare function timingSafeEqualHex(a: string, b: string): boolean;
 /**
  * Strictly enforces Solana DEVNET ONLY cluster tag.
  * Reuses `assertDevnetCluster` from `networkGuard.ts` and additionally rejects
- * `localnet`, `testnet`, `mainnet`, `mainnet-beta`, blank strings, control/ZWSP
- * characters, and non-string values.
+ * `localnet`, `testnet`, `mainnet`, `mainnet-beta`, blank strings, control/ZWSP,
+ * non-ASCII/NFKC/homoglyph/exotic-whitespace characters, and non-string values.
  */
 export declare function assertStrictDevnetCluster(rawCluster: unknown, options?: {
     allowUndefinedDefault?: boolean;
@@ -211,29 +236,32 @@ export declare function assertStrictDevnetCluster(rawCluster: unknown, options?:
 /**
  * Strictly enforces Solana DEVNET ONLY HTTPS RPC URLs.
  * Reuses `validateDevnetRpcUrl` and `isLoopbackUrl` from `networkGuard.ts`,
- * then fails closed on loopback/localnet, testnet, and any remote URL lacking
- * an explicit devnet endpoint identifier.
+ * then fails closed on loopback/localnet, testnet, non-ASCII/NFKC/ZWSP/homoglyph
+ * URL tricks, deep multi-encoding, decoded `..` path traversal, and any remote URL
+ * lacking an explicit devnet endpoint identifier.
  */
 export declare function assertStrictDevnetRpcUrl(rawUrl: unknown): string;
 /**
  * Normalizes untrusted text to defeat Unicode evasion attacks before policy scanning:
  *  1. Strips zero-width spaces, soft hyphens, variation selectors, bidi overrides, and tag chars.
  *  2. Applies NFKC normalization (folds fullwidth ASCII, ligatures, math alphanumerics).
- *  3. Folds Cyrillic / Greek Latin-confusable homoglyphs to ASCII equivalents.
- *  4. Strips Unicode combining diacritical marks via NFD decomposition.
- *  5. Normalizes whitespace and control characters.
+ *  3. Strips Unicode combining diacritical marks via NFD decomposition BEFORE homoglyph
+ *     folding so accented Cyrillic (`ё`) and Greek (`ί`, `ό`) fold cleanly to ASCII.
+ *  4. Folds Cyrillic / Greek / stroked-Latin confusable homoglyphs via a prototype-free Map.
+ *  5. Runs a final combining-mark strip and normalizes whitespace and control characters.
  */
 export declare function normalizeTextForPolicyScan(raw: string): string;
 /**
  * Scans a string for disallowed investment / financial-return language after full
- * Unicode/ZWSP/homoglyph normalization. Fails closed unconditionally (no negation bypass).
+ * Unicode/ZWSP/diacritic/homoglyph normalization. Fails closed unconditionally.
  */
 export declare function scanFinancialReturnLanguage(text: string): FinancialLanguageScanResult;
 /**
  * Recursively enforces zero investment / financial-return language across a string or
- * canonical metadata structure (checking both object keys and string values).
+ * canonical metadata structure (checking both object keys and string values),
+ * with cycle protection and prototype-pollution key rejection.
  */
-export declare function assertNoFinancialReturnLanguage(value: unknown, fieldPath?: string): void;
+export declare function assertNoFinancialReturnLanguage(value: unknown, fieldPath?: string, visited?: Set<object>, depth?: number): void;
 /**
  * Deterministic UTF-8 codepoint lexicographical comparator (never locale-dependent).
  * For well-formed Unicode strings (no lone surrogates), Unicode scalar value order is

@@ -31,6 +31,9 @@ export const ACHIEVEMENT_HMAC_DOMAIN = 'goalchain:devnet-achievement-hmac:v1';
 export const LEADERBOARD_SNAPSHOT_DOMAIN = 'goalchain:devnet-leaderboard-snapshot:v1';
 export const LEADERBOARD_MERKLE_LEAF_DOMAIN = 'goalchain:devnet-leaderboard-leaf:v1';
 export const LEADERBOARD_MERKLE_NODE_DOMAIN = 'goalchain:devnet-leaderboard-node:v1';
+export const MERKLE_LEAF_PREFIX_BYTE = 0x00;
+export const MERKLE_NODE_PREFIX_BYTE = 0x01;
+export const MERKLE_EMPTY_PREFIX_BYTE = 0x02;
 export const DEFAULT_MAX_NONCES = 4_096;
 export const HARD_MAX_NONCES = 100_000;
 export const DEFAULT_MAX_CLOCK_DRIFT_MS = 60_000;
@@ -49,7 +52,15 @@ export class LeaderboardVerifierError extends Error {
         super(message);
         this.name = 'LeaderboardVerifierError';
         this.code = code;
-        this.details = Object.freeze({ ...details });
+        const safeDetails = Object.create(null);
+        if (details !== null && typeof details === 'object') {
+            for (const key of Object.keys(details)) {
+                if (key === '__proto__' || key === 'constructor' || key === 'prototype')
+                    continue;
+                safeDetails[key] = details[key];
+            }
+        }
+        this.details = Object.freeze(safeDetails);
     }
 }
 const TEXT_ENCODER = new TextEncoder();
@@ -158,13 +169,23 @@ function sha256Bytes(data) {
     }
     return sha256BytesFallback(data);
 }
-function sha256HexSync(data) {
-    const bytes = TEXT_ENCODER.encode(data);
+function sha256HexBytesSync(bytes) {
     const nc = getNodeCryptoSync();
     if (nc) {
         return nc.createHash('sha256').update(bytes).digest('hex');
     }
     return bytesToHexLower(sha256BytesFallback(bytes));
+}
+function sha256HexSync(data) {
+    return sha256HexBytesSync(TEXT_ENCODER.encode(data));
+}
+function hexToBytes32Strict(hex) {
+    const normalized = hex.toLowerCase();
+    const out = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+        out[i] = parseInt(normalized.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
 }
 function normalizeHmacSecret(secret) {
     if (typeof secret === 'string') {
@@ -233,30 +254,38 @@ export function timingSafeEqualHex(a, b) {
     return diff === 0;
 }
 // ─── Strict Devnet-Only Guards (Reusing networkGuard.ts) ─────────────────────
-const CONTROL_OR_INVISIBLE_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]/;
+const CONTROL_OR_INVISIBLE_RE = /[\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]/;
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const NON_ASCII_RE = /[^\x00-\x7F]/;
+const PRINTABLE_ASCII_NO_SPACE_RE = /^[\x21-\x7E]+$/;
+const PERCENT_HEX_RE = /%[0-9a-fA-F]{2}/;
+const PATH_TRAVERSAL_SEGMENT_RE = /(^|\/)\.\.(\/|$)/;
 const EXPLICIT_DEVNET_HOST_RE = /(^|[.-])devnet([.-]|$)/i;
-const DISALLOWED_CLUSTER_SEGMENT_RE = /(^|[/=?&_#.-])(mainnet|mainnet-beta|testnet|localnet)([/=?&_#.-]|$)/i;
-function safeDecodeRepeated(value, maxPasses = 3) {
+const DISALLOWED_CLUSTER_SEGMENT_RE = /(^|[/=?&_#.,:;+\s-])(mainnet|mainnet-beta|testnet|localnet)([/=?&_#.,:;+\s-]|$)/i;
+const DISALLOWED_CLUSTER_COMPACT_RE = /(mainnet|mainnetbeta|testnet|localnet)/i;
+function decodePercentStrict(value, maxPasses = 6) {
     let current = value;
     for (let i = 0; i < maxPasses; i++) {
+        let next;
         try {
-            const next = decodeURIComponent(current);
-            if (next === current)
-                break;
-            current = next;
+            next = decodeURIComponent(current);
         }
         catch {
-            break;
+            // Malformed percent encoding fails closed via exhausted flag when %XX remains
+            return { decoded: current, exhausted: PERCENT_HEX_RE.test(current) };
         }
+        if (next === current) {
+            return { decoded: current, exhausted: false };
+        }
+        current = next;
     }
-    return current;
+    return { decoded: current, exhausted: PERCENT_HEX_RE.test(current) };
 }
 /**
  * Strictly enforces Solana DEVNET ONLY cluster tag.
  * Reuses `assertDevnetCluster` from `networkGuard.ts` and additionally rejects
- * `localnet`, `testnet`, `mainnet`, `mainnet-beta`, blank strings, control/ZWSP
- * characters, and non-string values.
+ * `localnet`, `testnet`, `mainnet`, `mainnet-beta`, blank strings, control/ZWSP,
+ * non-ASCII/NFKC/homoglyph/exotic-whitespace characters, and non-string values.
  */
 export function assertStrictDevnetCluster(rawCluster, options = {}) {
     if (rawCluster === undefined) {
@@ -266,13 +295,14 @@ export function assertStrictDevnetCluster(rawCluster, options = {}) {
         throw new DevnetGuardrailError('Missing required Solana cluster tag. Leaderboard verification strictly requires cluster "devnet".', { allowedClusters: ['devnet'] });
     }
     if (typeof rawCluster !== 'string') {
-        assertDevnetCluster(rawCluster);
         throw new DevnetGuardrailError(`Blocked non-string cluster tag of type "${typeof rawCluster}". Strictly Solana devnet only.`, { allowedClusters: ['devnet'] });
     }
-    if (CONTROL_OR_INVISIBLE_RE.test(rawCluster) || LONE_SURROGATE_RE.test(rawCluster)) {
-        throw new DevnetGuardrailError('Blocked cluster tag containing control, invisible Unicode, or unpaired surrogate characters.', { allowedClusters: ['devnet'] });
+    if (CONTROL_OR_INVISIBLE_RE.test(rawCluster) ||
+        LONE_SURROGATE_RE.test(rawCluster) ||
+        NON_ASCII_RE.test(rawCluster)) {
+        throw new DevnetGuardrailError('Blocked cluster tag containing control, invisible Unicode, non-ASCII, or unpaired surrogate characters.', { allowedClusters: ['devnet'] });
     }
-    const trimmed = rawCluster.trim();
+    const trimmed = rawCluster.replace(/^ +| +$/g, '');
     if (trimmed.length === 0) {
         throw new DevnetGuardrailError('Blocked empty cluster tag. Leaderboard verification strictly requires cluster "devnet".', { allowedClusters: ['devnet'] });
     }
@@ -285,14 +315,24 @@ export function assertStrictDevnetCluster(rawCluster, options = {}) {
 /**
  * Strictly enforces Solana DEVNET ONLY HTTPS RPC URLs.
  * Reuses `validateDevnetRpcUrl` and `isLoopbackUrl` from `networkGuard.ts`,
- * then fails closed on loopback/localnet, testnet, and any remote URL lacking
- * an explicit devnet endpoint identifier.
+ * then fails closed on loopback/localnet, testnet, non-ASCII/NFKC/ZWSP/homoglyph
+ * URL tricks, deep multi-encoding, decoded `..` path traversal, and any remote URL
+ * lacking an explicit devnet endpoint identifier.
  */
 export function assertStrictDevnetRpcUrl(rawUrl) {
     if (typeof rawUrl !== 'string') {
         throw new DevnetGuardrailError(`Blocked non-string RPC URL of type "${typeof rawUrl}". Strictly Solana devnet HTTPS RPC URLs only.`);
     }
-    const validated = validateDevnetRpcUrl(rawUrl, {
+    if (CONTROL_OR_INVISIBLE_RE.test(rawUrl) ||
+        LONE_SURROGATE_RE.test(rawUrl) ||
+        NON_ASCII_RE.test(rawUrl)) {
+        throw new DevnetGuardrailError('Blocked RPC URL containing control, invisible Unicode, non-ASCII/homoglyph, or unpaired surrogate characters.');
+    }
+    const asciiTrimmed = rawUrl.replace(/^ +| +$/g, '');
+    if (asciiTrimmed.length === 0 || !PRINTABLE_ASCII_NO_SPACE_RE.test(asciiTrimmed)) {
+        throw new DevnetGuardrailError('Blocked RPC URL containing whitespace or non-printable ASCII characters.');
+    }
+    const validated = validateDevnetRpcUrl(asciiTrimmed, {
         requireHttpsForRemote: true,
         allowWebSocket: false,
     });
@@ -304,10 +344,37 @@ export function assertStrictDevnetRpcUrl(rawUrl) {
         throw new DevnetGuardrailError(`Blocked non-HTTPS RPC URL protocol "${parsed.protocol}". Strictly Solana devnet HTTPS only.`, { protocol: parsed.protocol });
     }
     const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-    const decodedPath = safeDecodeRepeated(parsed.pathname);
-    const decodedTarget = safeDecodeRepeated(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+    if (host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')) {
+        throw new DevnetGuardrailError(`Blocked loopback/internal RPC host "${host}". Leaderboard verification is strictly Solana devnet ONLY.`, { host });
+    }
+    const pathDecoded = decodePercentStrict(parsed.pathname);
+    const targetDecoded = decodePercentStrict(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+    if (pathDecoded.exhausted || targetDecoded.exhausted) {
+        throw new DevnetGuardrailError(`Blocked RPC URL "${parsed.origin}" with malformed or excessively nested percent-encoding.`, { origin: parsed.origin });
+    }
+    const decodedPath = pathDecoded.decoded;
+    const decodedTarget = targetDecoded.decoded;
+    if (CONTROL_OR_INVISIBLE_RE.test(decodedTarget) ||
+        LONE_SURROGATE_RE.test(decodedTarget) ||
+        decodedTarget.includes('\\')) {
+        throw new DevnetGuardrailError(`Blocked RPC URL "${parsed.origin}" containing encoded control, invisible Unicode, or backslash characters.`, { origin: parsed.origin });
+    }
+    if (PATH_TRAVERSAL_SEGMENT_RE.test(parsed.pathname) || PATH_TRAVERSAL_SEGMENT_RE.test(decodedPath)) {
+        throw new DevnetGuardrailError(`Blocked RPC URL "${parsed.origin}" containing path traversal segments.`, { origin: parsed.origin });
+    }
+    const normalizedHost = normalizeTextForPolicyScan(host);
+    const normalizedTarget = normalizeTextForPolicyScan(decodedTarget);
+    const compactHost = normalizedHost.replace(/[\s._:/?&=+#-]+/g, '');
+    const compactTarget = normalizedTarget.replace(/[\s._:/?&=+#-]+/g, '');
     if (DISALLOWED_CLUSTER_SEGMENT_RE.test(host) ||
-        DISALLOWED_CLUSTER_SEGMENT_RE.test(decodedTarget)) {
+        DISALLOWED_CLUSTER_SEGMENT_RE.test(normalizedHost) ||
+        DISALLOWED_CLUSTER_COMPACT_RE.test(compactHost) ||
+        DISALLOWED_CLUSTER_SEGMENT_RE.test(decodedTarget) ||
+        DISALLOWED_CLUSTER_SEGMENT_RE.test(normalizedTarget) ||
+        DISALLOWED_CLUSTER_COMPACT_RE.test(compactTarget)) {
         throw new DevnetGuardrailError(`Blocked non-devnet RPC URL "${parsed.origin}". Strictly Solana devnet ONLY.`, { origin: parsed.origin });
     }
     const hasExplicitDevnetHost = EXPLICIT_DEVNET_HOST_RE.test(host);
@@ -320,61 +387,69 @@ export function assertStrictDevnetRpcUrl(rawUrl) {
 // ─── Zero-Investment / Financial-Return Language Fail-Closed Guard ───────────
 const INVISIBLE_STRIP_GLOBAL_RE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F]/g;
 const COMBINING_MARKS_GLOBAL_RE = /[\u0300-\u036f\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]+/g;
-const CONFUSABLE_HOMOGLYPH_MAP = Object.freeze({
+const CONFUSABLE_HOMOGLYPH_MAP = new Map([
     // Cyrillic Latin-confusables
-    '\u0410': 'A', '\u0430': 'a',
-    '\u0412': 'B',
-    '\u0415': 'E', '\u0435': 'e',
-    '\u0406': 'I', '\u0456': 'i',
-    '\u0407': 'I', '\u0457': 'i',
-    '\u0408': 'J', '\u0458': 'j',
-    '\u041A': 'K', '\u043A': 'k',
-    '\u041C': 'M',
-    '\u041D': 'H',
-    '\u041E': 'O', '\u043E': 'o',
-    '\u0420': 'P', '\u0440': 'p',
-    '\u0421': 'C', '\u0441': 'c',
-    '\u0422': 'T',
-    '\u0423': 'Y', '\u0443': 'y',
-    '\u0425': 'X', '\u0445': 'x',
-    '\u0405': 'S', '\u0455': 's',
-    '\u04CF': 'l', '\u04C0': 'I',
-    '\u04AE': 'Y', '\u04AF': 'y',
+    ['\u0410', 'A'], ['\u0430', 'a'],
+    ['\u0412', 'B'],
+    ['\u0415', 'E'], ['\u0435', 'e'],
+    ['\u0406', 'I'], ['\u0456', 'i'],
+    ['\u0407', 'I'], ['\u0457', 'i'],
+    ['\u0408', 'J'], ['\u0458', 'j'],
+    ['\u041A', 'K'], ['\u043A', 'k'],
+    ['\u041C', 'M'],
+    ['\u041D', 'H'],
+    ['\u041E', 'O'], ['\u043E', 'o'],
+    ['\u0420', 'P'], ['\u0440', 'p'],
+    ['\u0421', 'C'], ['\u0441', 'c'],
+    ['\u0422', 'T'],
+    ['\u0423', 'Y'], ['\u0443', 'y'],
+    ['\u0425', 'X'], ['\u0445', 'x'],
+    ['\u0405', 'S'], ['\u0455', 's'],
+    ['\u04CF', 'l'], ['\u04C0', 'I'],
+    ['\u04AE', 'Y'], ['\u04AF', 'y'],
+    ['\u04BB', 'h'],
+    ['\u0474', 'V'], ['\u0475', 'v'],
+    ['\u0501', 'd'],
+    ['\u051B', 'q'], ['\u051D', 'w'],
     // Greek Latin-confusables
-    '\u0391': 'A', '\u03B1': 'a',
-    '\u0392': 'B',
-    '\u0395': 'E', '\u03B5': 'e',
-    '\u0396': 'Z',
-    '\u0397': 'H',
-    '\u0399': 'I', '\u03B9': 'i',
-    '\u039A': 'K', '\u03BA': 'k',
-    '\u039C': 'M',
-    '\u039D': 'N', '\u03BD': 'v',
-    '\u039F': 'O', '\u03BF': 'o',
-    '\u03A1': 'P', '\u03C1': 'p',
-    '\u03A4': 'T',
-    '\u03A5': 'Y', '\u03C5': 'u',
-    '\u03A7': 'X', '\u03C7': 'x',
-    // Latin extended / lookalikes not folded by NFKC
-    '\u0131': 'i',
-    '\u0130': 'I',
-});
-const CONFUSABLE_HOMOGLYPH_RE = /[\u0130\u0131\u0391\u0392\u0395-\u0397\u0399\u039A\u039C\u039D\u039F\u03A1\u03A4\u03A5\u03A7\u03B1\u03B5\u03B9\u03BA\u03BD\u03BF\u03C1\u03C5\u03C7\u0405-\u0408\u0410\u0412\u0415\u041A\u041C-\u0423\u0425\u0430\u0435\u043A\u043E\u0440\u0441\u0443\u0445\u0455-\u0458\u04AE\u04AF\u04C0\u04CF]/g;
+    ['\u0391', 'A'], ['\u03B1', 'a'],
+    ['\u0392', 'B'],
+    ['\u0395', 'E'], ['\u03B5', 'e'],
+    ['\u0396', 'Z'],
+    ['\u0397', 'H'],
+    ['\u0399', 'I'], ['\u03B9', 'i'],
+    ['\u039A', 'K'], ['\u03BA', 'k'],
+    ['\u039C', 'M'],
+    ['\u039D', 'N'], ['\u03BD', 'v'],
+    ['\u039F', 'O'], ['\u03BF', 'o'],
+    ['\u03A1', 'P'], ['\u03C1', 'p'],
+    ['\u03A4', 'T'], ['\u03C4', 't'],
+    ['\u03A5', 'Y'], ['\u03C5', 'u'],
+    ['\u03A7', 'X'], ['\u03C7', 'x'],
+    // Latin extended / stroked / barred lookalikes not decomposed by NFD/NFKC
+    ['\u0131', 'i'],
+    ['\u0130', 'I'],
+    ['\u00D8', 'O'], ['\u00F8', 'o'],
+    ['\u0110', 'D'], ['\u0111', 'd'],
+    ['\u0141', 'L'], ['\u0142', 'l'],
+    ['\u00DF', 'ss'],
+]);
+const CONFUSABLE_HOMOGLYPH_RE = new RegExp(`[${Array.from(CONFUSABLE_HOMOGLYPH_MAP.keys()).join('')}]`, 'g');
 const FINANCIAL_RETURN_RULES = Object.freeze([
-    { id: 'roi', rx: /\b(?:roi|r[._-]o[._-]i)\b/i },
-    { id: 'apy_apr', rx: /\b(?:apy|apr|a[._-]p[._-][yr])\b/i },
-    { id: 'yield', rx: /\b(?:yield|yields|yielding|yielded)\b/i },
+    { id: 'roi', rx: /\b(?:roi|r[._\s-]+o[._\s-]+i)\b/i },
+    { id: 'apy_apr', rx: /\b(?:apy|apr|a[._\s-]+p[._\s-]+[yr]|annual\s+percentage\s+(?:yield|rate))\b/i },
+    { id: 'yield', rx: /\b(?:yield|yields|yielding|yielded|yield[\s_-]*farm(?:ing|er|s)?)\b/i },
     {
         id: 'guaranteed_return',
-        rx: /\b(?:guaranteed\s+(?:returns?|profits?|gains?|payouts?|income)|risk[\s_-]*free\s+(?:returns?|profits?|gains?|income)|financial\s+returns?|high\s+returns?)\b/i,
+        rx: /\b(?:guaranteed\s+(?:returns?|profits?|gains?|payouts?|income|yields?|earnings?)|risk[\s_-]*free\s+(?:returns?|profits?|gains?|income|yields?)|financial\s+returns?|high\s+returns?|\d+x\s+(?:returns?|gains?|profits?))\b/i,
     },
     {
         id: 'passive_income',
-        rx: /\b(?:passive\s+(?:income|earnings?|revenue))\b/i,
+        rx: /\b(?:passive\s+(?:income|earnings?|revenue|returns?))\b/i,
     },
     {
         id: 'invest',
-        rx: /\b(?:invest|invests|invested|investing|investor|investors|investment|investments|inversi[oó]n(?:es)?|invertir|inversor(?:es)?)\b/i,
+        rx: /\b(?:invest|invests|invested|investing|investor|investors|investment|investments|return\s+on\s+investment|inversi[oó]n(?:es)?|invertir|inversor(?:es)?)\b/i,
     },
     {
         id: 'dividend',
@@ -382,7 +457,15 @@ const FINANCIAL_RETURN_RULES = Object.freeze([
     },
     {
         id: 'profit',
-        rx: /\b(?:profits?|profitable|profitability|profit[\s_-]*shar(?:e|es|ing)|revenue[\s_-]*shar(?:e|es|ing)|rev[\s_-]*share|equity[\s_-]*share|reparto\s+de\s+(?:beneficios|ingresos|ganancias))\b/i,
+        rx: /\b(?:profits?|profitable|profitability|profit[\s_-]*shar(?:e|es|ing)|profitshar(?:e|es|ing)|revenue[\s_-]*shar(?:e|es|ing)|revenueshar(?:e|es|ing)|rev[\s_-]*share|revshare|equity[\s_-]*share|reparto\s+de\s+(?:beneficios|ingresos|ganancias))\b/i,
+    },
+    {
+        id: 'staking',
+        rx: /\b(?:staking|restaking|re[\s_-]*staking|liquid[\s_-]*staking|auto[\s_-]*staking|stake[\s_-]*to[\s_-]*earn|stake\s+(?:tokens?|coins?|sol|funds?|crypto|for\s+(?:rewards?|yield|apy|apr|profit|returns?)))\b/i,
+    },
+    {
+        id: 'buy_token',
+        rx: /\b(?:buy(?:ing)?\s+(?:our\s+|the\s+|your\s+)?(?:tokens?|coins?|sol|\$[a-z0-9]+)|purchase\s+(?:tokens?|coins?)|token[\s_-]*purchase|comprar\s+(?:tokens?|monedas?))\b/i,
     },
     {
         id: 'financial_advice',
@@ -390,42 +473,42 @@ const FINANCIAL_RETURN_RULES = Object.freeze([
     },
     {
         id: 'token_sale_and_payouts',
-        rx: /\b(?:token[\s_-]*sale|presale|ico|ido|ieo|staking\s+rewards?|capital\s+gains?|real\s+money\s+payout|cash[\s_-]*out\s+profit|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|ingresos?\s+pasivos?|retornos?\s+(?:garantizados?|financieros?)|venta\s+de\s+tokens?|preventa)\b/i,
+        rx: /\b(?:token[\s_-]*sale|tokensale|pre[\s_-]*sale|ico|ido|ieo|capital\s+gains?|real[\s_-]*money\s+(?:payouts?|prizes?|rewards?|earnings?)|earn\s+real\s+money|cash[\s_-]*out\s+(?:profits?|earnings?|rewards?|money)|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|ingresos?\s+pasivos?|retornos?\s+(?:garantizados?|financieros?)|venta\s+de\s+tokens?|preventa)\b/i,
     },
 ]);
 /**
  * Normalizes untrusted text to defeat Unicode evasion attacks before policy scanning:
  *  1. Strips zero-width spaces, soft hyphens, variation selectors, bidi overrides, and tag chars.
  *  2. Applies NFKC normalization (folds fullwidth ASCII, ligatures, math alphanumerics).
- *  3. Folds Cyrillic / Greek Latin-confusable homoglyphs to ASCII equivalents.
- *  4. Strips Unicode combining diacritical marks via NFD decomposition.
- *  5. Normalizes whitespace and control characters.
+ *  3. Strips Unicode combining diacritical marks via NFD decomposition BEFORE homoglyph
+ *     folding so accented Cyrillic (`ё`) and Greek (`ί`, `ό`) fold cleanly to ASCII.
+ *  4. Folds Cyrillic / Greek / stroked-Latin confusable homoglyphs via a prototype-free Map.
+ *  5. Runs a final combining-mark strip and normalizes whitespace and control characters.
  */
 export function normalizeTextForPolicyScan(raw) {
     const strippedInvisible = raw.replace(INVISIBLE_STRIP_GLOBAL_RE, '');
     const nfkc = strippedInvisible.normalize('NFKC');
-    const folded = nfkc.replace(CONFUSABLE_HOMOGLYPH_RE, (ch) => Object.prototype.hasOwnProperty.call(CONFUSABLE_HOMOGLYPH_MAP, ch)
-        ? CONFUSABLE_HOMOGLYPH_MAP[ch]
-        : ch);
-    const noMarks = folded.normalize('NFD').replace(COMBINING_MARKS_GLOBAL_RE, '');
-    return noMarks
+    const deaccented = nfkc.normalize('NFD').replace(COMBINING_MARKS_GLOBAL_RE, '');
+    const folded = deaccented.replace(CONFUSABLE_HOMOGLYPH_RE, (ch) => CONFUSABLE_HOMOGLYPH_MAP.get(ch) ?? ch);
+    const finalClean = folded.normalize('NFD').replace(COMBINING_MARKS_GLOBAL_RE, '');
+    return finalClean
         .replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
 /**
  * Scans a string for disallowed investment / financial-return language after full
- * Unicode/ZWSP/homoglyph normalization. Fails closed unconditionally (no negation bypass).
+ * Unicode/ZWSP/diacritic/homoglyph normalization. Fails closed unconditionally.
  */
 export function scanFinancialReturnLanguage(text) {
     if (typeof text !== 'string') {
         throw new LeaderboardVerifierError('INVALID_INPUT', 'Policy scan input must be a string.');
     }
     const normalizedText = normalizeTextForPolicyScan(text);
-    // Also evaluate punctuation-spaced and camelCase/digit-split forms so `profit_share`,
-    // `guaranteed-return`, `profitShare`, `highROI`, or `200APY` cannot bypass word boundaries.
+    // Also evaluate punctuation-spaced, camelCase/digit-split, and spelled-out forms
+    // (`profit_share`, `profitShare`, `highROI`, `200APY`, `R O I`, `Y.I.E.L.D`, `P-R-O-F-I-T`).
     const spacedPunctuation = normalizedText
-        .replace(/[-_/.,:;!?()[\]{}|\\+]+/g, ' ')
+        .replace(/[-_/.,:;!?()[\]{}|\\+*~`"'^]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
     const camelAndDigitSplit = spacedPunctuation
@@ -433,11 +516,13 @@ export function scanFinancialReturnLanguage(text) {
         .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
         .replace(/([a-zA-Z])(\d)/g, '$1 $2')
         .replace(/(\d)([a-zA-Z])/g, '$1 $2');
+    const collapsedSpelledOut = spacedPunctuation.replace(/\b([a-zA-Z])(?:\s+([a-zA-Z])){2,}\b/g, (match) => match.replace(/\s+/g, ''));
     const matched = [];
     for (const rule of FINANCIAL_RETURN_RULES) {
         if (rule.rx.test(normalizedText) ||
             rule.rx.test(spacedPunctuation) ||
-            rule.rx.test(camelAndDigitSplit)) {
+            rule.rx.test(camelAndDigitSplit) ||
+            rule.rx.test(collapsedSpelledOut)) {
             matched.push(rule.id);
         }
     }
@@ -449,9 +534,13 @@ export function scanFinancialReturnLanguage(text) {
 }
 /**
  * Recursively enforces zero investment / financial-return language across a string or
- * canonical metadata structure (checking both object keys and string values).
+ * canonical metadata structure (checking both object keys and string values),
+ * with cycle protection and prototype-pollution key rejection.
  */
-export function assertNoFinancialReturnLanguage(value, fieldPath = 'metadata') {
+export function assertNoFinancialReturnLanguage(value, fieldPath = 'metadata', visited = new Set(), depth = 0) {
+    if (depth > MAX_METADATA_DEPTH + 4) {
+        throw new LeaderboardVerifierError('INVALID_INPUT', `Policy scan nesting depth exceeded at ${fieldPath}.`, { field: fieldPath });
+    }
     if (typeof value === 'string') {
         const scan = scanFinancialReturnLanguage(value);
         if (!scan.clean) {
@@ -460,16 +549,39 @@ export function assertNoFinancialReturnLanguage(value, fieldPath = 'metadata') {
         return;
     }
     if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) {
-            assertNoFinancialReturnLanguage(value[i], `${fieldPath}[${i}]`);
+        if (visited.has(value)) {
+            throw new LeaderboardVerifierError('INVALID_INPUT', `Circular reference in ${fieldPath}.`, {
+                field: fieldPath,
+            });
+        }
+        visited.add(value);
+        try {
+            for (let i = 0; i < value.length; i++) {
+                assertNoFinancialReturnLanguage(value[i], `${fieldPath}[${i}]`, visited, depth + 1);
+            }
+        }
+        finally {
+            visited.delete(value);
         }
         return;
     }
     if (value !== null && typeof value === 'object') {
+        if (visited.has(value)) {
+            throw new LeaderboardVerifierError('INVALID_INPUT', `Circular reference in ${fieldPath}.`, {
+                field: fieldPath,
+            });
+        }
+        const ownKeys = assertNoForbiddenKeys(value, fieldPath);
         const rec = value;
-        for (const key of Object.keys(rec)) {
-            assertNoFinancialReturnLanguage(key, `${fieldPath}.${key}(key)`);
-            assertNoFinancialReturnLanguage(rec[key], `${fieldPath}.${key}`);
+        visited.add(value);
+        try {
+            for (const key of ownKeys) {
+                assertNoFinancialReturnLanguage(key, `${fieldPath}.${key}(key)`, visited, depth + 1);
+                assertNoFinancialReturnLanguage(rec[key], `${fieldPath}.${key}`, visited, depth + 1);
+            }
+        }
+        finally {
+            visited.delete(value);
         }
     }
 }
@@ -536,6 +648,9 @@ function assertCleanIdentifier(value, field) {
     if (LONE_SURROGATE_RE.test(value)) {
         throw new LeaderboardVerifierError('INVALID_INPUT', `${field} contains unpaired UTF-16 surrogate.`, { field });
     }
+    if (FORBIDDEN_OBJECT_KEYS.has(value)) {
+        throw new LeaderboardVerifierError('PROTOTYPE_POLLUTION_KEY', `${field} cannot use reserved prototype key "${value}".`, { field, key: value });
+    }
     // Scan financial language BEFORE rejecting ZWSP so obfuscated financial terms report policy violation.
     assertNoFinancialReturnLanguage(value, field);
     if (CONTROL_OR_INVISIBLE_RE.test(value)) {
@@ -547,23 +662,20 @@ function assertCleanIdentifier(value, field) {
         !IDENTIFIER_RE.test(value)) {
         throw new LeaderboardVerifierError('INVALID_INPUT', `${field} must be 1-${MAX_IDENTIFIER_LENGTH} ASCII identifier chars without leading/trailing whitespace.`, { field });
     }
-    if (FORBIDDEN_OBJECT_KEYS.has(value)) {
-        throw new LeaderboardVerifierError('PROTOTYPE_POLLUTION_KEY', `${field} cannot use reserved prototype key "${value}".`, { field, key: value });
-    }
     return value;
 }
 function assertCleanNonce(value) {
     if (typeof value !== 'string') {
         throw new LeaderboardVerifierError('INVALID_NONCE', 'nonce must be a non-empty ASCII string.');
     }
+    if (FORBIDDEN_OBJECT_KEYS.has(value)) {
+        throw new LeaderboardVerifierError('PROTOTYPE_POLLUTION_KEY', `nonce cannot use reserved prototype key "${value}".`, { key: value });
+    }
     if (CONTROL_OR_INVISIBLE_RE.test(value) ||
         LONE_SURROGATE_RE.test(value) ||
         value.trim() !== value ||
         !NONCE_RE.test(value)) {
         throw new LeaderboardVerifierError('INVALID_NONCE', 'nonce must be 1-128 ASCII characters matching [A-Za-z0-9._:-].');
-    }
-    if (FORBIDDEN_OBJECT_KEYS.has(value)) {
-        throw new LeaderboardVerifierError('PROTOTYPE_POLLUTION_KEY', `nonce cannot use reserved prototype key "${value}".`, { key: value });
     }
     return value;
 }
@@ -598,6 +710,9 @@ function sanitizeMetadataValue(value, fieldPath, depth, state) {
     if (value === null || typeof value === 'boolean') {
         return value;
     }
+    if (typeof value === 'bigint') {
+        throw new LeaderboardVerifierError('INVALID_NUMBER', 'Canonical JSON serialization only permits finite safe integers (BigInt values are not permitted).');
+    }
     if (typeof value === 'number') {
         if (!Number.isFinite(value) || !Number.isSafeInteger(value)) {
             throw new LeaderboardVerifierError('INVALID_NUMBER', `${fieldPath} must be a finite safe integer (NaN, Infinity, floats, and unsafe integers are rejected).`, { field: fieldPath });
@@ -626,16 +741,28 @@ function sanitizeMetadataValue(value, fieldPath, depth, state) {
         if (value.length > MAX_METADATA_ARRAY_LENGTH) {
             throw new LeaderboardVerifierError('INVALID_INPUT', `${fieldPath} array exceeds maximum length (${MAX_METADATA_ARRAY_LENGTH}).`, { field: fieldPath });
         }
-        // Also reject own polluted keys attached onto array instances (e.g. arr['__proto__'])
+        if (Object.getOwnPropertySymbols(value).length > 0) {
+            throw new LeaderboardVerifierError('INVALID_INPUT', `Symbol keys are not permitted on array at ${fieldPath}.`, { field: fieldPath });
+        }
+        // Reject own polluted keys or non-index properties attached onto array instances
         for (const key of Object.getOwnPropertyNames(value)) {
             if (FORBIDDEN_OBJECT_KEYS.has(key)) {
                 throw new LeaderboardVerifierError('PROTOTYPE_POLLUTION_KEY', `Rejected forbidden prototype-pollution key "${key}" on array at ${fieldPath}.`, { field: fieldPath, key });
+            }
+            if (key !== 'length') {
+                const idx = Number(key);
+                if (!Number.isInteger(idx) || idx < 0 || idx >= value.length || String(idx) !== key) {
+                    throw new LeaderboardVerifierError('INVALID_INPUT', `Unexpected non-index own property "${key}" on array at ${fieldPath}.`, { field: fieldPath, key });
+                }
             }
         }
         state.ancestors.add(value);
         try {
             const out = [];
             for (let i = 0; i < value.length; i++) {
+                if (!Object.prototype.hasOwnProperty.call(value, i)) {
+                    throw new LeaderboardVerifierError('INVALID_INPUT', `Sparse array hole at ${fieldPath}[${i}] is not permitted.`, { field: `${fieldPath}[${i}]` });
+                }
                 out.push(sanitizeMetadataValue(value[i], `${fieldPath}[${i}]`, depth + 1, state));
             }
             return Object.freeze(out);
@@ -657,7 +784,7 @@ function sanitizeMetadataValue(value, fieldPath, depth, state) {
         const sortedKeys = [...ownKeys].sort(compareUtf8Codepoints);
         state.ancestors.add(value);
         try {
-            const out = {};
+            const out = Object.create(null);
             for (const k of sortedKeys) {
                 if (LONE_SURROGATE_RE.test(k)) {
                     throw new LeaderboardVerifierError('INVALID_INPUT', `metadata key in ${fieldPath} contains unpaired UTF-16 surrogate.`, { field: fieldPath });
@@ -702,6 +829,9 @@ function serializeCanonicalJson(value) {
         return 'null';
     if (typeof value === 'boolean')
         return value ? 'true' : 'false';
+    if (typeof value === 'bigint') {
+        throw new LeaderboardVerifierError('INVALID_NUMBER', 'Canonical JSON serialization only permits finite safe integers (BigInt values are not permitted).');
+    }
     if (typeof value === 'number') {
         if (!Number.isFinite(value) || !Number.isSafeInteger(value)) {
             throw new LeaderboardVerifierError('INVALID_NUMBER', 'Canonical JSON serialization only permits finite safe integers.');
