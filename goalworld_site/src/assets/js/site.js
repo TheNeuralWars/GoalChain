@@ -155,6 +155,7 @@
    <page_slug>:<ref>. Stateless: zero cookies, zero browser storage, zero PII. */
 (function (root) {
   var REF_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+  var LANG_ES_RE = /^es(?:[-_](?:[a-z]{2}|[0-9]{3}))?$/;
   var EMAIL_LIKE_RE = /[^\s@]+@[^\s@]+\.[^\s@]{2,}/;
 
   function sanitizeRef(raw) {
@@ -210,8 +211,9 @@
 
   function sanitizeLang(raw) {
     if (typeof raw !== "string") return "en";
-    var clean = raw.trim().toLowerCase().split(/[-_]/)[0];
-    return clean === "es" ? "es" : "en";
+    var trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 16) return "en";
+    return LANG_ES_RE.test(trimmed.toLowerCase()) ? "es" : "en";
   }
 
   function resolvePageSlug(pathname, explicitSlug) {
@@ -353,8 +355,8 @@
       (document.documentElement && document.documentElement.lang) ||
       "en";
     var resolvedLang = attr && typeof attr.sanitizeLang === "function"
-      ? attr.sanitizeLang(rawLang)
-      : (String(rawLang || "").trim().toLowerCase().split(/[-_]/)[0] === "es" ? "es" : "en");
+      ? (attr.sanitizeLang(rawLang) === "es" ? "es" : "en")
+      : (/^es(?:[-_](?:[a-z]{2}|[0-9]{3}))?$/.test(String(rawLang || "").trim().toLowerCase()) ? "es" : "en");
     var isEs = resolvedLang === "es";
 
     var email = emailEl.value.trim();
@@ -439,7 +441,7 @@
     if (resolvedLang === "en") {
       body.append("fields[lang]", "en");
     } else {
-      body.append("fields[lang]", resolvedLang);
+      body.append("fields[lang]", "es");
     }
     body.append("fields[arc_interest]", wantsArc ? "yes" : "no");
 

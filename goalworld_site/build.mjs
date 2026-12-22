@@ -375,7 +375,7 @@ function build() {
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="#waitlist">Join waitlist</a></div>';
     } else if (slug === "es/book") {
       stickyCta =
-        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#waitlist">Lista de espera 2027</a><a class="btn btn-secondary" href="/reader.html">Leer Cap. 1 (EN)</a></div>';
+        '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="#waitlist">Lista de espera 2027</a><a class="btn btn-secondary" href="/reader.html" hreflang="en">Leer Cap. 1 (EN)</a></div>';
     } else if (slug === "universe") {
       stickyCta =
         '<div class="sticky-cta" aria-hidden="false"><a class="btn btn-primary" href="/book.html#sample">Read Ch. 1 free</a><a class="btn btn-secondary" href="/book.html#waitlist">Join waitlist</a></div>';
@@ -414,8 +414,10 @@ function build() {
     const footerCommunityExtra = isLiterary
       ? ""
       : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
+    const chromeLangAttr = pageLang !== "en" ? ' lang="en"' : "";
     const html = fill(layout, {
       LANG: pageLang,
+      CHROME_LANG_ATTR: chromeLangAttr,
       OG_LOCALE: ogLocale,
       TITLE: meta.title,
       DESC: meta.description,
@@ -539,6 +541,16 @@ function build() {
     if (!webPage || webPage.url !== canonicalHref) {
       throw new Error(`WebPage url != canonical in ${f}: ${webPage && webPage.url} vs ${canonicalHref}`);
     }
+    if (f === "es/book.html") {
+      if (!/<html\s+lang="es"/.test(html)) throw new Error(`es/book.html missing <html lang="es">`);
+      const bookNode = graph.find((n) => n["@type"] === "Book");
+      if (!bookNode || bookNode.inLanguage !== "es") {
+        throw new Error(`es/book.html missing Book JSON-LD node with inLanguage="es"`);
+      }
+      if (!/rel="alternate"\s+hreflang="es"/.test(html) || !/rel="alternate"\s+hreflang="en"/.test(html)) {
+        throw new Error(`es/book.html missing bidirectional hreflang links`);
+      }
+    }
     if (f === "index.html") {
       for (const t of ["Organization", "WebSite"]) {
         if (!graph.some((n) => n["@type"] === t)) throw new Error(`index.html missing ${t} node`);
@@ -563,6 +575,7 @@ function build() {
   const BANNED_CLAIMS = [
     { label: "pre-order", re: /\bpre-order\b/i },
     { label: "preorder", re: /\bpreorder\b/i },
+    { label: "preventa", re: /\bpre-?venta\b/i },
     { label: "prerreserva", re: /\bprerreserva\b/i },
     { label: "available on Kindle", re: /available\s+on\s+kindle/i },
     { label: "KDP", re: /\bKDP\b/i },
@@ -607,9 +620,11 @@ function build() {
     { label: "Solana", re: /\bSolana\b/i },
     { label: "tokens", re: /\btokens?\b/i },
     { label: "crypto", re: /\bcrypto\b/i },
+    { label: "cripto", re: /\bcripto(?:monedas?|activos?|divisas?|s)?\b/i },
     { label: "blockchain", re: /\bblockchain\b/i },
     { label: "web3", re: /\bweb3\b/i },
     { label: "wallet", re: /\bwallet\b/i },
+    { label: "billetera cripto/digital", re: /\bbilleteras?\s+(?:digitales?|cripto)\b/i },
     { label: "Matchday", re: /\bMatchday\b/i },
     { label: "Devnet", re: /\bDevnet\b/i },
     { label: "NFT", re: /\bNFTs?\b/i },

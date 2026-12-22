@@ -19,12 +19,16 @@ Run:
 
 from __future__ import annotations
 
+import contextlib
 import html
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from html.parser import HTMLParser
 
@@ -42,6 +46,7 @@ for _p in (TOOLS_DIR, EDITORIAL_DIR):
 
 import bilingual_parity as bp  # noqa: E402
 import check_banned_strings as cbs  # noqa: E402
+import living_canon_compiler as lcc  # noqa: E402
 
 KIT_ENDPOINT = "https://app.kit.com/forms/10366763/subscriptions"
 
@@ -499,6 +504,216 @@ Promise.all([
         self.assertEqual("en", m["emptyFallback"])
         self.assertEqual("es-book:x-es01", m["esPathSlug"])
         self.assertEqual("es-book:ig-es02", m["esMirrorSlug"])
+
+    def test_living_canon_compiler_scans_es_book_and_blocks_spanish_drifts(self) -> None:
+        # 1. Live compiler pass must scan BOTH dist/es/book.html and dist/es/book/index.html
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = lcc.main(["--strict", "--json"])
+        self.assertEqual(0, rc, msg=f"stderr={err.getvalue()}\nstdout={out.getvalue()}")
+        report = json.loads(out.getvalue())
+        art_by_path = {a["path"]: a for a in report["artifacts"]}
+        self.assertIn("goalworld_site/dist/es/book.html", art_by_path)
+        self.assertIn("goalworld_site/dist/es/book/index.html", art_by_path)
+        self.assertEqual("verified", art_by_path["goalworld_site/dist/es/book.html"]["status"])
+        self.assertEqual("verified", art_by_path["goalworld_site/dist/es/book/index.html"]["status"])
+        dist_target = next(t for t in report["targets"] if t["id"] == "dist_literary_surfaces")
+        self.assertTrue(dist_target["metrics"]["es_book_scanned"])
+
+        # 2. Inject Spanish Canon v7.1 drifts + crypto/store/exact-date + mirror drift into temp dist
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_dist = os.path.join(tmpdir, "dist")
+            for rel in ("book.html", "universe.html", "es/book.html", "es/book/index.html"):
+                dst = os.path.join(tmp_dist, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(os.path.join(DIST_DIR, rel), dst)
+
+            es_copy = os.path.join(tmp_dist, "es", "book.html")
+            es_mirror_copy = os.path.join(tmp_dist, "es", "book", "index.html")
+            poisoned = self.es_html.replace(
+                "</main>",
+                "<p>Kora Vega es la hermana de Mileo. Criptomonedas en Amazon el 15 de marzo de 2027.</p></main>",
+            )
+            with open(es_copy, "w", encoding="utf-8") as fh:
+                fh.write(poisoned)
+            # Diverge mirror so nested es/book/index.html parity check also triggers
+            with open(es_mirror_copy, "w", encoding="utf-8") as fh:
+                fh.write(self.es_html.replace("</main>", "<p>Solo Solana en mirror.</p></main>"))
+
+            out2, err2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                rc2 = lcc.main(["--dist", tmp_dist, "--strict", "--json"])
+            self.assertEqual(1, rc2, msg=f"Expected failure on Spanish drifts, got rc={rc2}")
+            rep2 = json.loads(out2.getvalue())
+            codes = {f["code"] for f in rep2["findings"]}
+            for expected in (
+                "canon-kora-hermana-drift",
+                "brand-crypto",
+                "store-amazon",
+                "release-exact-month-day-2027",
+                "dist-mirror-parity-drift",
+                "brand-solana",
+            ):
+                self.assertIn(expected, codes, f"Missing expected finding {expected!r}; got {sorted(codes)}")
+
+    def test_sanitize_lang_adversarial_edge_cases_node_vm(self) -> None:
+        js_path_json = json.dumps(self.site_js_path)
+        node_script = f"""
+const fs = require("node:fs");
+const vm = require("node:vm");
+const code = fs.readFileSync({js_path_json}, "utf8");
+const calls = [];
+let submitHandler = null;
+class FakeFormData {{
+  constructor() {{ this.entries = []; }}
+  append(k, v) {{ this.entries.push([k, v]); }}
+}}
+const formEl = {{
+  getAttribute: (k) => ({{
+    "data-kit-endpoint": "https://app.kit.com/forms/10366763/subscriptions",
+    "data-waitlist-source": "es-book-page",
+    "data-waitlist-lang": "es-evil<script>",
+    "data-page-slug": "es-book",
+  }}[k] || null),
+  querySelector: (sel) => {{
+    if (sel === 'input[type="email"]') return {{ value: "lector@ejemplo.org", addEventListener: () => {{}}, removeAttribute: () => {{}}, setAttribute: () => {{}}, focus: () => {{}} }};
+    if (sel === 'input[type="checkbox"]') return {{ checked: false }};
+    if (sel === 'button[type="submit"]') return {{ disabled: false, textContent: "Enviar" }};
+    if (sel === '[data-waitlist-status]') return {{ hidden: true, className: "", textContent: "", appendChild: () => {{}} }};
+    return null;
+  }},
+  addEventListener: (ev, fn) => {{ if (ev === "submit") submitHandler = fn; }},
+  reset: () => {{}},
+}};
+const sandbox = {{
+  window: {{ matchMedia: () => ({{ matches: true }}), location: {{ search: "", pathname: "/es/book.html", hash: "" }}, addEventListener: () => {{}} }},
+  document: {{
+    querySelector: (sel) => (sel === "[data-waitlist-form]" ? formEl : null),
+    querySelectorAll: () => [],
+    getElementById: () => null,
+    addEventListener: () => {{}},
+    createTextNode: (t) => t,
+    documentElement: {{ clientHeight: 800, lang: "es" }},
+  }},
+  location: {{ hash: "" }},
+  matchMedia: () => ({{ matches: true }}),
+  URLSearchParams,
+  FormData: FakeFormData,
+  fetch: (url, opts) => {{ calls.push(Object.fromEntries(opts.body.entries)); return Promise.resolve({{ ok: true, json: () => Promise.resolve({{ status: "success" }}) }}); }},
+}};
+sandbox.window.window = sandbox.window;
+sandbox.self = sandbox.window;
+sandbox.globalThis = sandbox;
+vm.runInNewContext(code, sandbox);
+const S = sandbox.window.GWAttribution.sanitizeLang;
+submitHandler({{ preventDefault: () => {{}} }});
+setImmediate(() => {{
+  console.log(JSON.stringify({{
+    validEs: [S("ES "), S("  es\\t"), S("ES-419"), S("es_MX"), S("es-es")],
+    rejectedToEn: [
+      S("es-evil<script>"),
+      S("es-"),
+      S("es_"),
+      S("es_../../etc"),
+      S("es-1234"),
+      S("es-mx-extra"),
+      S("EN"),
+      S("fr-FR"),
+      S(""),
+      S("   "),
+      S(null),
+      S(undefined),
+      S(42),
+      S(["es"]),
+      S({{ toString: () => "es" }}),
+      S("es-" + "a".repeat(200)),
+    ],
+    submittedLang: calls[0]["fields[lang]"],
+  }}));
+}});
+"""
+        data = _run_node_json(node_script)
+        self.assertEqual(["es", "es", "es", "es", "es"], data["validEs"])
+        self.assertTrue(
+            all(v == "en" for v in data["rejectedToEn"]),
+            f"All malformed/adversarial inputs must fall back strictly to 'en': {data['rejectedToEn']}",
+        )
+        self.assertEqual("en", data["submittedLang"])
+
+    def test_es_book_wcag_landmarks_a11y_and_lang_attributes(self) -> None:
+        class A11yInspector(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__(convert_charrefs=True)
+                self.html_lang = ""
+                self.landmarks: dict[str, list[dict[str, str]]] = {
+                    "header": [],
+                    "nav": [],
+                    "main": [],
+                    "footer": [],
+                }
+                self.skip_links: list[dict[str, str]] = []
+                self.ids: list[str] = []
+                self.label_fors: list[str] = []
+                self.aria_refs: list[tuple[str, str]] = []
+                self.pos_tabindex: list[str] = []
+                self.missing_alt_imgs: list[str] = []
+                self.heading_levels: list[int] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                a = {k: (v or "") for k, v in attrs}
+                if tag == "html":
+                    self.html_lang = a.get("lang", "")
+                if tag in self.landmarks:
+                    self.landmarks[tag].append(a)
+                if tag == "a" and "skip-link" in a.get("class", "").split():
+                    self.skip_links.append(a)
+                if "id" in a and a["id"]:
+                    self.ids.append(a["id"])
+                if tag == "label" and a.get("for"):
+                    self.label_fors.append(a["for"])
+                for attr in ("aria-describedby", "aria-labelledby", "aria-controls"):
+                    for ref in a.get(attr, "").split():
+                        self.aria_refs.append((attr, ref))
+                if a.get("tabindex"):
+                    try:
+                        if int(a["tabindex"]) > 0:
+                            self.pos_tabindex.append(f"{tag}[tabindex={a['tabindex']}]")
+                    except ValueError:
+                        pass
+                if tag == "img" and not a.get("alt", "").strip():
+                    self.missing_alt_imgs.append(a.get("src", "<unknown>"))
+                if len(tag) == 2 and tag[0] == "h" and tag[1].isdigit():
+                    self.heading_levels.append(int(tag[1]))
+
+        p = A11yInspector()
+        p.feed(self.es_html)
+
+        self.assertEqual("es", p.html_lang)
+        self.assertEqual(1, len(p.landmarks["header"]), "Expected 1 <header> banner landmark")
+        self.assertEqual(1, len(p.landmarks["nav"]), "Expected 1 <nav> landmark")
+        self.assertEqual(1, len(p.landmarks["main"]), "Expected 1 <main> landmark")
+        self.assertEqual(1, len(p.landmarks["footer"]), "Expected 1 <footer> landmark")
+        self.assertEqual("main", p.landmarks["main"][0].get("id"))
+        self.assertEqual("Main", p.landmarks["nav"][0].get("aria-label"))
+        self.assertTrue(any(sl.get("href") == "#main" for sl in p.skip_links), "Missing skip-link to #main")
+
+        # WCAG 3.1.2 Language of Parts: English shared chrome declares lang="en" inside <html lang="es">
+        self.assertEqual("en", p.landmarks["header"][0].get("lang"))
+        self.assertEqual("en", p.landmarks["footer"][0].get("lang"))
+        self.assertEqual("en", p.skip_links[0].get("lang"))
+
+        # Zero duplicate IDs, zero broken label/ARIA references, zero positive tabindex, all imgs have alt
+        id_set = set(p.ids)
+        self.assertEqual(len(p.ids), len(id_set), f"Duplicate IDs on dist/es/book.html: {[i for i in id_set if p.ids.count(i) > 1]}")
+        self.assertEqual([], [f for f in p.label_fors if f not in id_set], "Broken label[for] references")
+        self.assertEqual([], [r for r in p.aria_refs if r[1] not in id_set], "Broken ARIA ID references")
+        self.assertEqual([], p.pos_tabindex, "Positive tabindex values forbidden")
+        self.assertEqual([], p.missing_alt_imgs, "Images missing non-empty alt text")
+
+        # Heading outline: exactly one h1 and never jumps down more than 1 level (e.g. h1 -> h3)
+        self.assertEqual(1, p.heading_levels.count(1))
+        for prev, curr in zip(p.heading_levels, p.heading_levels[1:]):
+            self.assertLessEqual(curr - prev, 1, f"Skipped heading level h{prev} -> h{curr}")
 
 
 if __name__ == "__main__":

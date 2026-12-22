@@ -225,6 +225,7 @@ class LiteraryHtmlInspector(HTMLParser):
         self.glued_parts: list[str] = []
         self.comment_parts: list[str] = []
         self._non_rendered_depth = 0
+        self.html_lang: str | None = None
         self.forms: list[dict[str, str]] = []
         self.jsonld_blocks: list[str] = []
         self.universe_bootstrap_raw: str | None = None
@@ -240,6 +241,9 @@ class LiteraryHtmlInspector(HTMLParser):
             kl = k.lower()
             if kl not in attr_map:
                 attr_map[kl] = "" if v is None else v
+
+        if tag_l == "html" and self.html_lang is None:
+            self.html_lang = attr_map.get("lang", "").strip().lower() or None
 
         if tag_l == "script":
             stype = attr_map.get("type", "").strip().lower()
@@ -1620,12 +1624,89 @@ def validate_banned_strings(
 # Target 5: goalworld_site/dist/ Literary Surfaces & Brand Boundary Gate
 # ---------------------------------------------------------------------------
 
+DEFAULT_ES_LITERARY_SURFACES: tuple[str, ...] = ("es/book.html", "es/book/index.html")
+
+ES_CHAPTER_REQUIRED_RE = re.compile(
+    r"\b15\s+cap[ií]tulos\s*\+\s*ep[ií]logo\b|\bquince\s+cap[ií]tulos\s+y\s+un\s+ep[ií]logo\b",
+    re.IGNORECASE,
+)
+ES_KORA_REQUIRED_RE = re.compile(
+    r"Kora\s+Vega[^.!?\n]{0,160}\bpareja\b|\bpareja\b[^.!?\n]{0,160}Kora\s+Vega",
+    re.IGNORECASE,
+)
+ES_KORA_NEGATION_GUARD_RE = re.compile(r"\b(?:no|nunca|ya\s+no|antigua|ex)\b", re.IGNORECASE)
+
+ES_KORA_DRIFT_RULE = CompiledRule(
+    id="canon-kora-hermana-drift",
+    pattern=(
+        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?)\b"
+        r"|\b(?:hermanas?|hermanos?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
+        r"|\b(?:hermana|hermano)(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b"
+    ),
+    reason="Canon v7.1 violation: Kora Vega is Mileo Chen's pareja (partner), never hermana/hermano",
+    regex=re.compile(
+        r"\bKora(?:\s+Vega)?\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\b(?:hermanas?|hermanos?)\b"
+        r"|\b(?:hermanas?|hermanos?)\b[^.!?\n]{0,120}(?:[.!?]+\s*[^.!?\n]{0,120})?\bKora\b"
+        r"|\b(?:hermana|hermano)(?:\s+(?:menor|mayor|peque[ñn]a|peque[ñn]o|gemela|gemelo))?\s+de\s+Mileo(?:\s+Chen)?\b",
+        re.IGNORECASE,
+    ),
+)
+ES_KORA_NEGATION_RULE = CompiledRule(
+    id="canon-kora-negated-pareja",
+    pattern=(
+        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido))"
+        r"\s+(?:(?:realmente|la|una|su)\s+){0,3}parejas?\b"
+        r"|\bKora(?:\s+Vega)?\b[^.!?\n]{0,60}\b(?:ex-?\s?pareja|antigua\s+pareja)\b"
+    ),
+    reason="Canon v7.1 violation: Kora Vega IS Mileo Chen's pareja (negated/former-partner drift)",
+    regex=re.compile(
+        r"\bKora(?:\s+Vega)?\b,?\s+(?:no\s+(?:es|era|fue|sigue\s+siendo)|ya\s+no\s+(?:es|era)|nunca\s+(?:fue|ha\s+sido))"
+        r"\s+(?:(?:realmente|la|una|su)\s+){0,3}parejas?\b"
+        r"|\bKora(?:\s+Vega)?\b[^.!?\n]{0,60}\b(?:ex-?\s?pareja|antigua\s+pareja)\b",
+        re.IGNORECASE,
+    ),
+)
+ES_CHAPTER_DRIFT_RULE = CompiledRule(
+    id="canon-es-chapter-count-drift",
+    pattern=(
+        r"\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|"
+        r"diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte)[ \t]+cap[ií]tulos\b"
+    ),
+    reason="Canon v7.1 violation: Spanish chapter count drift (must be 15 capítulos + epílogo)",
+    regex=re.compile(
+        r"\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|"
+        r"diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte)[ \t]+cap[ií]tulos\b",
+        re.IGNORECASE,
+    ),
+)
+ES_AI_VOICE_RULE = CompiledRule(
+    id="policy-es-ai-voices",
+    pattern=r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b",
+    reason="Policy violation: Spanish AI/synthetic voice claim is forbidden unless explicitly negated",
+    regex=re.compile(
+        r"\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bvoz\s+sint[eé]tica\b|\bnarraci[oó]n\s+sint[eé]tica\b|\bvoces?\s+sint[eé]ticas?\b",
+        re.IGNORECASE,
+    ),
+    allow_regex=re.compile(r"\b(?:sin|no|nunca|cero)\s+(?:ninguna\s+|usar\s+|incluir\s+)?$", re.IGNORECASE),
+)
+ES_BRAND_EXTRA_RULES: tuple[CompiledRule, ...] = (
+    CompiledRule(
+        id="brand-es-criptoactivo",
+        pattern=r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonedero\s+cripto\b|\bcadena\s+de\s+bloques\b",
+        reason="Spanish crypto/blockchain term leak on literary surface",
+        regex=re.compile(
+            r"\bcriptoactivos?\b|\bcriptodivisas?\b|\bmonedero\s+cripto\b|\bcadena\s+de\s+bloques\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
 
 def _scan_literary_html_surface(
     *,
     raw_html: str,
     rel_path: str,
-    surface_kind: str,  # "book" | "universe" | "extra"
+    surface_kind: str,  # "book" | "es_book" | "universe" | "extra"
     ruleset: CompiledCanonRuleset,
     ucanon_expected: Mapping[str, Any] | None,
 ) -> tuple[list[Finding], dict[str, Any]]:
@@ -1650,7 +1731,7 @@ def _scan_literary_html_surface(
     findings.extend(
         _scan_variants(
             [vis, glued, comments, jsonld_decoded, *raw_variants],
-            ruleset.literary_brand_rules,
+            [*ruleset.literary_brand_rules, *ES_BRAND_EXTRA_RULES],
             target="dist_literary_surfaces",
             rel_path=rel_path,
             seen=seen,
@@ -1661,9 +1742,13 @@ def _scan_literary_html_surface(
     drift_rules: list[CompiledRule] = [
         ruleset.city_drift_rule,
         *ruleset.kora_rules,
+        ES_KORA_DRIFT_RULE,
+        ES_KORA_NEGATION_RULE,
         ruleset.chapter_drift_rule,
+        ES_CHAPTER_DRIFT_RULE,
         ruleset.pricing_drift_rule,
         ruleset.ai_voice_rule,
+        ES_AI_VOICE_RULE,
         ruleset.expansion_boast_rule,
         *ruleset.lore_drift_rules,
         *ruleset.exact_date_rules,
@@ -1697,28 +1782,58 @@ def _scan_literary_html_surface(
     findings.extend(
         _scan_variants(
             raw_variants,
-            [*ruleset.kora_rules, *ruleset.store_rules],
+            [*ruleset.kora_rules, ES_KORA_DRIFT_RULE, ES_KORA_NEGATION_RULE, *ruleset.store_rules],
             target="dist_literary_surfaces",
             rel_path=rel_path,
             seen=seen,
         )
     )
 
-    # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book & universe)
+    # 3. Positive Canon v7.1 parity checks on primary literary surfaces (book, es_book & universe)
     info: dict[str, Any] = {
         "has_launch_price": canon["pricing"]["launch_week_display"] in vis,
         "has_regular_price": canon["pricing"]["regular_display"] in vis,
         "kit_form_verified": False,
     }
-    if surface_kind in ("book", "universe"):
-        if not ruleset.chapter_required_re.search(vis):
-            findings.append(
-                Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical '15 chapters + epilogue' structure")
-            )
-        if not ruleset.kora_partner_affirmed(vis):
-            findings.append(
-                Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical relationship: Kora Vega as Mileo's partner")
-            )
+    if surface_kind in ("book", "es_book", "universe"):
+        if surface_kind == "es_book":
+            if inspector.html_lang != "es":
+                findings.append(
+                    Finding(
+                        "dist_literary_surfaces",
+                        "error",
+                        "es-book-html-lang-missing",
+                        rel_path,
+                        f'Spanish literary surface must declare <html lang="es"> (got {inspector.html_lang!r})',
+                    )
+                )
+            if not ES_CHAPTER_REQUIRED_RE.search(vis):
+                findings.append(
+                    Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical Spanish '15 capítulos + epílogo' structure")
+                )
+            if not _affirmative_search(ES_KORA_REQUIRED_RE, vis, ES_KORA_NEGATION_GUARD_RE):
+                findings.append(
+                    Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical Spanish relationship: Kora Vega as Mileo's pareja")
+                )
+            if not info["has_launch_price"] or not info["has_regular_price"]:
+                findings.append(
+                    Finding(
+                        "dist_literary_surfaces",
+                        "error",
+                        "canon-pricing-missing",
+                        rel_path,
+                        f"Spanish book surface missing canonical pricing ({canon['pricing']['launch_week_display']} / {canon['pricing']['regular_display']})",
+                    )
+                )
+        else:
+            if not ruleset.chapter_required_re.search(vis):
+                findings.append(
+                    Finding("dist_literary_surfaces", "error", "canon-missing-chapter-structure", rel_path, "Missing canonical '15 chapters + epilogue' structure")
+                )
+            if not ruleset.kora_partner_affirmed(vis):
+                findings.append(
+                    Finding("dist_literary_surfaces", "error", "canon-missing-kora-partner", rel_path, "Missing canonical relationship: Kora Vega as Mileo's partner")
+                )
         if canon["world"]["city"]["canonical"] not in vis:
             findings.append(
                 Finding("dist_literary_surfaces", "error", "canon-missing-city", rel_path, "Missing canonical setting 'Neo-Citania'")
@@ -1741,11 +1856,12 @@ def _scan_literary_html_surface(
             )
 
     # 4. Book surface specific: Kit waitlist form 10366763 verification
-    if surface_kind == "book":
+    if surface_kind in ("book", "es_book"):
         expected_id = canon["waitlist"]["form_id"]
         expected_endpoint = canon["waitlist"]["endpoint"]
         expected_method = canon["waitlist"]["method"].lower()
         kit_ok = False
+        matched_form: dict[str, str] | None = None
         for form in inspector.forms:
             action = form.get("action", "").strip()
             endpoint_attr = form.get("data-kit-endpoint", "").strip()
@@ -1754,6 +1870,7 @@ def _scan_literary_html_surface(
             if action == expected_endpoint and sv_form == expected_id and method == expected_method:
                 if not endpoint_attr or endpoint_attr == expected_endpoint:
                     kit_ok = True
+                    matched_form = form
                     break
         info["kit_form_verified"] = kit_ok
         if not kit_ok:
@@ -1766,6 +1883,18 @@ def _scan_literary_html_surface(
                     f"Missing or mismatched Kit waitlist form (expected action={expected_endpoint!r}, data-sv-form={expected_id!r}, method={expected_method!r})",
                 )
             )
+        elif surface_kind == "es_book" and matched_form is not None:
+            waitlist_lang = matched_form.get("data-waitlist-lang", "").strip().lower()
+            if waitlist_lang != "es":
+                findings.append(
+                    Finding(
+                        "dist_literary_surfaces",
+                        "error",
+                        "waitlist-es-lang-drift",
+                        rel_path,
+                        f'Spanish book Kit form must declare data-waitlist-lang="es" (got {waitlist_lang!r})',
+                    )
+                )
 
     # 5. Universe surface specific: pricing + bootstrap parity with src/data/universe-canon.json
     if surface_kind == "universe":
@@ -1891,10 +2020,14 @@ def validate_dist_literary_surfaces(
 
     canon = ruleset.canon
     required_pages = canon["brand_boundaries"]["literary"]["live_dist_required_surfaces"]
-    optional_pages = canon["brand_boundaries"]["literary"].get("live_dist_optional_surfaces", [])
+    optional_pages = list(canon["brand_boundaries"]["literary"].get("live_dist_optional_surfaces", []))
+    for es_rel in DEFAULT_ES_LITERARY_SURFACES:
+        if es_rel not in required_pages and es_rel not in optional_pages:
+            optional_pages.append(es_rel)
 
     canonical_bytes: dict[str, bytes] = {}
     scanned_count = 0
+    es_book_scanned = False
     kit_verified = False
     has_launch_price = False
     has_regular_price = False
@@ -1942,9 +2075,9 @@ def validate_dist_literary_surfaces(
         raw_bytes = _require_file_bytes(full_path, f"optional literary surface {rel_in_dist}")
         rel_display = _rel_display(full_path, repo_root)
         page_findings: list[Finding] = []
-        if rel_in_dist.endswith("/index.html"):
-            slug = rel_in_dist.split("/")[0]
-            canonical_key = f"{slug}.html"
+        is_mirror = rel_in_dist.endswith("/index.html")
+        canonical_key = f"{rel_in_dist[: -len('/index.html')]}.html" if is_mirror else ""
+        if is_mirror:
             if canonical_key in canonical_bytes and raw_bytes != canonical_bytes[canonical_key]:
                 page_findings.append(
                     Finding(
@@ -1955,22 +2088,45 @@ def validate_dist_literary_surfaces(
                         f"Extensionless mirror {rel_in_dist} differs from canonical {canonical_key}",
                     )
                 )
+        else:
+            canonical_bytes[rel_in_dist] = raw_bytes
         raw_html = raw_bytes.decode("utf-8", errors="replace")
-        kind = "book" if rel_in_dist.startswith("book") else "universe" if rel_in_dist.startswith("universe") else "extra"
-        if kind == "extra" or page_findings:
+        if rel_in_dist in DEFAULT_ES_LITERARY_SURFACES:
+            kind = "es_book"
+            es_book_scanned = True
+        elif rel_in_dist.startswith("book"):
+            kind = "book"
+        elif rel_in_dist.startswith("universe"):
+            kind = "universe"
+        else:
+            kind = "extra"
+        should_scan = (
+            not is_mirror
+            or kind == "extra"
+            or bool(page_findings)
+            or canonical_key not in canonical_bytes
+        )
+        if should_scan:
             extra_f, _ = _scan_literary_html_surface(
                 raw_html=raw_html,
                 rel_path=rel_display,
-                surface_kind=kind if kind in ("book", "universe") else "extra",
+                surface_kind=kind,
                 ruleset=ruleset,
                 ucanon_expected=ucanon_expected if kind == "universe" else None,
             )
             page_findings.extend(extra_f)
         findings.extend(page_findings)
         scanned_count += 1
+        digest_role = (
+            "dist_literary_mirror"
+            if is_mirror
+            else "dist_literary_es_book"
+            if kind == "es_book"
+            else "dist_literary_optional"
+        )
         digests.append(
             ArtifactDigest(
-                role="dist_literary_mirror" if rel_in_dist.endswith("/index.html") else "dist_literary_optional",
+                role=digest_role,
                 path=rel_display,
                 sha256=_sha256_bytes(raw_bytes),
                 size_bytes=len(raw_bytes),
@@ -2022,6 +2178,7 @@ def validate_dist_literary_surfaces(
 
     metrics = {
         "surfaces_scanned": scanned_count,
+        "es_book_scanned": es_book_scanned,
         "kit_10366763_verified": kit_verified,
         "pricing_pair_verified": has_launch_price and has_regular_price,
         "press_kit_zip_scanned": zip_digest is not None,
