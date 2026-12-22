@@ -1229,6 +1229,203 @@ class TestConsolidatedBundleGates(unittest.TestCase):
             self.assertIn("[REDACTED:GITHUB_TOKEN]", site_eval["notes"])
             self.assertIn("Security Notice", md_written)
 
+    def test_malformed_bundle_status_reports_fail_closed(self) -> None:
+        """Corrupt/wrong-type bundle files exit 2; malformed entries block fail-closed (exit 1)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+
+            # 1. Corrupt JSON, non-object root, and wrong-type 'bundles' container -> exit 2
+            for name, raw_text in (
+                ("corrupt.json", "{not valid json"),
+                ("list_root.json", json.dumps(["not-an-object"])),
+                ("bad_container.json", json.dumps({"bundles": "invalid-scalar"})),
+            ):
+                bad_file = root / name
+                bad_file.write_text(raw_text, encoding="utf-8")
+                proc_bad = _run_cli("--inbox", str(inbox), "--bundle-status", str(bad_file))
+                self.assertEqual(proc_bad.returncode, 2, msg=f"{name}: {proc_bad.stderr}")
+
+            # 2. Malformed bundle entries inside valid JSON under --strict -> fail-closed exit 1
+            malformed_payload = {
+                "bundles": {
+                    "feat/agy-bundle-goalworld-site-20261222": "not-a-dict-entry",
+                    "feat/unregistered-rogue-bundle": {"status": "PASS"},
+                    "film-pipeline": {
+                        "branch": "feat/wrong-film-branch",
+                        "author": "voz",
+                        "reviewer": "Voz",
+                        "summary": "Made with AI preview cut.",
+                        "gates": {"preqc review-sheet": "PASS"},
+                    },
+                }
+            }
+            malformed_file = root / "malformed_entries.json"
+            malformed_file.write_text(json.dumps(malformed_payload), encoding="utf-8")
+
+            proc = _run_cli(
+                "--inbox",
+                str(inbox),
+                "--bundle-status",
+                str(malformed_file),
+                "--strict",
+                "--json",
+                "--date",
+                "2026-12-27",
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "FAIL")
+            self.assertEqual(payload["summary"]["bundles_ready"], 0)
+            self.assertEqual(payload["summary"]["bundles_blocked"], 3)
+
+            by_id = {b["bundle_id"]: b for b in payload["bundle_readiness"]["bundles"]}
+            self.assertFalse(by_id["goalworld-site"]["approval_allowed"])
+            self.assertIn(
+                "BUNDLE-INVALID-ENTRY",
+                {f["rule_id"] for f in by_id["goalworld-site"]["findings"]},
+            )
+            self.assertIn(
+                "BUNDLE-UNKNOWN-ID",
+                {f["rule_id"] for f in by_id["feat/unregistered-rogue-bundle"]["findings"]},
+            )
+            film_rules = {f["rule_id"] for f in by_id["film-pipeline"]["findings"]}
+            self.assertIn("BUNDLE-BRANCH-MISMATCH", film_rules)
+            self.assertIn("PEER-SELF-REVIEW", film_rules)
+            global_rules = {f["rule_id"] for f in payload["bundle_readiness"]["global_findings"]}
+            self.assertIn("BUNDLE-NOT-REPORTED", global_rules)
+
+    def test_bundle_status_symlink_and_unsafe_file_refusal(self) -> None:
+        """--bundle-status must refuse direct/dangling symlinks, directories, and >1 MiB files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+
+            secret_canary = "ghp_" + "SymlinkTargetCanary0123456789abcdef"
+            target_file = root / "target_bundle.json"
+            target_file.write_text(
+                json.dumps({"notes": secret_canary, "bundles": {}}), encoding="utf-8"
+            )
+
+            direct_sym = root / "direct_symlink.json"
+            direct_sym.symlink_to(target_file)
+            proc_sym = _run_cli("--inbox", str(inbox), "--bundle-status", str(direct_sym))
+            self.assertEqual(proc_sym.returncode, 2)
+            self.assertIn("symlink", proc_sym.stderr.lower())
+            self.assertNotIn(secret_canary, proc_sym.stdout + proc_sym.stderr)
+
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                relay.load_bundle_status_file(direct_sym)
+
+            dangling_sym = root / "dangling_symlink.json"
+            dangling_sym.symlink_to(root / "nonexistent_target.json")
+            proc_dangling = _run_cli("--inbox", str(inbox), "--bundle-status", str(dangling_sym))
+            self.assertEqual(proc_dangling.returncode, 2)
+            self.assertIn("symlink", proc_dangling.stderr.lower())
+
+            dir_target = root / "bundle_dir"
+            dir_target.mkdir()
+            proc_dir = _run_cli("--inbox", str(inbox), "--bundle-status", str(dir_target))
+            self.assertEqual(proc_dir.returncode, 2)
+            self.assertIn("regular file", proc_dir.stderr.lower())
+
+            oversized = root / "oversized_bundle.json"
+            oversized.write_bytes(b"{" + (b" " * (relay.MAX_BUNDLE_STATUS_BYTES + 32)) + b"}")
+            proc_big = _run_cli("--inbox", str(inbox), "--bundle-status", str(oversized))
+            self.assertEqual(proc_big.returncode, 2)
+            self.assertIn("safety cap", proc_big.stderr.lower())
+
+    def test_nested_bundle_secret_redaction_depth_guard_and_markdown_safety(self) -> None:
+        """Verify nested bundle redaction, same-line snippet safety, >64 depth guard & MD escaping."""
+        s_gh = "ghp_" + "SameLineFirstSecret0123456789abcdef"
+        s_deploy = "SyntheticDeploySecret99887766"
+        s_auth = "QueryAuthVal9876543210"
+        s_pwd = "QueryPwdSecret12345678"
+        s_raw_auth = "SyntheticRawAuthToken99887766"
+
+        # Build a 70-level deeply nested payload (> 64 recursion cap)
+        deep_nested: object = {"leaf": "ok"}
+        for _ in range(70):
+            deep_nested = {"nested": deep_nested}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inbox = root / "inbox"
+            inbox.mkdir()
+            bundle_data = self._passing_bundle_status_payload()
+            bundle_data["metadata"] = {
+                "hooks": [
+                    f"https://hooks.example.test/cb?pwd={s_pwd}&auth={s_auth}",
+                    f"Authorization: {s_raw_auth}",
+                ],
+                "deep_payload": deep_nested,
+            }
+            site = bundle_data["bundles"]["feat/agy-bundle-goalworld-site-20261222"]
+            # Two different secret types on the SAME line + nested dict + pipe in failing gate name
+            site["evidence"] = {
+                "ci_trace": [f"{s_gh} ci_deploy_token={s_deploy}"],
+            }
+            site["gates"]["gate|pipe_check"] = {
+                "status": "FAIL",
+                "details": "failed check",
+            }
+            bundle_data["bundles"]["feat/rogue|bundle"] = {
+                "branch": "feat/pipe|break\ninjected",
+                "status": "FAIL",
+            }
+
+            bundle_file = root / "nested_bundle_status.json"
+            bundle_file.write_text(json.dumps(bundle_data), encoding="utf-8")
+            out_md = root / "NESTED_SAFE_PACKET.md"
+
+            proc = _run_cli(
+                "--inbox",
+                str(inbox),
+                "--bundle-status",
+                str(bundle_file),
+                "--out",
+                str(out_md),
+                "--date",
+                "2026-12-27",
+                "--json",
+            )
+            self.assertEqual(proc.returncode, 1)
+
+            md_written = out_md.read_text(encoding="utf-8")
+            combined = proc.stdout + "\n" + md_written + "\n" + proc.stderr
+            for secret_val in (s_gh, s_deploy, s_auth, s_pwd, s_raw_auth):
+                self.assertNotIn(secret_val, combined)
+
+            payload = json.loads(proc.stdout)
+            site_eval = next(
+                b for b in payload["bundle_readiness"]["bundles"] if b["bundle_id"] == "goalworld-site"
+            )
+            site_rules = {f["rule_id"] for f in site_eval["findings"]}
+            self.assertIn("PREFLIGHT-SECRET-GITHUB_TOKEN", site_rules)
+            self.assertIn("PREFLIGHT-SECRET-CREDENTIAL_ASSIGNMENT", site_rules)
+            # Same-line snippet safety: neither finding snippet may leak the sibling secret
+            for finding in site_eval["findings"]:
+                self.assertNotIn(s_gh, finding.get("snippet", ""))
+                self.assertNotIn(s_deploy, finding.get("snippet", ""))
+
+            global_rules = {f["rule_id"] for f in payload["bundle_readiness"]["global_findings"]}
+            self.assertIn("PREFLIGHT-SECRET-URL_QUERY_SECRET", global_rules)
+            self.assertIn("PREFLIGHT-SECRET-AUTHORIZATION_HEADER", global_rules)
+
+            # Recursion depth guard (>64) caps cleanly without RecursionError
+            capped_struct = relay.redact_structure(deep_nested)
+            self.assertIn("[REDACTED:MAX_DEPTH]", json.dumps(capped_struct))
+
+            # Markdown table safety: pipes escaped and newlines collapsed in bundle readiness table
+            self.assertIn(r"`gate\|pipe_check`", md_written)
+            rogue_rows = [
+                line for line in md_written.splitlines() if "feat/pipe\\|break injected" in line
+            ]
+            self.assertEqual(len(rogue_rows), 1)
+            self.assertEqual(rogue_rows[0].replace("\\|", "").count("|"), 7)
+
 
 if __name__ == "__main__":
     unittest.main()

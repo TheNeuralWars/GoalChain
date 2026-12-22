@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
@@ -418,10 +419,13 @@ _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
     (
         "CREDENTIAL_ASSIGNMENT",
         re.compile(
-            r"(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|"
+            r"(?i)(?<![A-Za-z0-9])(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|"
             r"secret[_-]?key|private[_-]?key|client[_-]?secret|webhook[_-]?secret|"
             r"password|passwd|db[_-]?pass(?:word)?|jwt[_-]?secret|bot[_-]?token|"
-            r"bearer[_-]?token|signing[_-]?secret)[\"']?\s*[:=]\s*[\"']?"
+            r"bearer[_-]?token|signing[_-]?secret|github[_-]?token|gh[_-]?token|npm[_-]?token|"
+            r"session[_-]?secret|session[_-]?token|refresh[_-]?token|deploy[_-]?token|"
+            r"secret[_-]?access[_-]?key|access[_-]?key|master[_-]?key|signing[_-]?key|"
+            r"encryption[_-]?key)[\"']?\s*[:=]\s*[\"']?"
             r"([A-Za-z0-9._~+/=@!$%^&*?-]{12,})[\"']?"
         ),
         1,
@@ -429,8 +433,9 @@ _SECRET_RULES: Tuple[Tuple[str, re.Pattern[str], int], ...] = (
     (
         "URL_QUERY_SECRET",
         re.compile(
-            r"(?i)[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|"
-            r"secret|password|sig|signature|session[_-]?id|key)=([^&\s#\"'<>]{10,})"
+            r"(?i)[?&](?:api[_-]?key|apikey|x[-_]api[-_]key|access[_-]?token|access[_-]?key|"
+            r"auth[_-]?token|auth|token|private[_-]?token|refresh[_-]?token|client[_-]?secret|"
+            r"secret|password|passwd|pwd|sig|signature|session[_-]?id|key)=([^&\s#\"'<>]{10,})"
         ),
         1,
     ),
@@ -594,6 +599,7 @@ def redact_secrets(text: str) -> Tuple[str, List[Dict[str, Any]]]:
         return text, []
 
     detections: List[Dict[str, Any]] = []
+    recorded_hits: List[Tuple[str, int, str]] = []
     redacted = text
 
     for kind, pattern, group_idx in _SECRET_RULES:
@@ -605,7 +611,15 @@ def redact_secrets(text: str) -> Tuple[str, List[Dict[str, Any]]]:
 
         spans_to_replace: List[Tuple[int, int, int]] = []
         for match in matches:
-            span_start, span_end = match.span(group_idx)
+            target_group = group_idx
+            if target_group > 0 and match.group(target_group) is None:
+                target_group = next(
+                    (idx for idx in range(1, len(match.groups()) + 1) if match.group(idx) is not None),
+                    0,
+                )
+            span_start, span_end = match.span(target_group)
+            if span_start < 0 or span_end <= span_start:
+                continue
             matched_val = redacted[span_start:span_end]
             if not matched_val or _PLACEHOLDER_TOKEN_RE.match(matched_val.strip()):
                 continue
@@ -628,17 +642,24 @@ def redact_secrets(text: str) -> Tuple[str, List[Dict[str, Any]]]:
         redacted = "".join(parts)
 
         for _, _, line_no in spans_to_replace:
-            lines = redacted.splitlines()
-            safe_line = lines[line_no - 1].strip() if 1 <= line_no <= len(lines) else replacement_tag
-            if len(safe_line) > 100:
-                safe_line = safe_line[:97] + "..."
-            detections.append(
-                {
-                    "kind": kind,
-                    "line": line_no,
-                    "snippet": safe_line,
-                }
-            )
+            recorded_hits.append((kind, line_no, replacement_tag))
+
+    # Build snippets ONLY after all secret rules have redacted the text so a second
+    # secret on the same line can never leak or survive partial 100-char truncation.
+    final_lines = redacted.splitlines()
+    for kind, line_no, replacement_tag in recorded_hits:
+        safe_line = (
+            final_lines[line_no - 1].strip() if 1 <= line_no <= len(final_lines) else replacement_tag
+        )
+        if len(safe_line) > 100:
+            safe_line = safe_line[:97] + "..."
+        detections.append(
+            {
+                "kind": kind,
+                "line": line_no,
+                "snippet": safe_line,
+            }
+        )
 
     return redacted, detections
 
@@ -649,21 +670,30 @@ def redact_text_only(text: str) -> str:
     return cleaned
 
 
-def redact_structure(obj: Any) -> Any:
+def redact_structure(obj: Any, _depth: int = 0) -> Any:
     """Recursively redact any secret pattern across dicts, lists, and strings."""
+    if _depth > 64:
+        return "[REDACTED:MAX_DEPTH]"
     if isinstance(obj, str):
         return redact_text_only(obj)
     if isinstance(obj, list):
-        return [redact_structure(item) for item in obj]
+        return [redact_structure(item, _depth + 1) for item in obj]
     if isinstance(obj, tuple):
-        return [redact_structure(item) for item in obj]
+        return [redact_structure(item, _depth + 1) for item in obj]
     if isinstance(obj, dict):
-        return {redact_text_only(str(k)) if isinstance(k, str) else k: redact_structure(v) for k, v in obj.items()}
+        return {
+            redact_text_only(str(k)) if isinstance(k, str) else k: redact_structure(v, _depth + 1)
+            for k, v in obj.items()
+        }
     return obj
 
 
-def redact_and_collect_secrets(obj: Any, field_path: str = "") -> Tuple[Any, List[Dict[str, Any]]]:
+def redact_and_collect_secrets(
+    obj: Any, field_path: str = "", _depth: int = 0
+) -> Tuple[Any, List[Dict[str, Any]]]:
     """Recursively redact secrets across arbitrary JSON structures while recording safe hit metadata."""
+    if _depth > 64:
+        return "[REDACTED:MAX_DEPTH]", []
     if isinstance(obj, str):
         cleaned, hits = redact_secrets(obj)
         for hit in hits:
@@ -675,7 +705,7 @@ def redact_and_collect_secrets(obj: Any, field_path: str = "") -> Tuple[Any, Lis
         all_hits: List[Dict[str, Any]] = []
         for idx, item in enumerate(obj):
             sub_path = f"{field_path}[{idx}]" if field_path else f"[{idx}]"
-            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path)
+            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path, _depth + 1)
             out_list.append(cleaned_item)
             all_hits.extend(item_hits)
         return out_list, all_hits
@@ -684,7 +714,7 @@ def redact_and_collect_secrets(obj: Any, field_path: str = "") -> Tuple[Any, Lis
         all_hits_t: List[Dict[str, Any]] = []
         for idx, item in enumerate(obj):
             sub_path = f"{field_path}[{idx}]" if field_path else f"[{idx}]"
-            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path)
+            cleaned_item, item_hits = redact_and_collect_secrets(item, sub_path, _depth + 1)
             out_list_t.append(cleaned_item)
             all_hits_t.extend(item_hits)
         return out_list_t, all_hits_t
@@ -700,7 +730,7 @@ def redact_and_collect_secrets(obj: Any, field_path: str = "") -> Tuple[Any, Lis
             else:
                 cleaned_k = k
             sub_path = f"{field_path}.{cleaned_k}" if field_path else str(cleaned_k)
-            cleaned_v, v_hits = redact_and_collect_secrets(v, sub_path)
+            cleaned_v, v_hits = redact_and_collect_secrets(v, sub_path, _depth + 1)
             out_dict[cleaned_k] = cleaned_v
             all_hits_d.extend(v_hits)
         return out_dict, all_hits_d

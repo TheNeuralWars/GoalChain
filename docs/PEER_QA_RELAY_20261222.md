@@ -141,3 +141,11 @@ An adversarial peer review of `ops/hermes/peer_qa_relay.py` (`+95/-9` lines, sch
 
 - **Command:** `python3 -m unittest discover -s ops/hermes/tests -v`
 - **Result:** `Ran 29 tests — OK` (**29/29 passing**, 0 failures, 0 errors: 20 baseline + 5 hardening regression + 4 `TestConsolidatedBundleGates` tests covering registry integrity, 3-bundle Sunday Decision Packet rendering & symlink rejection, failing-gate blocking & P0 escalation to Nico's decision queue, and secret-redaction preservation on bundle metadata).
+
+---
+
+## Cross-Account Peer-Review Hardening (`2026-12-22`, Schema `1.2.0`)
+- **Hardening Scope:** Deferred multi-secret snippet construction in `redact_secrets` (preventing same-line sibling leaks), added optional capture-group fallback for schemeless auth headers, expanded `CREDENTIAL_ASSIGNMENT`/`URL_QUERY_SECRET` patterns, and capped recursive redaction at depth `64` (`[REDACTED:MAX_DEPTH]`).
+- **Regression Coverage:** Added 3 tests in `ops/hermes/tests/test_peer_qa_relay.py` covering malformed `--bundle-status` reports (fail-closed exit `2`/`1`), direct/dangling symlink & unsafe-file refusal on `--bundle-status`, and nested bundle secret redaction, depth guard & Markdown table escaping.
+- **Verification:** `python3 -m unittest discover -s ops/hermes/tests -v` — `Ran 32 tests in 2.390s — OK` (**32/32 passing**, 0 failures, 0 errors).
+- **Verdict:** `REVIEW: approved`
