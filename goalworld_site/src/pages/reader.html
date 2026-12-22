@@ -151,7 +151,7 @@
           <p class="small muted" style="margin:0.35rem 0 0" data-quote-studio-sub>One-click plain-text copy or local 1080&times;1350 PNG quote card &mdash; zero servers or trackers.</p>
         </div>
         <div class="quote-studio-toggle" role="group" aria-label="Quote-Card Studio preset language" data-quote-lang-toggle>
-          <span class="reader-tool-label">Presets</span>
+          <span class="reader-tool-label" aria-hidden="true">Presets</span>
           <button type="button" class="reader-btn quote-lang-btn" data-quote-lang-switch="en" aria-pressed="true" aria-controls="quote-panel-en" aria-label="English presets (Fractured Code)">EN</button>
           <button type="button" class="reader-btn quote-lang-btn" data-quote-lang-switch="es" aria-pressed="false" aria-controls="quote-panel-es" lang="es" aria-label="Citas en espa&ntilde;ol (C&oacute;digo Fracturado)">ES</button>
         </div>
@@ -267,6 +267,7 @@
       </div>
 
       <p class="quote-studio-footer small muted" data-quote-studio-footer>PNG card footer: Fractured Code &middot; Nico Pez &middot; 2027 &middot; goalworld.fun/reader</p>
+      <p class="vh" data-quote-lang-status role="status" aria-live="polite" aria-atomic="true"></p>
     </div>
 
     <div class="post-sample-cta" id="post-sample">

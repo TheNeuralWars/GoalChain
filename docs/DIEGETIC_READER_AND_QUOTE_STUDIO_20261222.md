@@ -126,3 +126,11 @@ This pass implements two flagship interactive enhancements on the *Fractured Cod
 ---
 
 `REVIEW: approved`
+
+---
+
+## Cross-Account Peer-Review Hardening (2026-12-22 — Spanish Quote-Card Studio)
+- **Keyboard & ARIA (`.quote-studio-toggle`):** Added `ArrowLeft`/`ArrowRight`/`Home`/`End` preset switching with focus handoff (`reader-ui.js`), static `[data-quote-lang-status]` `role="status" aria-live="polite"` announcer (`reader.html`), and high-contrast pill `:focus-visible` ring `#fef3c7` + active contrast (`site.css`).
+- **Canvas Diacritic & Overflow Guards:** Hardened `renderQuoteCardCanvas` with NFC normalization (`áéíóúñ¿¡—`), RAE em-dash/delimiter word-splitting, `[60..32]` adaptive font step-down, 2-line cite wrapping, and vertical line-clamping (`…»`) locked above `y=1044` so text/sidebar never collide with `goalworld.fun/es/book` (`y=1178`).
+- **WCAG 3.1.2 & Canon v7.1 Parity:** Verified `lang="es"` on ES toggle, `#quote-panel-es`, all 4 ES quote cards, localized studio chrome, and dynamic Spanish copy/export toasts (`showToast`/`announceSr`) with zero crypto/store/exact-date/hermana leaks.
+- **Verification & Verdict:** `build.mjs` OK (18 pages, 0 banned/brand leaks), `living_canon_compiler.py --strict` PASS (6/6, 0 err/warn), `reader_a11y_canon_audit.py --strict` PASS (18/18 AA, 15/18 AAA), `test_reader_experience.py` 22/22 OK (+3 regressions) — `REVIEW: approved`.

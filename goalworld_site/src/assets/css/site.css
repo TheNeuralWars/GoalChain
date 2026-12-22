@@ -3300,6 +3300,17 @@ a.lang-pill:hover {
   font-family: var(--mono);
   letter-spacing: 0.08em;
 }
+.quote-lang-btn[aria-pressed="true"] {
+  background: var(--green);
+  border-color: var(--green);
+  color: #0a0b0e;
+}
+.quote-studio-toggle .quote-lang-btn:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 3px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 6px rgba(229, 169, 60, 0.55);
+}
 .quote-grid-es {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }

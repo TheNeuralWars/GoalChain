@@ -57,16 +57,32 @@
     return el;
   }
 
-  function announceSr(message) {
+  function getDocLang() {
+    var docLang = document.documentElement && document.documentElement.lang;
+    return typeof docLang === "string" && /^es(?:$|[-_])/i.test(docLang.trim()) ? "es" : "en";
+  }
+
+  function applyLiveLang(el, lang) {
+    if (!el) return;
+    if (lang && lang !== getDocLang()) {
+      el.setAttribute("lang", lang);
+    } else {
+      el.removeAttribute("lang");
+    }
+  }
+
+  function announceSr(message, lang) {
     var el = getSrAnnouncer();
+    applyLiveLang(el, lang);
     el.textContent = "";
     window.requestAnimationFrame(function () {
       el.textContent = message;
     });
   }
 
-  function showToast(message) {
+  function showToast(message, lang) {
     var el = getToastEl();
+    applyLiveLang(el, lang);
     if (toastTimer) window.clearTimeout(toastTimer);
     if (toastClearTimer) window.clearTimeout(toastClearTimer);
     if (toastRaf) window.cancelAnimationFrame(toastRaf);
@@ -344,7 +360,7 @@
           var doneLabel = btn.getAttribute("data-copied-label") || (es ? "Copiada" : "Copied");
           if (lbl) lbl.textContent = doneLabel;
           else btn.textContent = doneLabel;
-          showToast(toastMsg || (es ? "Copiado al portapapeles." : "Copied to clipboard."));
+          showToast(toastMsg || (es ? "Copiado al portapapeles." : "Copied to clipboard."), es ? "es" : "en");
           if (resetTimer) window.clearTimeout(resetTimer);
           resetTimer = window.setTimeout(function () {
             btn.removeAttribute("data-copied");
@@ -355,7 +371,8 @@
           showToast(
             es
               ? "No se pudo acceder al portapapeles: selecciona y copia manualmente."
-              : "Could not access clipboard — select and copy manually."
+              : "Could not access clipboard — select and copy manually.",
+            es ? "es" : "en"
           );
         });
     });
@@ -1040,28 +1057,110 @@
     return QUOTE_CARD_PRESETS.en;
   }
 
+  function normalizeCanvasText(text) {
+    var out = String(text || "");
+    if (typeof out.normalize === "function") {
+      out = out.normalize("NFC");
+    }
+    return out.replace(/\s+/g, " ").trim();
+  }
+
+  function splitByCodePoints(str) {
+    if (typeof Array.from === "function") return Array.from(str);
+    return str.split("");
+  }
+
+  function splitAtDelimiters(word) {
+    var parts = [];
+    var buf = "";
+    var chars = splitByCodePoints(word);
+    for (var i = 0; i < chars.length; i++) {
+      var ch = chars[i];
+      buf += ch;
+      if (ch === "\u2014" || ch === "\u2013" || ch === "-" || ch === "/") {
+        parts.push(buf);
+        buf = "";
+      }
+    }
+    if (buf) parts.push(buf);
+    return parts;
+  }
+
+  function splitOversizedCanvasWord(ctx, word, maxWidth) {
+    if (ctx.measureText(word).width <= maxWidth) return [word];
+    var parts = splitAtDelimiters(word);
+    var chunks = [];
+    var current = "";
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (ctx.measureText(current + part).width <= maxWidth) {
+        current += part;
+      } else {
+        if (current) {
+          chunks.push(current);
+          current = "";
+        }
+        if (ctx.measureText(part).width <= maxWidth) {
+          current = part;
+        } else {
+          var chars = splitByCodePoints(part);
+          for (var j = 0; j < chars.length; j++) {
+            var ch = chars[j];
+            if (current && ctx.measureText(current + ch).width > maxWidth) {
+              chunks.push(current);
+              current = ch;
+            } else {
+              current += ch;
+            }
+          }
+        }
+      }
+    }
+    if (current) chunks.push(current);
+    return chunks.length ? chunks : [word];
+  }
+
   function wrapCanvasLines(ctx, text, maxWidth) {
-    var words = text.split(/\s+/).filter(Boolean);
+    var words = normalizeCanvasText(text).split(/\s+/).filter(Boolean);
     var lines = [];
     var current = "";
     for (var i = 0; i < words.length; i++) {
-      var word = words[i];
-      var candidate = current ? current + " " + word : word;
-      if (ctx.measureText(candidate).width <= maxWidth || !current) {
-        current = candidate;
-      } else {
-        lines.push(current);
-        current = word;
+      var wordChunks = splitOversizedCanvasWord(ctx, words[i], maxWidth);
+      for (var j = 0; j < wordChunks.length; j++) {
+        var piece = wordChunks[j];
+        var joiner = current && j === 0 ? " " : "";
+        var candidate = current + joiner + piece;
+        if (!current || ctx.measureText(candidate).width <= maxWidth) {
+          current = candidate;
+        } else {
+          lines.push(current);
+          current = piece;
+        }
       }
     }
     if (current) lines.push(current);
     return lines;
   }
 
+  function clampCanvasLines(ctx, lines, maxLines, maxWidth, closingMark) {
+    if (lines.length <= maxLines) return lines;
+    var suffix = "\u2026" + (closingMark || "");
+    var out = lines.slice(0, maxLines);
+    var last = out[maxLines - 1].replace(/[\s.,;:\u2014\u2013\u00BB\u201D"]+$/, "");
+    var chars = splitByCodePoints(last);
+    while (chars.length > 1 && ctx.measureText(chars.join("") + suffix).width > maxWidth) {
+      chars.pop();
+    }
+    var trimmed = chars.join("").replace(/[\s.,;:\u2014\u2013]+$/, "");
+    out[maxLines - 1] = (trimmed || chars.join("")) + suffix;
+    return out;
+  }
+
   function renderQuoteCardCanvas(quoteText, citeText, preset) {
     var p = preset || QUOTE_CARD_PRESETS.en;
     var WIDTH = 1080;
     var HEIGHT = 1350;
+    var FOOTER_DIVIDER_Y = 1120;
     var canvas = document.createElement("canvas");
     canvas.width = WIDTH;
     canvas.height = HEIGHT;
@@ -1103,77 +1202,124 @@
     ctx.fillStyle = topBar;
     ctx.fillRect(96, 104, 156, 6);
 
-    ctx.fillStyle = "#e5a93c";
-    ctx.font = "700 22px " + MONO_STACK;
     ctx.textBaseline = "top";
-    ctx.fillText(p.kicker, 96, 132);
-
     ctx.fillStyle = "rgba(240, 240, 245, 0.62)";
     ctx.font = "600 20px " + MONO_STACK;
+    var freqW = Math.min(260, ctx.measureText(p.freq).width);
     ctx.textAlign = "right";
-    ctx.fillText(p.freq, WIDTH - 96, 134);
+    ctx.fillText(p.freq, WIDTH - 96, 134, 260);
     ctx.textAlign = "left";
 
-    // 4. Dynamic typography layout for verbatim v7.1 quote
-    var cleanQuote = quoteText.replace(/\s+/g, " ").trim();
-    var fontSize = cleanQuote.length <= 72 ? 60 : cleanQuote.length <= 125 ? 52 : 46;
-    var lineHeight = Math.round(fontSize * 1.42);
+    ctx.fillStyle = "#e5a93c";
+    ctx.font = "700 22px " + MONO_STACK;
+    var kickerMaxW = Math.max(240, WIDTH - 192 - freqW - 24);
+    ctx.fillText(p.kicker, 96, 132, kickerMaxW);
+
+    // 4. Adaptive typography layout with vertical overflow & line-clamping guards
+    var cleanQuote = normalizeCanvasText(quoteText);
+    var cleanCite = normalizeCanvasText(citeText);
     var quoteX = 142;
     var maxQuoteW = WIDTH - quoteX - 104;
-
-    ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
-    var lines = wrapCanvasLines(ctx, cleanQuote, maxQuoteW);
-    var textBlockH = lines.length * lineHeight;
-    var citeBlockH = citeText ? 68 : 0;
     var zoneTop = 260;
-    var zoneBottom = 1040;
-    var startY = Math.max(zoneTop, Math.round(zoneTop + (zoneBottom - zoneTop - (textBlockH + citeBlockH)) / 2));
+    var zoneBottom = FOOTER_DIVIDER_Y - 76; // 1044px: >=76px above divider (1120) & >=134px above watermark (1178)
+    var maxZoneH = zoneBottom - zoneTop;
+
+    var citeLines = [];
+    var citeGap = 24;
+    var citeLineHeight = 36;
+    if (cleanCite) {
+      ctx.font = "italic 500 28px " + SERIF_STACK;
+      citeLines = wrapCanvasLines(ctx, "\u2014 " + cleanCite, maxQuoteW);
+      if (citeLines.length > 2) {
+        citeLines = clampCanvasLines(ctx, citeLines, 2, maxQuoteW, "");
+      }
+    }
+    var citeBlockH = citeLines.length ? citeGap + citeLines.length * citeLineHeight : 0;
+
+    var FONT_STEPS = [60, 52, 46, 40, 36, 32];
+    var startStep =
+      cleanQuote.length <= 72 ? 0 :
+      cleanQuote.length <= 125 ? 1 :
+      cleanQuote.length <= 210 ? 2 :
+      cleanQuote.length <= 320 ? 3 : 4;
+    var fontSize = FONT_STEPS[startStep];
+    var lineHeight = Math.round(fontSize * 1.42);
+    var lines = [];
+    var textBlockH = 0;
+
+    for (var s = startStep; s < FONT_STEPS.length; s++) {
+      fontSize = FONT_STEPS[s];
+      lineHeight = Math.round(fontSize * 1.42);
+      ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
+      lines = wrapCanvasLines(ctx, cleanQuote, maxQuoteW);
+      textBlockH = lines.length * lineHeight;
+      if (textBlockH + citeBlockH <= maxZoneH) break;
+    }
+
+    var maxQuoteLines = Math.max(1, Math.floor((maxZoneH - citeBlockH) / lineHeight));
+    if (lines.length > maxQuoteLines) {
+      var closingMark = "";
+      if (cleanQuote.slice(-1) === "\u00BB") closingMark = "\u00BB";
+      else if (cleanQuote.slice(-1) === "\u201D") closingMark = "\u201D";
+      else if (cleanQuote.slice(-1) === '"') closingMark = '"';
+      ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
+      lines = clampCanvasLines(ctx, lines, maxQuoteLines, maxQuoteW, closingMark);
+      textBlockH = lines.length * lineHeight;
+    }
+
+    var startY = Math.max(zoneTop, Math.round(zoneTop + (maxZoneH - (textBlockH + citeBlockH)) / 2));
 
     // Decorative oversized opening quote mark
     ctx.fillStyle = "rgba(184, 115, 51, 0.24)";
     ctx.font = "700 160px " + SERIF_STACK;
     ctx.fillText(p.openQuote, 88, Math.max(192, startY - 118));
 
-    // Vertical copper-gold accent bar aligned to quote block
-    var barH = textBlockH + (citeText ? 54 : 0);
-    var sideBar = ctx.createLinearGradient(96, startY, 96, startY + barH);
+    // Vertical copper-gold accent bar clamped strictly inside the quote zone
+    var barTop = startY + 6;
+    var rawBarH = textBlockH + (citeLines.length ? citeBlockH - 12 : 0);
+    var barH = Math.min(zoneBottom - barTop, Math.max(96, rawBarH - 8));
+    var sideBar = ctx.createLinearGradient(96, startY, 96, barTop + Math.max(24, barH));
     sideBar.addColorStop(0, "#e5a93c");
     sideBar.addColorStop(0.65, "#b87333");
     sideBar.addColorStop(1, "#4b0082");
     ctx.fillStyle = sideBar;
-    ctx.fillRect(96, startY + 6, 8, Math.max(96, barH - 8));
+    ctx.fillRect(96, barTop, 8, Math.max(24, barH));
 
     // Wrapped verbatim quote lines
     ctx.fillStyle = "#f4f4f6";
     ctx.font = "600 " + fontSize + "px " + SERIF_STACK;
     for (var i = 0; i < lines.length; i++) {
-      ctx.fillText(lines[i], quoteX, startY + i * lineHeight);
+      ctx.fillText(lines[i], quoteX, startY + i * lineHeight, maxQuoteW);
     }
 
-    // Speaker / chapter cite line
-    if (citeText) {
+    // Speaker / chapter cite line(s)
+    if (citeLines.length) {
       ctx.fillStyle = "rgba(240, 240, 245, 0.78)";
       ctx.font = "italic 500 28px " + SERIF_STACK;
-      ctx.fillText("\u2014 " + citeText, quoteX, startY + textBlockH + 26);
+      for (var c = 0; c < citeLines.length; c++) {
+        ctx.fillText(citeLines[c], quoteX, startY + textBlockH + citeGap + c * citeLineHeight, maxQuoteW);
+      }
     }
 
-    // 5. Bottom editorial divider, book attribution & surface watermark
+    // 5. Bottom editorial divider, book attribution & surface watermark (non-overlapping)
     ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
-    ctx.fillRect(96, 1120, WIDTH - 192, 1);
-
-    ctx.fillStyle = "#f4f4f6";
-    ctx.font = "700 30px " + SANS_STACK;
-    ctx.fillText(p.titleLine, 96, 1158);
-
-    ctx.fillStyle = "rgba(240, 240, 245, 0.68)";
-    ctx.font = "500 22px " + SANS_STACK;
-    ctx.fillText(p.metaLine, 96, 1204);
+    ctx.fillRect(96, FOOTER_DIVIDER_Y, WIDTH - 192, 1);
 
     ctx.fillStyle = "#e5a93c";
     ctx.font = "700 24px " + MONO_STACK;
+    var watermarkW = Math.min(420, ctx.measureText(p.watermark).width);
     ctx.textAlign = "right";
-    ctx.fillText(p.watermark, WIDTH - 96, 1178);
+    ctx.fillText(p.watermark, WIDTH - 96, 1178, 420);
     ctx.textAlign = "left";
+
+    var footerLeftMaxW = Math.max(260, WIDTH - 192 - watermarkW - 28);
+    ctx.fillStyle = "#f4f4f6";
+    ctx.font = "700 30px " + SANS_STACK;
+    ctx.fillText(p.titleLine, 96, 1158, footerLeftMaxW);
+
+    ctx.fillStyle = "rgba(240, 240, 245, 0.68)";
+    ctx.font = "500 22px " + SANS_STACK;
+    ctx.fillText(p.metaLine, 96, 1204, footerLeftMaxW);
 
     return canvas;
   }
@@ -1222,7 +1368,7 @@
       var activePreset = resolveQuoteCardPreset(card) || p;
       var canvas = renderQuoteCardCanvas(quoteText, citeText, activePreset);
       if (!canvas) {
-        showToast(activePreset.toastNoCanvas);
+        showToast(activePreset.toastNoCanvas, activePreset.lang);
         return;
       }
 
@@ -1232,7 +1378,7 @@
         var lbl = btn.querySelector("[data-export-label]");
         if (lbl) lbl.textContent = activePreset.btnSaved;
         else btn.textContent = activePreset.btnSaved;
-        showToast(activePreset.toastSaved);
+        showToast(activePreset.toastSaved, activePreset.lang);
         if (resetTimer) window.clearTimeout(resetTimer);
         resetTimer = window.setTimeout(function () {
           btn.removeAttribute("data-exported");
@@ -1244,7 +1390,7 @@
       if (typeof canvas.toBlob === "function") {
         canvas.toBlob(function (blob) {
           if (!blob) {
-            showToast(activePreset.toastFail);
+            showToast(activePreset.toastFail, activePreset.lang);
             return;
           }
           triggerBlobDownload(blob, filename);
@@ -1261,7 +1407,7 @@
           document.body.removeChild(a);
           markDone();
         } catch (_) {
-          showToast(activePreset.toastFail);
+          showToast(activePreset.toastFail, activePreset.lang);
         }
       }
     });
@@ -1311,12 +1457,28 @@
     var headingEl = studio.querySelector("[data-quote-studio-heading]");
     var subEl = studio.querySelector("[data-quote-studio-sub]");
     var footerEl = studio.querySelector("[data-quote-studio-footer]");
+    var statusEl = studio.querySelector("[data-quote-lang-status]");
+    var statusRaf = 0;
 
     function setLocalizedText(el, text, lang) {
       if (!el || !text) return;
       el.textContent = text;
-      if (lang === "es") el.setAttribute("lang", "es");
+      if (lang && lang !== getDocLang()) el.setAttribute("lang", lang);
       else el.removeAttribute("lang");
+    }
+
+    function announceStudioLang(message, lang) {
+      if (statusEl) {
+        if (statusRaf) window.cancelAnimationFrame(statusRaf);
+        applyLiveLang(statusEl, lang);
+        statusEl.textContent = "";
+        statusRaf = window.requestAnimationFrame(function () {
+          statusRaf = 0;
+          statusEl.textContent = message;
+        });
+        return;
+      }
+      announceSr(message, lang);
     }
 
     function applyStudioLang(rawLang, announce) {
@@ -1341,19 +1503,36 @@
       setLocalizedText(footerEl, preset.studioFooter, lang);
 
       if (announce) {
-        announceSr(
+        announceStudioLang(
           lang === "es"
             ? "Quote-Card Studio switched to Spanish presets (C\u00f3digo Fracturado \u00b7 goalworld.fun/es/book)."
-            : "Quote-Card Studio switched to English presets (Fractured Code \u00b7 goalworld.fun/reader)."
+            : "Quote-Card Studio switched to English presets (Fractured Code \u00b7 goalworld.fun/reader).",
+          "en"
         );
       }
     }
 
-    langButtons.forEach(function (btn) {
+    langButtons.forEach(function (btn, idx) {
       btn.addEventListener("click", function () {
         var nextLang = btn.getAttribute("data-quote-lang-switch") === "es" ? "es" : "en";
         if (studio.getAttribute("data-active-quote-lang") === nextLang) return;
         applyStudioLang(nextLang, true);
+      });
+
+      btn.addEventListener("keydown", function (e) {
+        var nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % langButtons.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + langButtons.length) % langButtons.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = langButtons.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          var targetBtn = langButtons[nextIdx];
+          var nextLang = targetBtn.getAttribute("data-quote-lang-switch") === "es" ? "es" : "en";
+          var changed = studio.getAttribute("data-active-quote-lang") !== nextLang;
+          applyStudioLang(nextLang, changed);
+          safeFocus(targetBtn);
+        }
       });
     });
 

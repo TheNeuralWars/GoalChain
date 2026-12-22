@@ -1380,6 +1380,403 @@ console.log("BILINGUAL_TOGGLE_OK");
         self.assertEqual(0, proc.returncode, f"Bilingual Quote-Card Studio toggle test failed:\n{proc.stdout}\n{proc.stderr}")
         self.assertIn("BILINGUAL_TOGGLE_OK", proc.stdout)
 
+    def test_quote_studio_toggle_aria_keyboard_and_focus_visible(self):
+        """Regression test: .quote-studio-toggle supports role='group', ArrowLeft/ArrowRight/Home/End
+        keyboard switching with focus movement, aria-pressed, aria-live='polite' status, and high-contrast :focus-visible."""
+        reader_html = self.pages["reader.html"]
+        self.assertIn('class="quote-studio-toggle" role="group" aria-label="Quote-Card Studio preset language" data-quote-lang-toggle', reader_html)
+        self.assertIn('data-quote-lang-status role="status" aria-live="polite" aria-atomic="true"', reader_html)
+
+        with open(os.path.join(DIST_DIR, "assets", "css", "site.css"), encoding="utf-8") as cf:
+            css = cf.read()
+        self.assertIn(".quote-studio-toggle .quote-lang-btn:focus-visible", css)
+        self.assertIn("outline: 3px solid #fef3c7;", css)
+
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        harness = r"""
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const code = fs.readFileSync(process.argv[1], "utf8");
+let focused = null;
+
+class El {
+  constructor(tag, attrs = {}, text = "") {
+    this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.children = [];
+    this.parentNode = null; this._text = text; this.listeners = {}; this.style = {};
+    this.classList = { add() {}, remove() {} };
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
+  set textContent(v) { this.children = []; this._text = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  focus() { focused = this; }
+  keydown(key) {
+    let prevented = false;
+    (this.listeners.keydown || []).forEach((fn) => fn({ key, preventDefault() { prevented = true; } }));
+    return prevented;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (n) => {
+      if (parts.some((p) => (p.startsWith("[") && p.endsWith("]") ? n.hasAttribute(p.slice(1, -1)) : n.tagName.toLowerCase() === p))) out.push(n);
+      n.children.forEach(walk);
+    };
+    this.children.forEach(walk);
+    return out;
+  }
+}
+
+const body = new El("body");
+const studio = new El("div", { "data-quote-studio": "", "data-active-quote-lang": "en" });
+const toggle = new El("div", { role: "group", "data-quote-lang-toggle": "" });
+const btnEn = new El("button", { type: "button", "data-quote-lang-switch": "en", "aria-pressed": "true" }, "EN");
+const btnEs = new El("button", { type: "button", "data-quote-lang-switch": "es", "aria-pressed": "false", lang: "es" }, "ES");
+toggle.appendChild(btnEn); toggle.appendChild(btnEs); studio.appendChild(toggle);
+const panelEn = new El("div", { id: "quote-panel-en", "data-quote-preset-panel": "en" });
+const panelEs = new El("div", { id: "quote-panel-es", "data-quote-preset-panel": "es", lang: "es", hidden: "" });
+const status = new El("p", { "data-quote-lang-status": "", role: "status", "aria-live": "polite", "aria-atomic": "true" });
+studio.appendChild(panelEn); studio.appendChild(panelEs); studio.appendChild(status); body.appendChild(studio);
+
+const document = {
+  body, documentElement: { clientHeight: 800, lang: "en" },
+  createElement: (t) => new El(t), querySelector: (s) => body.querySelector(s),
+  querySelectorAll: (s) => body.querySelectorAll(s), getElementById: () => null, addEventListener() {},
+};
+const window = {
+  matchMedia: () => ({ matches: false }), requestAnimationFrame: (cb) => { cb(); return 1; },
+  cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {}, addEventListener() {},
+};
+new Function("window", "document", "navigator", code)(window, document, {});
+
+assert.equal(btnEn.keydown("ArrowRight"), true);
+assert.equal(focused, btnEs);
+assert.equal(btnEn.getAttribute("aria-pressed"), "false");
+assert.equal(btnEs.getAttribute("aria-pressed"), "true");
+assert.equal(panelEs.hasAttribute("hidden"), false);
+assert.match(status.textContent, /Spanish presets.*goalworld\.fun\/es\/book/);
+
+assert.equal(btnEs.keydown("ArrowLeft"), true);
+assert.equal(focused, btnEn);
+assert.equal(btnEn.getAttribute("aria-pressed"), "true");
+assert.equal(panelEn.hasAttribute("hidden"), false);
+assert.match(status.textContent, /English presets.*goalworld\.fun\/reader/);
+
+assert.equal(btnEn.keydown("End"), true);
+assert.equal(focused, btnEs);
+assert.equal(btnEs.getAttribute("aria-pressed"), "true");
+assert.equal(btnEs.keydown("Home"), true);
+assert.equal(focused, btnEn);
+assert.equal(btnEn.getAttribute("aria-pressed"), "true");
+console.log("ARIA_KEYBOARD_TOGGLE_OK");
+"""
+        proc = subprocess.run(["node", "-e", harness, js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"ARIA/keyboard toggle test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("ARIA_KEYBOARD_TOGGLE_OK", proc.stdout)
+
+    def test_quote_studio_canvas_long_spanish_diacritics_no_footer_collision(self):
+        """Regression test: long Spanish quotes with diacritics (áéíóúñ¿¡—) and unspaced em-dash
+        clauses step down font size & line-clamp cleanly so text/sidebar never collide with goalworld.fun/es/book."""
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        harness = r"""
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const code = fs.readFileSync(process.argv[1], "utf8");
+const runs = [];
+
+class El {
+  constructor(tag, attrs = {}, text = "") {
+    this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.children = [];
+    this.parentNode = null; this._text = text; this.listeners = {}; this.style = {};
+    this.classList = { add() {}, remove() {} };
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
+  set textContent(v) { this.children = []; this._text = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel.startsWith("[") && sel.endsWith("]") && cur.hasAttribute(sel.slice(1, -1))) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  click() { (this.listeners.click || []).forEach((fn) => fn({ preventDefault() {} })); }
+  getContext() {
+    const rec = { texts: [], rects: [] };
+    runs.push(rec);
+    const ctx = {
+      font: "600 46px serif",
+      createRadialGradient: () => ({ addColorStop() {} }),
+      createLinearGradient: () => ({ addColorStop() {} }),
+      strokeRect() {},
+      fillRect(x, y, w, h) { rec.rects.push({ x, y, w, h }); },
+      measureText(t) {
+        const m = String(this.font).match(/(\d+(?:\.\d+)?)px/);
+        const px = m ? parseFloat(m[1]) : 40;
+        return { width: Array.from(String(t)).length * px * 0.56 };
+      },
+      fillText(t, x, y, maxW) {
+        const m = String(this.font).match(/(\d+(?:\.\d+)?)px/);
+        const px = m ? parseFloat(m[1]) : 40;
+        rec.texts.push({ t: String(t), x, y, px, maxW, width: this.measureText(t).width });
+      },
+    };
+    return ctx;
+  }
+  toBlob(cb) { cb({ size: 2048, type: "image/png" }); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (n) => {
+      if (parts.some((p) => (p.startsWith("[") && p.endsWith("]") ? n.hasAttribute(p.slice(1, -1)) : n.tagName.toLowerCase() === p))) out.push(n);
+      n.children.forEach(walk);
+    };
+    this.children.forEach(walk);
+    return out;
+  }
+}
+
+function makeEsCard(quote, cite) {
+  const card = new El("div", { "data-quote-card": "", "data-quote-preset": "es", lang: "es" });
+  card.appendChild(new El("blockquote", {}, quote));
+  const foot = new El("div", { class: "quote-card-foot" });
+  foot.appendChild(new El("cite", {}, cite));
+  const btn = new El("button", { type: "button", "data-quote-card-export": "" });
+  btn.appendChild(new El("span", { "data-export-label": "" }, "Guardar tarjeta PNG"));
+  foot.appendChild(btn); card.appendChild(foot);
+  return { card, btn };
+}
+
+const body = new El("body");
+// 1) Long Spanish diacritic quote (including NFD o\u0301 / n\u0303 and unspaced em-dash clause)
+const longEs = makeEsCard(
+  "«¿Quién custodiará el último sueño en Neo-Citania, an\u0303o 2148? ¡Ningún algoritmo! Kora Vega —operativa-sin-vínculo-de-Los-Fracturados—y-pareja-de-Mileo-Chen— rompió la onda sedante de 432 Hz del Protocolo 23-R cuando la 158.ª hoja de cobre encendio\u0301 la Espiral de la Serpiente a 528 Hz.»",
+  "432 Hz → 528 Hz · Código Fracturado · Cap. 1: Umbral"
+);
+// 2) Extreme-length Spanish quote forcing minimum step-down + vertical line-clamp with …»
+const extremeEs = makeEsCard(
+  "«" + Array(14).fill("¡En Neo-Citania, año 2148, la 158.ª hoja quebró el código del Protocolo 23-R y despertó la Espiral de la Serpiente a 528 Hz con áéíóúñ¿¡—!").join(" ") + "»",
+  "Kora Vega y Mileo Chen · Código Fracturado · Edición Oficial v7.1 · Las Guerras Neuronales"
+);
+body.appendChild(longEs.card);
+body.appendChild(extremeEs.card);
+
+const document = {
+  body, documentElement: { clientHeight: 800, lang: "en" },
+  createElement: (t) => new El(t), querySelector: (s) => body.querySelector(s),
+  querySelectorAll: (s) => body.querySelectorAll(s), getElementById: () => null, addEventListener() {},
+};
+const window = {
+  matchMedia: () => ({ matches: false }), requestAnimationFrame: (cb) => { cb(); return 1; },
+  cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {}, addEventListener() {},
+};
+const URL = { createObjectURL: () => "blob:mock", revokeObjectURL() {} };
+new Function("window", "document", "navigator", "URL", code)(window, document, {}, URL);
+
+longEs.btn.click();
+extremeEs.btn.click();
+assert.equal(runs.length, 2);
+
+for (const [idx, rec] of runs.entries()) {
+  const wm = rec.texts.find((item) => item.t === "goalworld.fun/es/book");
+  assert.ok(wm, `run ${idx}: missing goalworld.fun/es/book watermark`);
+  assert.equal(wm.y, 1178);
+  const bodyLines = rec.texts.filter((item) => item.x === 142);
+  assert.ok(bodyLines.length >= 2);
+  for (const line of bodyLines) {
+    assert.ok(line.width <= 834.5, `run ${idx}: line overflowed maxQuoteW (${line.width} > 834): ${line.t}`);
+    assert.ok(line.y + line.px <= 1060, `run ${idx}: text bottom ${line.y + line.px} collided near divider 1120 / watermark 1178`);
+  }
+  const sideBar = rec.rects.find((r) => r.x === 96 && r.w === 8);
+  assert.ok(sideBar && sideBar.y + sideBar.h <= 1044, `run ${idx}: sideBar overflowed quote zone`);
+}
+
+// NFC diacritics preserved on run 0
+const joined0 = runs[0].texts.filter((x) => x.x === 142).map((x) => x.t).join(" ");
+for (const ch of ["á", "é", "í", "ó", "ú", "ñ", "¿", "¡", "—"]) {
+  assert.ok(joined0.includes(ch), `Missing NFC Spanish char ${ch}`);
+}
+// Extreme run 1 clamped cleanly with …» and wrapped cite <= 2 lines
+const quoteLines1 = runs[1].texts.filter((x) => x.x === 142 && x.px >= 32);
+const citeLines1 = runs[1].texts.filter((x) => x.x === 142 && x.px === 28);
+assert.ok(quoteLines1[quoteLines1.length - 1].t.endsWith("…»"), "Extreme ES quote must clamp cleanly with …»");
+assert.ok(citeLines1.length >= 1 && citeLines1.length <= 2, "Cite block must wrap safely to <= 2 lines");
+console.log("CANVAS_ES_OVERFLOW_GUARD_OK");
+"""
+        proc = subprocess.run(["node", "-e", harness, js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"Canvas ES overflow guard test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("CANVAS_ES_OVERFLOW_GUARD_OK", proc.stdout)
+
+    def test_quote_studio_wcag_312_lang_es_and_spanish_canon_parity(self):
+        """Regression test (WCAG 3.1.2): Spanish quote cards, toggle button, studio heading/footer,
+        and dynamic Spanish copy/export toasts carry lang='es' inside EN /reader.html with strict Canon v7.1 parity."""
+        reader_html = self.pages["reader.html"]
+        self.assertRegex(reader_html, r'<html[^>]*\blang="en"')
+
+        # Inspect lang='es' on toggle button, #quote-panel-es, and all 4 Spanish quote cards
+        class LangInspector(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.es_toggle_btn = None
+                self.es_panel = None
+                self.es_cards = []
+                self.en_cards = []
+
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if tag == "button" and a.get("data-quote-lang-switch") == "es":
+                    self.es_toggle_btn = a
+                elif a.get("id") == "quote-panel-es":
+                    self.es_panel = a
+                elif "data-quote-card" in a:
+                    if a.get("data-quote-preset") == "es":
+                        self.es_cards.append(a)
+                    elif a.get("data-quote-preset") == "en":
+                        self.en_cards.append(a)
+
+        insp = LangInspector()
+        insp.feed(reader_html)
+        self.assertIsNotNone(insp.es_toggle_btn)
+        self.assertEqual("es", insp.es_toggle_btn.get("lang"))
+        self.assertIsNotNone(insp.es_panel)
+        self.assertEqual("es", insp.es_panel.get("lang"))
+        self.assertEqual(4, len(insp.es_cards))
+        for card in insp.es_cards:
+            self.assertEqual("es", card.get("lang"), f"Spanish quote card missing lang='es': {card}")
+        self.assertEqual(3, len(insp.en_cards))
+        for card in insp.en_cards:
+            self.assertIsNone(card.get("lang"), f"EN quote card should inherit page lang='en': {card}")
+
+        # Verify dynamic WCAG 3.1.2 lang='es' on studio chrome + toast when exporting ES vs EN cards in Node
+        js_path = os.path.join(DIST_DIR, "assets", "js", "reader-ui.js")
+        harness = r"""
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const code = fs.readFileSync(process.argv[1], "utf8");
+
+class El {
+  constructor(tag, attrs = {}, text = "") {
+    this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.children = [];
+    this.parentNode = null; this._text = text; this.listeners = {}; this.style = {};
+    this.classList = { add() {}, remove() {} };
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text; }
+  set textContent(v) { this.children = []; this._text = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  removeChild(c) { this.children = this.children.filter((x) => x !== c); return c; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  closest(sel) {
+    let cur = this;
+    while (cur) {
+      if (sel.startsWith("[") && sel.endsWith("]") && cur.hasAttribute(sel.slice(1, -1))) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  click() { (this.listeners.click || []).forEach((fn) => fn({ preventDefault() {} })); }
+  getContext() {
+    return {
+      createRadialGradient: () => ({ addColorStop() {} }),
+      createLinearGradient: () => ({ addColorStop() {} }),
+      fillRect() {}, strokeRect() {}, fillText() {},
+      measureText: (t) => ({ width: String(t).length * 16 }),
+    };
+  }
+  toBlob(cb) { cb({ size: 1024, type: "image/png" }); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  querySelectorAll(sel) {
+    const out = [];
+    const parts = sel.split(",").map((s) => s.trim());
+    const walk = (n) => {
+      if (parts.some((p) => (p.startsWith("[") && p.endsWith("]") ? n.hasAttribute(p.slice(1, -1)) : n.tagName.toLowerCase() === p))) out.push(n);
+      n.children.forEach(walk);
+    };
+    this.children.forEach(walk);
+    return out;
+  }
+}
+
+const body = new El("body");
+const studio = new El("div", { "data-quote-studio": "", "data-active-quote-lang": "en" });
+const kicker = new El("p", { "data-quote-studio-kicker": "" }, "Shareable lines");
+const heading = new El("h2", { "data-quote-studio-heading": "" }, "Pull-quotes");
+const sub = new El("p", { "data-quote-studio-sub": "" }, "Sub");
+const footer = new El("p", { "data-quote-studio-footer": "" }, "Footer");
+const btnEn = new El("button", { type: "button", "data-quote-lang-switch": "en", "aria-pressed": "true" }, "EN");
+const btnEs = new El("button", { type: "button", "data-quote-lang-switch": "es", "aria-pressed": "false", lang: "es" }, "ES");
+const panelEn = new El("div", { "data-quote-preset-panel": "en" });
+const cardEn = new El("div", { "data-quote-card": "", "data-quote-preset": "en" });
+cardEn.appendChild(new El("blockquote", {}, "“The taste of copper was bright, jagged, and entirely his.”"));
+const footEn = new El("div", { class: "quote-card-foot" });
+footEn.appendChild(new El("cite", {}, "1: Threshold · Ch. 1"));
+const expEn = new El("button", { type: "button", "data-quote-card-export": "" });
+expEn.appendChild(new El("span", { "data-export-label": "" }, "Save image card"));
+footEn.appendChild(expEn); cardEn.appendChild(footEn); panelEn.appendChild(cardEn);
+
+const panelEs = new El("div", { "data-quote-preset-panel": "es", lang: "es", hidden: "" });
+const cardEs = new El("div", { "data-quote-card": "", "data-quote-preset": "es", lang: "es" });
+cardEs.appendChild(new El("blockquote", {}, "«Cada roble de la plaza sostenía exactamente ciento cincuenta y siete hojas, hasta que una imposible 158.ª hoja de cobre quebró el algoritmo.»"));
+const footEs = new El("div", { class: "quote-card-foot" });
+footEs.appendChild(new El("cite", {}, "La 158.ª hoja · Cap. 1: Umbral"));
+const expEs = new El("button", { type: "button", "data-quote-card-export": "" });
+expEs.appendChild(new El("span", { "data-export-label": "" }, "Guardar tarjeta PNG"));
+footEs.appendChild(expEs); cardEs.appendChild(footEs); panelEs.appendChild(cardEs);
+
+[kicker, heading, sub, btnEn, btnEs, panelEn, panelEs, footer].forEach((n) => studio.appendChild(n));
+body.appendChild(studio);
+
+const document = {
+  body, documentElement: { clientHeight: 800, lang: "en" },
+  createElement: (t) => new El(t), querySelector: (s) => body.querySelector(s),
+  querySelectorAll: (s) => body.querySelectorAll(s), getElementById: () => null, addEventListener() {},
+};
+const window = {
+  matchMedia: () => ({ matches: false }), requestAnimationFrame: (cb) => { cb(); return 1; },
+  cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {}, addEventListener() {},
+};
+const URL = { createObjectURL: () => "blob:mock", revokeObjectURL() {} };
+new Function("window", "document", "navigator", "URL", code)(window, document, {}, URL);
+
+btnEs.click();
+for (const node of [kicker, heading, sub, footer]) {
+  assert.equal(node.getAttribute("lang"), "es");
+}
+expEs.click();
+const toast = body.querySelector("[data-gw-toast]");
+assert.ok(toast);
+assert.equal(toast.getAttribute("lang"), "es");
+assert.match(toast.textContent, /Tarjeta de cita 1080×1350 PNG guardada/);
+
+btnEn.click();
+for (const node of [kicker, heading, sub, footer]) {
+  assert.equal(node.getAttribute("lang"), null);
+}
+expEn.click();
+assert.equal(toast.getAttribute("lang"), null);
+assert.match(toast.textContent, /Saved 1080×1350 quote card PNG/);
+console.log("WCAG_312_LANG_ES_OK");
+"""
+        proc = subprocess.run(["node", "-e", harness, js_path], capture_output=True, text=True, check=False)
+        self.assertEqual(0, proc.returncode, f"WCAG 3.1.2 lang='es' runtime test failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("WCAG_312_LANG_ES_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
