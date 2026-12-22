@@ -12,6 +12,7 @@ export * from './leaderboardVerifier.js';
 export * from './seasonSnapshot.js';
 export * from './questDagVerifier.js';
 export * from './auditChainVerifier.js';
+export * from './milestoneEscrowVerifier.js';
 export declare const SEEDS: {
     CONFIG: string;
     STAKE: string;
