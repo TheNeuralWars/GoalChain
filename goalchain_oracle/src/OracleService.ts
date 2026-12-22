@@ -21,6 +21,8 @@ import {
   idl as sdkIdl,
   validateDevnetRpcUrl,
   validatePublicKey,
+  verifyDevnetConnection,
+  type GenesisCluster,
 } from "@goalchain/sdk";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
 import { MarketsService, createMarketsService } from "./markets/index.js";
@@ -41,6 +43,9 @@ export class OracleService {
   // Services
   public markets: MarketsService;
   public players: PlayersService;
+
+  // Cached runtime genesis-hash proof (defense-in-depth against custom domains proxying mainnet)
+  private verifiedCluster: GenesisCluster | null = null;
 
   constructor(
     rpcUrl: string | undefined | null,
@@ -110,6 +115,19 @@ export class OracleService {
   }
 
   /**
+   * Verifies once per OracleService instance that the backing RPC node reports a sandbox
+   * (devnet/testnet/localnet) genesis hash before any transaction is signed or broadcast.
+   */
+  public async ensureDevnetConnection(): Promise<GenesisCluster> {
+    if (this.verifiedCluster) {
+      return this.verifiedCluster;
+    }
+    const cluster = await verifyDevnetConnection(this.connection);
+    this.verifiedCluster = cluster;
+    return cluster;
+  }
+
+  /**
    * Helper to wrap instruction execution with dynamic Helius priority fees and blockhash management.
    */
   public async sendWithPriorityFees(
@@ -117,6 +135,7 @@ export class OracleService {
     keysForPriorityEstimate: PublicKey[],
     computeUnitsLimit: number = 200000,
   ): Promise<string> {
+    await this.ensureDevnetConnection();
     const instruction = await methodBuilder.instruction();
     const accountKeys = keysForPriorityEstimate.map((k) => k.toBase58());
     const priorityFeeIxs = await getPriorityFeeInstructions(

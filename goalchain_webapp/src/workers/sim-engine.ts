@@ -333,7 +333,8 @@ export class SimEngine {
         gkDefVal *= 1.4;
       }
       
-      const goalProb = shotPowerVal / (shotPowerVal + gkDefVal);
+      const denom = shotPowerVal + gkDefVal;
+      const goalProb = Number.isFinite(denom) && denom > 0 ? shotPowerVal / denom : 0.5;
       if (this.seededRandom() < goalProb) {
         resolvedType = 'GOAL';
       } else {
@@ -456,7 +457,11 @@ export class SimEngine {
 
   public step(): { event?: MatchEvent; commentary?: CommentaryLine; state: MatchState } {
     const elapsedMinutes = (this.state.half - 1) * 45 + this.state.minute;
-    const maxMinutes = this.config.matchDuration * 2;
+    const safeMatchDuration =
+      Number.isFinite(this.config.matchDuration) && this.config.matchDuration > 0
+        ? this.config.matchDuration
+        : 45;
+    const maxMinutes = safeMatchDuration * 2;
 
     if (elapsedMinutes >= maxMinutes) {
       if (this.state.eventLog.length === 0 || this.state.eventLog[this.state.eventLog.length - 1].type !== 'FULLTIME') {
@@ -493,7 +498,14 @@ export class SimEngine {
     }
 
     // Random event
-    if (this.seededRandom() < this.config.eventProbability / 100) {
+    const safeEventProb = Number.isFinite(this.config.eventProbability)
+      ? Math.max(0, Math.min(100, this.config.eventProbability))
+      : 30;
+    const safeCommentaryInterval =
+      Number.isFinite(this.config.commentaryInterval) && this.config.commentaryInterval >= 0
+        ? this.config.commentaryInterval
+        : 0;
+    if (this.seededRandom() < safeEventProb / 100) {
       const eventType = this.weightedRandomEvent();
       const event = this.generateEvent(eventType);
       this.applyEventEffects(event);
@@ -501,7 +513,7 @@ export class SimEngine {
 
       // Generate commentary at intervals
       const now = Date.now();
-      if (now - this.lastCommentaryTime >= this.config.commentaryInterval) {
+      if (now - this.lastCommentaryTime >= safeCommentaryInterval) {
         const commentary = this.generateCommentary(event);
         this.state.commentary.push(commentary);
         this.lastCommentaryTime = now;

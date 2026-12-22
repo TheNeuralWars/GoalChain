@@ -58,24 +58,36 @@ export function baseYieldForRarityTier(tier: number): number {
 }
 
 export function baseYieldForRarityName(rarity: string): number {
-  const tier = RARITY_TIER[rarity as RarityName];
-  return tier !== undefined ? baseYieldForRarityTier(tier) : YIELD_BY_TIER[0];
+  if (typeof rarity !== "string") return YIELD_BY_TIER[0];
+  const normalized = rarity.trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(RARITY_TIER, normalized)) {
+    return YIELD_BY_TIER[0];
+  }
+  const tier = RARITY_TIER[normalized as RarityName];
+  return baseYieldForRarityTier(tier);
 }
 
 /** Tiered potion burn: max(25, 5% of daily gross base yield) in GCH whole units. */
 export function tieredPotionBurnGch(baseYieldLamports: number): number {
+  if (typeof baseYieldLamports !== "number" || !Number.isFinite(baseYieldLamports) || baseYieldLamports <= 0) {
+    return 25;
+  }
   const baseGch = baseYieldLamports / GCH_LAMPORTS;
   return Math.max(25, Math.floor(baseGch * 0.05));
 }
 
 /** Calculates dynamic NFT pack price based on aggregate yield of pool */
 export function calculateDynamicPackPrice(players: Array<{ rarity: string }>, multiplier: number = 0.05): number {
-  if (!players || players.length === 0) return 100; // default 100 GCH
+  if (!Array.isArray(players) || players.length === 0) return 100; // default 100 GCH
+  const safeMultiplier =
+    typeof multiplier === "number" && Number.isFinite(multiplier) && multiplier > 0
+      ? multiplier
+      : 0.05;
   let totalYield = 0;
   for (const player of players) {
-    totalYield += baseYieldForRarityName(player.rarity) / GCH_LAMPORTS;
+    totalYield += baseYieldForRarityName(player?.rarity) / GCH_LAMPORTS;
   }
   const avgYield = totalYield / players.length;
   // Cost proportional to average yield in the pack pool
-  return Math.max(100, Math.round(avgYield * multiplier));
+  return Math.max(100, Math.round(avgYield * safeMultiplier));
 }

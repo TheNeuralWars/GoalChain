@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, VersionedTransaction, } from "@solana/web3.js";
-import { getRpcUrl, getProgramId, validateDevnetRpcUrl, validateDevnetBlockEngineUrl, } from "@goalchain/sdk";
+import { getRpcUrl, getProgramId, validateDevnetRpcUrl, validateDevnetBlockEngineUrl, verifyDevnetConnection, } from "@goalchain/sdk";
 import { executeVaultCrankBundle, PriorityTier, BLOCK_ENGINE_URLS, } from "./jitoBundle.js";
 /**
  * Simulates a transaction and throws a detailed error if simulation fails.
@@ -41,6 +41,18 @@ export function clampShare(value) {
     return Math.max(0, Math.min(1, value));
 }
 export function computeVaultCrankSplit(input) {
+    const numericFields = [
+        ["principalSol", input.principalSol],
+        ["currentSol", input.currentSol],
+        ["minExcessSol", input.minExcessSol],
+        ["solPriceUsd", input.solPriceUsd],
+        ["gchPriceUsd", input.gchPriceUsd],
+    ];
+    for (const [name, val] of numericFields) {
+        if (typeof val !== "number" || !Number.isFinite(val) || val < 0) {
+            throw new RangeError(`Invalid ${name}: must be a finite non-negative number (got ${val})`);
+        }
+    }
     const buybackShare = clampShare(input.buybackShare);
     const jackpotShare = clampShare(input.jackpotShare);
     const reinvestShare = clampShare(input.reinvestShare);
@@ -123,8 +135,13 @@ export async function runVaultCrank() {
             const keypairPath = process.env.ORACLE_KEYPAIR_PATH || "~/.config/solana/id.json";
             const programId = getProgramId().toBase58();
             notes.push(`Connecting to validated Solana sandbox RPC: ${rpcUrl}`);
+            // Runtime genesis-hash proof (defense-in-depth vs. a neutral custom domain proxying mainnet).
+            // Deliberately OUTSIDE the try/catch below: a guardrail violation must abort the crank,
+            // never be downgraded to a note in the report.
+            const connection = new Connection(rpcUrl, "confirmed");
+            const verifiedCluster = await verifyDevnetConnection(connection);
+            notes.push(`Verified sandbox cluster via genesis hash: ${verifiedCluster}`);
             try {
-                const connection = new Connection(rpcUrl, "confirmed");
                 let gchMintStr = process.env.GCH_MINT;
                 if (!gchMintStr) {
                     try {
@@ -164,9 +181,15 @@ export async function runVaultCrank() {
                     notes.push(`Oracle keypair file not found at ${resolvedPath}. Generated transient keypair: ${payer.publicKey.toBase58()}`);
                 }
                 const buybackLamports = Math.round(buybackSol * 1e9);
+                const jitoBundleEnabled = process.env.JITO_BUNDLE_ENABLED === "1" || JITO_BUNDLE_ENABLED;
+                const jitoPriorityTier = process.env.JITO_PRIORITY_TIER || JITO_PRIORITY_TIER;
+                const rawPollAttempts = Number(process.env.JITO_MAX_POLL_ATTEMPTS || String(JITO_MAX_POLL_ATTEMPTS));
+                const jitoMaxPollAttempts = Number.isFinite(rawPollAttempts) && rawPollAttempts >= 1
+                    ? Math.min(120, Math.floor(rawPollAttempts))
+                    : 30;
                 // --- JITO TESTNET/DEVNET BUNDLE SANDBOX PATH ---
-                if (JITO_BUNDLE_ENABLED) {
-                    notes.push(`Jito Bundle sandbox execution enabled (tier: ${JITO_PRIORITY_TIER}, block engine: ${safeBlockEngineUrl})`);
+                if (jitoBundleEnabled) {
+                    notes.push(`Jito Bundle sandbox execution enabled (tier: ${jitoPriorityTier}, block engine: ${safeBlockEngineUrl})`);
                     const stakingIx = SystemProgram.transfer({
                         fromPubkey: payer.publicKey,
                         toPubkey: payer.publicKey,
@@ -189,8 +212,8 @@ export async function runVaultCrank() {
                     try {
                         const result = await executeVaultCrankBundle(connection, payer, stakingIx, null, burnTx, {
                             blockEngineUrl: safeBlockEngineUrl,
-                            priorityTier: JITO_PRIORITY_TIER,
-                            maxPollAttempts: JITO_MAX_POLL_ATTEMPTS,
+                            priorityTier: jitoPriorityTier,
+                            maxPollAttempts: jitoMaxPollAttempts,
                         });
                         if (result.success) {
                             notes.push(`Jito Sandbox Bundle LANDED: ${result.bundleId}`);
@@ -207,7 +230,7 @@ export async function runVaultCrank() {
                     }
                 }
                 // --- STANDARD DEVNET/LOCALNET SANDBOX FALLBACK ---
-                if (!JITO_BUNDLE_ENABLED || txHashes.length === 0) {
+                if (!jitoBundleEnabled || txHashes.length === 0) {
                     notes.push("Devnet/localnet sandbox mode: simulating crank cycle (no real funds moved)");
                     const mockTx = fakeTx("devnet_mock_swap");
                     txHashes.push(mockTx);
@@ -215,10 +238,9 @@ export async function runVaultCrank() {
                 }
             }
             catch (solanaErr) {
+                // Honesty: never fabricate transaction hashes for a failed execution path.
                 notes.push(`Solana web3 initialization or runtime error: ${solanaErr.message}`);
-                txHashes.push(fakeTx("exec_err_harvest"));
-                txHashes.push(fakeTx("exec_err_swap"));
-                txHashes.push(fakeTx("exec_err_burn"));
+                notes.push("Execution failed: no transactions were submitted (tx_hashes intentionally empty).");
             }
         }
         else {

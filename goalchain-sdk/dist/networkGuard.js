@@ -25,7 +25,14 @@ export class ValidationError extends Error {
     }
 }
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '[::ffff:7f00:1]']);
-const CONTROL_OR_BACKSLASH_RE = /[\u0000-\u001F\u007F\\]/;
+/**
+ * Rejects C0/C1 control characters, backslashes, and invisible Unicode format characters
+ * (soft hyphen, zero-width space/joiners, bidi overrides, word joiners, BOM). WHATWG URL
+ * IDNA processing silently *drops* several of these from hostnames, so a raw URL like
+ * `https://main\u200Bnet.example` would otherwise look different to humans/log scanners
+ * than to the resolver.
+ */
+const CONTROL_OR_BACKSLASH_RE = /[\u0000-\u001F\u007F-\u009F\\\u00AD\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/;
 const IPV4_LITERAL_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 const EXPLICIT_SANDBOX_HOST_RE = /(^|[.-])(devnet|testnet)([.-]|$)/i;
 const BLOCK_ENGINE_SANDBOX_LABEL_RE = /(^|\.)(devnet|testnet)([.-]|$)/i;
@@ -77,6 +84,25 @@ const MAINNET_PATH_OR_QUERY_PATTERNS = [
 ];
 function normalizeHostname(hostname) {
     return hostname.toLowerCase().replace(/\.+$/, '');
+}
+/**
+ * True when any DNS label is an IDNA/punycode A-label (`xn--`). Legitimate Solana RPC
+ * providers never use internationalized hostnames, while homoglyph hosts
+ * (e.g. Cyrillic `е` in `devnеt`) are serialized by WHATWG URL into `xn--` labels.
+ */
+function hasPunycodeLabel(normalizedHost) {
+    return normalizedHost.split('.').some((label) => label.startsWith('xn--'));
+}
+/**
+ * Explicit `devnet`/`testnet` marker detection that ignores punycode labels, so an IDN label
+ * whose A-label happens to embed `-devnet-` (e.g. `xn--devnet--abc`) cannot whitelist a
+ * mainnet-by-default provider suffix.
+ */
+function hasExplicitSandboxMarker(normalizedHost) {
+    const asciiLabels = normalizedHost
+        .split('.')
+        .filter((label) => label.length > 0 && !label.startsWith('xn--'));
+    return EXPLICIT_SANDBOX_HOST_RE.test(asciiLabels.join('.'));
 }
 function hasAuthorityAtSign(trimmedUrl) {
     const schemeEnd = trimmedUrl.indexOf('://');
@@ -166,7 +192,7 @@ export function isMainnetEndpoint(rawUrl) {
     if (MAINNET_HOST_PATTERNS.some((rx) => rx.test(host))) {
         return true;
     }
-    const hasExplicitSandbox = EXPLICIT_SANDBOX_HOST_RE.test(host);
+    const hasExplicitSandbox = hasExplicitSandboxMarker(host);
     if (!hasExplicitSandbox &&
         (MAINNET_BY_DEFAULT_EXACT_HOSTS.has(host) ||
             MAINNET_BY_DEFAULT_PROVIDER_SUFFIXES.some((suffix) => host.endsWith(suffix)))) {
@@ -188,7 +214,14 @@ export function isMainnetEndpoint(rawUrl) {
  * Throws `DevnetGuardrailError` on `mainnet`, `mainnet-beta`, or unknown clusters.
  */
 export function assertDevnetCluster(rawCluster) {
-    if (rawCluster === undefined || rawCluster === null || rawCluster.trim() === '') {
+    if (rawCluster === undefined || rawCluster === null) {
+        return 'devnet';
+    }
+    if (typeof rawCluster !== 'string') {
+        // Untyped JS callers / parsed config may pass numbers, objects, or arrays.
+        throw new DevnetGuardrailError(`Blocked non-string cluster value of type "${typeof rawCluster}". GoalChain Play is strictly restricted to Solana devnet or localnet.`, { requestedClusterType: typeof rawCluster, allowedClusters: ['devnet', 'localnet'] });
+    }
+    if (rawCluster.trim() === '') {
         return 'devnet';
     }
     const normalized = rawCluster.trim().toLowerCase();
@@ -209,7 +242,7 @@ export function validateDevnetRpcUrl(rawUrl, options = {}) {
         throw new DevnetGuardrailError('RPC URL must be a non-empty string.');
     }
     if (CONTROL_OR_BACKSLASH_RE.test(rawUrl)) {
-        throw new DevnetGuardrailError('RPC URL must not contain control characters or backslashes.');
+        throw new DevnetGuardrailError('RPC URL must not contain control characters, invisible Unicode format characters, or backslashes.');
     }
     const trimmed = rawUrl.trim();
     if (hasAuthorityAtSign(trimmed)) {
@@ -241,6 +274,9 @@ export function validateDevnetRpcUrl(rawUrl, options = {}) {
     if (!loopback && isRawIpHost(host)) {
         throw new DevnetGuardrailError(`Blocked raw remote IP RPC host "${host}". Use an explicit devnet hostname or loopback localnet.`, { host });
     }
+    if (!loopback && hasPunycodeLabel(host)) {
+        throw new DevnetGuardrailError(`Blocked internationalized (punycode) RPC host "${host}". Use an ASCII devnet hostname.`, { host });
+    }
     const isSecureProtocol = parsed.protocol === 'https:' || parsed.protocol === 'wss:';
     if (requireHttpsForRemote && !loopback && !isSecureProtocol) {
         throw new DevnetGuardrailError(`Remote RPC URL must use a secure protocol (got "${parsed.protocol}" for host "${host}").`, { host, protocol: parsed.protocol });
@@ -264,6 +300,54 @@ export function validateDevnetBlockEngineUrl(rawUrl) {
         throw new DevnetGuardrailError(`Blocked non-sandbox Jito Block Engine host "${host}". Use testnet/devnet Block Engine only.`, { host });
     }
     return validated;
+}
+/**
+ * Well-known Solana cluster genesis hashes. A cluster's genesis hash is immutable, so it is the
+ * only reliable way to detect a mainnet node hidden behind a neutral custom domain
+ * (e.g. `https://rpc.my-company.example` proxying mainnet), which hostname heuristics cannot see.
+ */
+export const SOLANA_GENESIS_HASHES = Object.freeze({
+    mainnetBeta: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+    devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
+    testnet: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
+});
+/**
+ * Pure check of an RPC-reported genesis hash.
+ * - Mainnet-beta genesis → always blocked.
+ * - Remote (non-loopback) endpoints must report the devnet or testnet genesis hash.
+ * - Loopback endpoints (solana-test-validator) have a random genesis and are accepted
+ *   as `localnet` as long as they are not mainnet.
+ */
+export function assertSandboxGenesisHash(genesisHash, rpcEndpoint) {
+    if (typeof genesisHash !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(genesisHash.trim())) {
+        throw new DevnetGuardrailError('RPC returned a missing or malformed genesis hash.', {
+            rpcEndpoint,
+        });
+    }
+    const hash = genesisHash.trim();
+    if (hash === SOLANA_GENESIS_HASHES.mainnetBeta) {
+        throw new DevnetGuardrailError('Blocked RPC endpoint: genesis hash identifies Solana mainnet-beta. GoalChain Play is strictly devnet/localnet only.', { rpcEndpoint, genesisHash: hash });
+    }
+    if (hash === SOLANA_GENESIS_HASHES.devnet)
+        return 'devnet';
+    if (hash === SOLANA_GENESIS_HASHES.testnet)
+        return 'testnet';
+    if (rpcEndpoint && isLoopbackUrl(rpcEndpoint))
+        return 'localnet';
+    throw new DevnetGuardrailError('Blocked remote RPC endpoint reporting an unknown genesis hash (not devnet/testnet).', { rpcEndpoint, genesisHash: hash });
+}
+/**
+ * Runtime defense-in-depth: validates the endpoint URL, then asks the node for its genesis hash
+ * and refuses anything that is not devnet/testnet (or a loopback local validator).
+ * Call this once before signing/sending any transaction.
+ */
+export async function verifyDevnetConnection(connection) {
+    if (!connection || typeof connection.getGenesisHash !== 'function') {
+        throw new DevnetGuardrailError('verifyDevnetConnection requires a Connection with getGenesisHash().');
+    }
+    const endpoint = validateDevnetRpcUrl(connection.rpcEndpoint, { allowWebSocket: false });
+    const genesisHash = await connection.getGenesisHash();
+    return assertSandboxGenesisHash(genesisHash, endpoint);
 }
 /**
  * Validates and constructs a Solana PublicKey from an untrusted string.

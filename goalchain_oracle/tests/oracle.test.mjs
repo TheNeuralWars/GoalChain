@@ -5,17 +5,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Keypair, PublicKey, Transaction } from '@solana/web3.js';
 import * as anchor from '@coral-xyz/anchor';
-import { DevnetGuardrailError } from '@goalchain/sdk';
+import { DevnetGuardrailError, SOLANA_GENESIS_HASHES } from '@goalchain/sdk';
 
 import { OracleService } from '../dist/OracleService.js';
 import { KmsWallet } from '../dist/secureSigner.js';
-import { getPriorityFeeEstimate, clearPriorityFeeCache } from '../dist/priorityFees.js';
+import {
+  getPriorityFeeEstimate,
+  getPriorityFeeInstructions,
+  clearPriorityFeeCache,
+  MIN_PRIORITY_FEE_MICRO_LAMPORTS,
+  MAX_PRIORITY_FEE_MICRO_LAMPORTS,
+} from '../dist/priorityFees.js';
 import {
   BLOCK_ENGINE_URLS,
+  MAX_JITO_TIP_LAMPORTS,
   PriorityTier,
   calculateJitoTip,
+  createTipInstruction,
+  selectTipAccount,
   fetchTipAccounts,
   submitBundle,
+  simulateBundle,
   buildVaultCrankBundle,
   executeVaultCrankBundle,
   waitForBundleConfirmation,
@@ -300,4 +310,201 @@ test('Adversarial oracle guardrails: jitoBundle, priorityFees, and vault_crank r
     if (prevExec === undefined) delete process.env.VAULT_CRANK_EXECUTE;
     else process.env.VAULT_CRANK_EXECUTE = prevExec;
   }
+});
+
+test('Opus+Neon oracle hardening: tip/fee ceilings, prototype-safe lookups, genesis proof, on-chain err detection, NaN split guard', async () => {
+  const payer = Keypair.generate();
+  const validTipPubkey = Keypair.generate().publicKey;
+
+  // 1. Jito tip hard ceiling & prototype-pollution resistance
+  assert.equal(calculateJitoTip(1e15, PriorityTier.URGENT), MAX_JITO_TIP_LAMPORTS);
+  assert.equal(calculateJitoTip(1e15, PriorityTier.PRIORITY), MAX_JITO_TIP_LAMPORTS);
+  for (const protoKey of ['constructor', '__proto__', 'toString', 'valueOf']) {
+    assert.equal(calculateJitoTip(1_000_000, protoKey), 0);
+  }
+
+  // createTipInstruction rejects 0, negative, float, NaN, and > MAX_JITO_TIP_LAMPORTS
+  for (const badTip of [0, -1, 1.5, Number.NaN, MAX_JITO_TIP_LAMPORTS + 1]) {
+    assert.throws(
+      () => createTipInstruction(payer.publicKey, validTipPubkey, badTip),
+      RangeError,
+      `expected tip ${badTip} to throw RangeError`,
+    );
+  }
+  const okTipIx = createTipInstruction(payer.publicKey, validTipPubkey, 5000);
+  assert.ok(okTipIx.keys.length >= 2);
+
+  // selectTipAccount skips invalid entries when valid pubkeys exist and returns null if none valid
+  const selected = selectTipAccount([
+    { account: 'not-a-pubkey' },
+    { account: validTipPubkey.toBase58() },
+  ]);
+  assert.equal(selected?.toBase58(), validTipPubkey.toBase58());
+  assert.equal(selectTipAccount([{ account: 'bad-only' }]), null);
+  assert.equal(selectTipAccount(null), null);
+
+  // submitBundle / simulateBundle validate bundle length (1..5) on valid devnet engine URL
+  const emptySubmit = await submitBundle(BLOCK_ENGINE_URLS.devnet, []);
+  assert.equal(emptySubmit.success, false);
+  assert.match(emptySubmit.error, /between 1 and 5/i);
+  const emptySim = await simulateBundle(BLOCK_ENGINE_URLS.devnet, []);
+  assert.equal(emptySim.success, false);
+  assert.match(emptySim.error, /between 1 and 5/i);
+
+  // fetchTipAccounts filters malformed remote entries and bounds array length to <= 64
+  const originalFetch = globalThis.fetch;
+  try {
+    const manyValid = Array.from({ length: 80 }, () => Keypair.generate().publicKey.toBase58());
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify(['bad-key', null, ...manyValid]), { status: 200 });
+    const fetched = await fetchTipAccounts(BLOCK_ENGINE_URLS.devnet);
+    assert.ok(fetched.length > 0 && fetched.length <= 64);
+    assert.ok(fetched.every((entry) => entry.account !== 'bad-key'));
+
+    // waitForBundleConfirmation MUST NOT report Landed when on-chain signature has err !== null
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          result: { bundle_id: 'b-err', status: 'Landed', transactions: ['sig-failed-1'] },
+        }),
+        { status: 200 },
+      );
+    const failedTxConn = {
+      rpcEndpoint: 'https://api.devnet.solana.com',
+      getSignatureStatus: async () => ({
+        value: { confirmationStatus: 'confirmed', err: { InstructionError: [0, 'Custom'] } },
+      }),
+    };
+    const bundleStatus = await waitForBundleConfirmation(
+      failedTxConn,
+      'b-err',
+      BLOCK_ENGINE_URLS.devnet,
+      { maxAttempts: 1, pollIntervalMs: 50 },
+    );
+    assert.equal(bundleStatus.status, 'Failed');
+    assert.match(bundleStatus.error, /On-chain transaction error/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 2. executeVaultCrankBundle blocks neutral custom domain proxying mainnet via genesis hash
+  await assert.rejects(
+    () =>
+      executeVaultCrankBundle(
+        {
+          rpcEndpoint: 'https://rpc.neutral-proxy.example',
+          getGenesisHash: async () => SOLANA_GENESIS_HASHES.mainnetBeta,
+        },
+        payer,
+        null,
+        null,
+        null,
+      ),
+    DevnetGuardrailError,
+  );
+
+  // 3. priorityFees clamps absurd fees to MAX_PRIORITY_FEE_MICRO_LAMPORTS and validates accountKeys/CU
+  clearPriorityFeeCache();
+  const extremeFeeConn = {
+    rpcEndpoint: 'https://api.devnet.solana.com',
+    getRecentPrioritizationFees: async () => [{ prioritizationFee: 1e15 }],
+  };
+  const clamped = await getPriorityFeeEstimate(extremeFeeConn, [
+    payer.publicKey.toBase58(),
+    payer.publicKey.toBase58(),
+  ]);
+  assert.equal(clamped, MAX_PRIORITY_FEE_MICRO_LAMPORTS);
+  assert.ok(MIN_PRIORITY_FEE_MICRO_LAMPORTS === 10_000);
+
+  await assert.rejects(() => getPriorityFeeEstimate(extremeFeeConn, 'not-array'), TypeError);
+  await assert.rejects(
+    () =>
+      getPriorityFeeEstimate(
+        extremeFeeConn,
+        Array.from({ length: 129 }, () => payer.publicKey.toBase58()),
+      ),
+    RangeError,
+  );
+  await assert.rejects(() => getPriorityFeeEstimate(extremeFeeConn, ['not-a-pubkey']), Error);
+
+  const ixs = await getPriorityFeeInstructions(extremeFeeConn, [payer.publicKey.toBase58()], 9_999_999);
+  assert.equal(ixs.length, 2);
+  clearPriorityFeeCache();
+
+  // 4. OracleService.ensureDevnetConnection & sendWithPriorityFees enforce genesis-hash proof
+  const wallet = new anchor.Wallet(payer);
+  const oracle = new OracleService('https://rpc.neutral-proxy.example', wallet);
+  let genesisCalls = 0;
+  oracle.connection.getGenesisHash = async () => {
+    genesisCalls++;
+    return SOLANA_GENESIS_HASHES.mainnetBeta;
+  };
+  await assert.rejects(
+    () => oracle.sendWithPriorityFees({ instruction: async () => okTipIx }, [payer.publicKey]),
+    DevnetGuardrailError,
+  );
+  assert.equal(genesisCalls, 1);
+
+  oracle.connection.getGenesisHash = async () => {
+    genesisCalls++;
+    return SOLANA_GENESIS_HASHES.devnet;
+  };
+  assert.equal(await oracle.ensureDevnetConnection(), 'devnet');
+  assert.equal(await oracle.ensureDevnetConnection(), 'devnet'); // cached
+  assert.equal(genesisCalls, 2);
+
+  // 5. vault_crank computeVaultCrankSplit rejects NaN/Infinity/negative inputs (blocks NaN < minExcessSol bypass)
+  for (const badPatch of [
+    { principalSol: Number.NaN },
+    { currentSol: Number.POSITIVE_INFINITY },
+    { minExcessSol: -1 },
+    { solPriceUsd: Number.NaN },
+    { gchPriceUsd: -0.01 },
+  ]) {
+    assert.throws(
+      () =>
+        computeVaultCrankSplit({
+          principalSol: 5000,
+          currentSol: 5010,
+          minExcessSol: 0.1,
+          buybackShare: 0.6,
+          jackpotShare: 0.1,
+          reinvestShare: 0.3,
+          solPriceUsd: 180,
+          gchPriceUsd: 0.01,
+          ...badPatch,
+        }),
+      RangeError,
+    );
+  }
+
+  // Verify vault_crank & initialize_mainnet call verifyDevnetConnection and vault_crank never fabricates exec_err_* hashes
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const crankSrc = fs.readFileSync(path.resolve(testDir, '../src/vault_crank.ts'), 'utf8');
+  assert.ok(crankSrc.includes('verifyDevnetConnection(connection)'));
+  assert.ok(!crankSrc.includes('exec_err_harvest'));
+  const initSrc = fs.readFileSync(path.resolve(testDir, '../src/initialize_mainnet.ts'), 'utf8');
+  assert.ok(initSrc.includes('verifyDevnetConnection(connection)'));
+
+  // 6. parseGitScoreOutput ignores prototype-pollution emails & negative counts
+  const pollutedGitLog = [
+    '@@@__proto__',
+    '100\t50\tevil.ts',
+    '@@@constructor',
+    '100\t50\tevil2.ts',
+    '@@@alice@example.com',
+    '-50\t-10\tsrc/a.ts',
+    '10\t4\tsrc/b.ts',
+  ].join('\n');
+  const parsedScores = parseGitScoreOutput(pollutedGitLog);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsedScores, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsedScores, 'constructor'), false);
+  assert.equal(parsedScores['alice@example.com'], 32); // 20 + 10 + floor(4/2)=2
+
+  // 7. rarityYield handles prototype keys and NaN inputs safely
+  assert.equal(baseYieldForRarityName('constructor'), 100 * GCH_LAMPORTS);
+  assert.equal(baseYieldForRarityName('  MYTHIC  '), 5000 * GCH_LAMPORTS);
+  assert.equal(tieredPotionBurnGch(Number.NaN), 25);
+  assert.equal(tieredPotionBurnGch(-100), 25);
+  assert.equal(calculateDynamicPackPrice([{ rarity: 'mythic' }], Number.NaN), 250);
 });

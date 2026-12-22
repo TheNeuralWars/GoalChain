@@ -7,7 +7,7 @@ import * as path from "path";
 import * as dotenv from "dotenv";
 import { fileURLToPath } from "url";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
-import { getRpcUrl, getProgramId, idl as sdkIdl, assertDevnetCluster, validateDevnetRpcUrl, } from "@goalchain/sdk";
+import { getRpcUrl, getProgramId, idl as sdkIdl, assertDevnetCluster, validateDevnetRpcUrl, verifyDevnetConnection, } from "@goalchain/sdk";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config();
@@ -20,12 +20,14 @@ async function main() {
     const oraclePubkeyStr = process.env.ORACLE_AUTHORITY_PUBKEY;
     const treasuryTokenAccountStr = process.env.TREASURY_TOKEN_ACCOUNT;
     const jackpotTokenAccountStr = process.env.JACKPOT_TOKEN_ACCOUNT;
-    const feeBps = Number.parseInt(process.env.FEE_BPS || "100", 10); // default 1%
-    const cutoffSeconds = Number.parseInt(process.env.CUTOFF_BUFFER_SECONDS || "900", 10); // default 15 mins
-    if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > 10000) {
+    const rawFeeBps = (process.env.FEE_BPS || "100").trim();
+    const rawCutoffSeconds = (process.env.CUTOFF_BUFFER_SECONDS || "900").trim();
+    const feeBps = /^\d+$/.test(rawFeeBps) ? Number(rawFeeBps) : Number.NaN; // default 1%
+    const cutoffSeconds = /^\d+$/.test(rawCutoffSeconds) ? Number(rawCutoffSeconds) : Number.NaN; // default 15 mins
+    if (!Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps > 10000) {
         throw new RangeError(`Invalid FEE_BPS "${process.env.FEE_BPS}": must be an integer in [0, 10000].`);
     }
-    if (!Number.isInteger(cutoffSeconds) || cutoffSeconds < 0) {
+    if (!Number.isSafeInteger(cutoffSeconds) || cutoffSeconds < 0) {
         throw new RangeError(`Invalid CUTOFF_BUFFER_SECONDS "${process.env.CUTOFF_BUFFER_SECONDS}": must be >= 0.`);
     }
     if (!oraclePubkeyStr || !treasuryTokenAccountStr) {
@@ -55,6 +57,8 @@ async function main() {
     const adminKeypair = Keypair.fromSecretKey(new Uint8Array(secretKey));
     const wallet = new anchor.Wallet(adminKeypair);
     const connection = new Connection(rpcUrl, "confirmed");
+    const verifiedCluster = await verifyDevnetConnection(connection);
+    console.log(`Verified Sandbox Cluster: ${verifiedCluster}`);
     const provider = new anchor.AnchorProvider(connection, wallet, {
         commitment: "confirmed",
     });

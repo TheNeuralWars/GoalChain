@@ -58,7 +58,9 @@ function isRetryableErrorInternal(error, retryableStatusCodes, seen) {
     if (error instanceof RequestTimeoutError) {
         return true;
     }
-    if ((error instanceof DOMException && error.name === 'AbortError') ||
+    if ((typeof DOMException !== 'undefined' &&
+        error instanceof DOMException &&
+        error.name === 'AbortError') ||
         (error instanceof Error && error.name === 'AbortError')) {
         // Aborted requests are not retryable (intentional caller cancellation)
         return false;
@@ -91,11 +93,23 @@ function isRetryableErrorInternal(error, retryableStatusCodes, seen) {
     return false;
 }
 /**
+ * Normalizes caller-supplied retryable status codes to a frozen list of integer HTTP codes.
+ * Guards against untyped JS callers passing a string (`"429"` would otherwise make
+ * `String.prototype.includes` coerce and match `4`, `42`, `29`...), `null`, or junk entries.
+ */
+function sanitizeStatusCodes(value) {
+    if (value === undefined || value === null)
+        return DEFAULT_RETRY_STATUS_CODES;
+    if (!Array.isArray(value))
+        return DEFAULT_RETRY_STATUS_CODES;
+    return Object.freeze(value.filter((code) => typeof code === 'number' && Number.isInteger(code) && code >= 100 && code <= 599));
+}
+/**
  * Determines if an error is retryable.
  * Respects custom `retryableStatusCodes` when provided and guards against circular `.cause` graphs.
  */
 export function isRetryableError(error, retryableStatusCodes = DEFAULT_RETRY_STATUS_CODES) {
-    return isRetryableErrorInternal(error, retryableStatusCodes, new Set());
+    return isRetryableErrorInternal(error, sanitizeStatusCodes(retryableStatusCodes), new Set());
 }
 function sanitizeDelayMs(value, fallback) {
     if (value === undefined || typeof value !== 'number' || !Number.isFinite(value)) {
@@ -174,8 +188,11 @@ export async function retryWithBackoff(fn, options = {}) {
     const maxRetries = sanitizeMaxRetries(options.maxRetries, DEFAULT_RETRY_OPTIONS.maxRetries);
     const baseDelayMs = sanitizeDelayMs(options.baseDelayMs, DEFAULT_RETRY_OPTIONS.baseDelayMs);
     const maxDelayMs = sanitizeDelayMs(options.maxDelayMs, Math.max(baseDelayMs, DEFAULT_RETRY_OPTIONS.maxDelayMs));
-    const retryableStatusCodes = options.retryableStatusCodes ?? DEFAULT_RETRY_STATUS_CODES;
-    const shouldRetry = options.shouldRetry ?? ((err) => isRetryableError(err, retryableStatusCodes));
+    const retryableStatusCodes = sanitizeStatusCodes(options.retryableStatusCodes);
+    const shouldRetry = typeof options.shouldRetry === 'function'
+        ? options.shouldRetry
+        : (err) => isRetryableError(err, retryableStatusCodes);
+    const onRetry = typeof options.onRetry === 'function' ? options.onRetry : undefined;
     const signal = options.signal;
     let lastError;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -191,12 +208,26 @@ export async function retryWithBackoff(fn, options = {}) {
             if (attempt === maxRetries) {
                 break;
             }
-            // Check if error is retryable
-            if (!shouldRetry(error)) {
+            // Check if error is retryable. A throwing predicate must never mask the original
+            // failure: treat it as non-retryable and surface the real error.
+            let retryable = false;
+            try {
+                retryable = Boolean(shouldRetry(error));
+            }
+            catch {
+                retryable = false;
+            }
+            if (!retryable) {
                 throw error;
             }
             const delay = computeBackoffDelay(attempt, baseDelayMs, maxDelayMs);
-            options.onRetry?.(attempt + 1, error instanceof Error ? error : new Error(String(error)));
+            // Observability hook only: a throwing onRetry must not abort the retry loop.
+            try {
+                onRetry?.(attempt + 1, error instanceof Error ? error : new Error(String(error)));
+            }
+            catch {
+                /* swallow hook errors */
+            }
             await sleep(delay, signal);
         }
     }
@@ -255,8 +286,8 @@ export async function fetchWithTimeout(url, options = {}) {
  * so transient HTTP 429/503 responses are actually retried.
  */
 export async function fetchWithTimeoutAndRetry(url, fetchOptions = {}, retryOptions = {}) {
-    const retryableCodes = retryOptions.retryableStatusCodes ?? DEFAULT_RETRY_STATUS_CODES;
-    const userOnRetry = retryOptions.onRetry;
+    const retryableCodes = sanitizeStatusCodes(retryOptions.retryableStatusCodes);
+    const userOnRetry = typeof retryOptions.onRetry === 'function' ? retryOptions.onRetry : undefined;
     try {
         return await retryWithBackoff(async () => {
             const response = await fetchWithTimeout(url, fetchOptions);
@@ -271,7 +302,15 @@ export async function fetchWithTimeoutAndRetry(url, fetchOptions = {}, retryOpti
             onRetry: (attempt, error) => {
                 // Drain/cancel discarded intermediate response streams to avoid socket leaks
                 if (error instanceof RetryableHttpError) {
-                    error.response.body?.cancel?.().catch(() => { });
+                    try {
+                        const cancelled = error.response.body?.cancel?.();
+                        if (cancelled && typeof cancelled.catch === 'function') {
+                            cancelled.catch(() => { });
+                        }
+                    }
+                    catch {
+                        /* body already locked/disturbed */
+                    }
                 }
                 userOnRetry?.(attempt, error);
             },

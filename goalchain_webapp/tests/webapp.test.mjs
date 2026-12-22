@@ -160,3 +160,50 @@ test('SimEngine handles zero/NaN tickRate and zero-speed rosters safely without 
     assert.ok(Number.isFinite(out.state.minute));
   }
 });
+
+test('Opus+Neon webapp hardening: runtime genesis proof on signing paths, u64 cap, SimEngine NaN duration, opsClient scheme guard, YieldCalculator guards', () => {
+  // 1. goalchainClient verifies genesis hash before every wallet signing path and caps amounts at u64::MAX
+  const clientSrc = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/lib/goalchainClient.ts'), 'utf8');
+  const genesisChecks = clientSrc.match(/await verifyDevnetConnection\(connection\);/g) || [];
+  assert.equal(
+    genesisChecks.length,
+    3,
+    'placeFixtureBet, claimFixturePayout, and refundFixtureBet must each call verifyDevnetConnection(connection)',
+  );
+  assert.ok(clientSrc.includes('MAX_U64_BN'), 'parseAmountToBaseUnits must enforce Solana u64::MAX bound');
+
+  // 2. opsClient validates HTTP(S) origin scheme for VITE_API_BASE_URL
+  const opsSrc = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/lib/opsClient.ts'), 'utf8');
+  assert.ok(opsSrc.includes('isHttpOriginBase'), 'opsClient must validate http/https scheme for API base URL');
+
+  // 3. YieldCalculator guards against empty strategies and NaN partial inputs (e.g. ".")
+  const yieldSrc = fs.readFileSync(path.join(WEBAPP_ROOT, 'src/components/YieldCalculator.tsx'), 'utf8');
+  assert.ok(yieldSrc.includes('if (!strategy) return;'), 'YieldCalculator must guard empty strategies');
+  assert.ok(yieldSrc.includes('Number.isFinite(parsed)'), 'YieldCalculator must guard NaN parseFloat(".")');
+
+  // 4. SimEngine handles NaN matchDuration/eventProbability/commentaryInterval and negative GK stamina safely
+  const home = makeTeam('home', 'Test Home', 180);
+  const away = makeTeam('away', 'Test Away', 180);
+  away.players[0].stamina = -250; // forces raw gkDefVal <= 0 edge case
+  const engine = new SimEngine(
+    {
+      matchDuration: Number.NaN,
+      tickRate: 1000,
+      eventProbability: Number.NaN,
+      commentaryInterval: Number.NaN,
+      seed: 12345,
+    },
+    home,
+    away,
+  );
+  for (let i = 0; i < 6000; i++) {
+    const out = engine.step();
+    assert.ok(Number.isFinite(out.state.homeScore));
+    assert.ok(Number.isFinite(out.state.awayScore));
+    if (out.event?.type === 'FULLTIME') break;
+  }
+  assert.ok(
+    engine.getState().eventLog.some((e) => e.type === 'FULLTIME'),
+    'NaN matchDuration must fall back to 45 and still reach FULLTIME',
+  );
+});

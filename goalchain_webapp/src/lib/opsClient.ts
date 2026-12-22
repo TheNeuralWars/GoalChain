@@ -57,9 +57,19 @@ function isLoopbackBase(base: string): boolean {
   }
 }
 
+function isHttpOriginBase(base: string): boolean {
+  try {
+    const parsed = new URL(base);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export function apiBaseUrl(): string {
   const raw = import.meta.env.VITE_API_BASE_URL?.trim();
-  const base = raw ? raw.replace(/\/$/, '') : '';
+  const candidate = raw ? raw.replace(/\/$/, '') : '';
+  const base = candidate && isHttpOriginBase(candidate) ? candidate : '';
   if (STALE_VERCEL_API_URLS.has(base)) {
     return DEFAULT_API_PROD;
   }

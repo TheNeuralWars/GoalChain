@@ -1,5 +1,9 @@
-import { PublicKey, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { fetchWithTimeout, validateDevnetBlockEngineUrl, validateDevnetRpcUrl } from "@goalchain/sdk";
+import { SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { fetchWithTimeout, validateDevnetBlockEngineUrl, validateDevnetRpcUrl, validatePublicKey, verifyDevnetConnection } from "@goalchain/sdk";
+/** Hard ceiling on any Jito tip (lamports) — 0.001 SOL. Bounds blast radius of a bad fee oracle. */
+export const MAX_JITO_TIP_LAMPORTS = 1_000_000;
+/** Max tip accounts accepted from a Block Engine response (Jito publishes 8). */
+const MAX_TIP_ACCOUNTS = 64;
 function normalizeBlockEngineBase(rawUrl) {
     const safeEngineUrl = validateDevnetBlockEngineUrl(rawUrl);
     return safeEngineUrl.replace(/\/+$/, "").replace(/\/api\/v1$/i, "");
@@ -46,10 +50,22 @@ export async function fetchTipAccounts(blockEngineUrl) {
         }
         const data = await response.json();
         if (Array.isArray(data)) {
-            return data.map((acc) => ({
-                account: typeof acc === "string" ? acc : acc.account,
-                name: typeof acc === "object" ? acc.name : undefined,
-            }));
+            // Untrusted remote payload: keep only well-formed base58 pubkeys, bounded in count.
+            const accounts = [];
+            for (const acc of data.slice(0, MAX_TIP_ACCOUNTS)) {
+                const raw = typeof acc === "string" ? acc : acc && typeof acc === "object" ? acc.account : undefined;
+                try {
+                    const account = validatePublicKey(raw, "tipAccount").toBase58();
+                    const name = acc && typeof acc === "object" && typeof acc.name === "string"
+                        ? String(acc.name).slice(0, 64)
+                        : undefined;
+                    accounts.push({ account, name });
+                }
+                catch {
+                    /* drop malformed entry */
+                }
+            }
+            return accounts;
         }
         console.warn("[Jito Bundle] Unexpected tip accounts response format:", data);
         return [];
@@ -65,11 +81,23 @@ export async function fetchTipAccounts(blockEngineUrl) {
  * Distributes tips across validators to avoid centralization.
  */
 export function selectTipAccount(tipAccounts) {
-    if (!tipAccounts || tipAccounts.length === 0) {
+    if (!Array.isArray(tipAccounts) || tipAccounts.length === 0) {
         return null;
     }
-    const randomIndex = Math.floor(Math.random() * tipAccounts.length);
-    return new PublicKey(tipAccounts[randomIndex].account);
+    const validKeys = [];
+    for (const entry of tipAccounts.slice(0, MAX_TIP_ACCOUNTS)) {
+        try {
+            validKeys.push(validatePublicKey(entry?.account, "tipAccount"));
+        }
+        catch {
+            /* skip malformed tip account entry */
+        }
+    }
+    if (validKeys.length === 0) {
+        return null;
+    }
+    const randomIndex = Math.floor(Math.random() * validKeys.length);
+    return validKeys[randomIndex];
 }
 /**
  * Calculates the Jito tip amount based on priority tier and base priority fee.
@@ -79,7 +107,12 @@ export function selectTipAccount(tipAccounts) {
  * @returns Tip amount in lamports (not micro-lamports)
  */
 export function calculateJitoTip(basePriorityFeeMicroLamports, tier) {
-    const multiplier = TIP_MULTIPLIERS[tier] ?? 0;
+    // Own-property lookup only: an untyped caller passing "constructor"/"__proto__"/"toString"
+    // must not resolve Object.prototype members (which previously yielded a NaN tip).
+    const rawMultiplier = Object.prototype.hasOwnProperty.call(TIP_MULTIPLIERS, tier)
+        ? TIP_MULTIPLIERS[tier]
+        : 0;
+    const multiplier = Number.isFinite(rawMultiplier) && rawMultiplier > 0 ? rawMultiplier : 0;
     if (multiplier === 0)
         return 0;
     const safeBaseMicro = Number.isFinite(basePriorityFeeMicroLamports) && basePriorityFeeMicroLamports > 0
@@ -88,14 +121,18 @@ export function calculateJitoTip(basePriorityFeeMicroLamports, tier) {
     // Convert micro-lamports to lamports, apply multiplier
     const baseFeeLamports = Math.ceil(safeBaseMicro / 1_000_000);
     const tipLamports = Math.ceil(baseFeeLamports * multiplier);
-    // Ensure minimum tip of 1000 lamports (0.000001 SOL) for Urgent tier
-    return Math.max(tipLamports, tier === PriorityTier.URGENT ? 1000 : 0);
+    // Ensure minimum tip of 1000 lamports (0.000001 SOL) for Urgent tier, and never exceed the hard cap
+    const flooredTip = Math.max(tipLamports, tier === PriorityTier.URGENT ? 1000 : 0);
+    return Math.min(flooredTip, MAX_JITO_TIP_LAMPORTS);
 }
 /**
  * Creates a tip transfer instruction for the Jito bundle.
  * Must be the LAST transaction in the bundle per Jito protocol.
  */
 export function createTipInstruction(payer, tipAccount, tipLamports) {
+    if (!Number.isSafeInteger(tipLamports) || tipLamports <= 0 || tipLamports > MAX_JITO_TIP_LAMPORTS) {
+        throw new RangeError(`Jito tip must be an integer in [1, ${MAX_JITO_TIP_LAMPORTS}] lamports (got ${tipLamports}).`);
+    }
     return SystemProgram.transfer({
         fromPubkey: payer,
         toPubkey: tipAccount,
@@ -111,6 +148,13 @@ export function createTipInstruction(payer, tipAccount, tipLamports) {
  */
 export async function submitBundle(blockEngineUrl, transactions) {
     const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    if (!Array.isArray(transactions) || transactions.length === 0 || transactions.length > 5) {
+        return {
+            bundleId: "",
+            success: false,
+            error: `Bundle must contain between 1 and 5 transactions (got ${Array.isArray(transactions) ? transactions.length : 0}).`,
+        };
+    }
     const rpcUrl = `${baseUrl}/api/v1/bundles`;
     // Serialize transactions to base64
     const encodedTransactions = transactions.map((tx) => Buffer.from(tx.serialize()).toString("base64"));
@@ -160,10 +204,23 @@ export async function submitBundle(blockEngineUrl, transactions) {
  * Polls the Jito Block Engine for bundle status until confirmed or timeout.
  */
 export async function waitForBundleConfirmation(connection, bundleId, blockEngineUrl, options = {}) {
-    const { maxAttempts = 30, pollIntervalMs = 1000, commitment = "confirmed", } = options;
+    const { maxAttempts: rawMaxAttempts = 30, pollIntervalMs: rawPollIntervalMs = 1000, commitment = "confirmed", } = options;
+    const maxAttempts = Number.isFinite(rawMaxAttempts) && rawMaxAttempts >= 1
+        ? Math.min(120, Math.floor(rawMaxAttempts))
+        : 30;
+    const pollIntervalMs = Number.isFinite(rawPollIntervalMs) && rawPollIntervalMs >= 50
+        ? Math.min(30_000, Math.floor(rawPollIntervalMs))
+        : 1000;
     validateDevnetRpcUrl(connection.rpcEndpoint);
     const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
-    const statusUrl = `${baseUrl}/api/v1/bundles/${encodeURIComponent(bundleId)}`;
+    if (typeof bundleId !== "string" || bundleId.trim().length === 0) {
+        return {
+            bundle_id: "",
+            status: "Failed",
+            error: "bundleId must be a non-empty string",
+        };
+    }
+    const statusUrl = `${baseUrl}/api/v1/bundles/${encodeURIComponent(bundleId.trim())}`;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
             const response = await fetchWithTimeout(statusUrl, { timeoutMs: 5000 });
@@ -172,23 +229,36 @@ export async function waitForBundleConfirmation(connection, bundleId, blockEngin
                 if (data.result) {
                     const status = data.result;
                     if (status.status === "Landed") {
-                        // Verify on-chain
-                        if (status.transactions && status.transactions.length > 0) {
+                        // Verify on-chain: never mark a bundle Landed if on-chain execution returned an error.
+                        if (Array.isArray(status.transactions) && status.transactions.length > 0) {
                             const signatures = status.transactions;
-                            const latestBlockhash = await connection.getLatestBlockhash(commitment);
-                            // Check at least one transaction is confirmed
+                            let sawOnChainError = null;
                             for (const sig of signatures) {
                                 try {
                                     const txStatus = await connection.getSignatureStatus(sig, {
                                         searchTransactionHistory: true,
                                     });
-                                    if (txStatus.value && (txStatus.value.confirmationStatus === commitment || txStatus.value.err === null)) {
-                                        return { ...status, status: "Landed" };
+                                    if (txStatus.value) {
+                                        if (txStatus.value.err !== null) {
+                                            sawOnChainError = txStatus.value.err;
+                                            continue;
+                                        }
+                                        const conf = txStatus.value.confirmationStatus;
+                                        if (conf === commitment || conf === "finalized") {
+                                            return { ...status, status: "Landed" };
+                                        }
                                     }
                                 }
                                 catch {
                                     // Continue checking other signatures
                                 }
+                            }
+                            if (sawOnChainError !== null) {
+                                return {
+                                    ...status,
+                                    status: "Failed",
+                                    error: `On-chain transaction error: ${JSON.stringify(sawOnChainError)}`,
+                                };
                             }
                         }
                         return { ...status, status: "Landed" };
@@ -217,6 +287,12 @@ export async function waitForBundleConfirmation(connection, bundleId, blockEngin
  */
 export async function simulateBundle(blockEngineUrl, transactions) {
     const baseUrl = normalizeBlockEngineBase(blockEngineUrl);
+    if (!Array.isArray(transactions) || transactions.length === 0 || transactions.length > 5) {
+        return {
+            success: false,
+            error: `Bundle must contain between 1 and 5 transactions (got ${Array.isArray(transactions) ? transactions.length : 0}).`,
+        };
+    }
     const simulateUrl = `${baseUrl}/api/v1/bundles/simulate`;
     const encodedTransactions = transactions.map((tx) => Buffer.from(tx.serialize()).toString("base64"));
     const payload = {
@@ -297,6 +373,8 @@ export async function executeVaultCrankBundle(connection, payer, stakingIx, buyb
     const { blockEngineUrl = BLOCK_ENGINE_URLS.devnet, priorityTier = PriorityTier.STANDARD, maxPollAttempts = 30, } = options;
     validateDevnetRpcUrl(connection.rpcEndpoint);
     const safeEngineUrl = validateDevnetBlockEngineUrl(blockEngineUrl);
+    // Runtime genesis-hash proof that the node is devnet/testnet/local before any signing/sending.
+    await verifyDevnetConnection(connection);
     console.log(`[Jito Bundle] Starting vault crank bundle execution (tier: ${priorityTier})`);
     // 1. Fetch tip accounts
     const tipAccounts = await fetchTipAccounts(safeEngineUrl);

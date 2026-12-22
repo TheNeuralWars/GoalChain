@@ -2,7 +2,9 @@ import { AnchorProvider, BN, Idl, Program } from '@coral-xyz/anchor';
 import { getAssociatedTokenAddressSync, getMint, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import idl from '@goalchain/sdk/src/goalchain_program.json';
 import { Connection, PublicKey } from '@solana/web3.js';
-import { getProgramId, validateDevnetRpcUrl } from '@goalchain/sdk';
+import { getProgramId, validateDevnetRpcUrl, verifyDevnetConnection } from '@goalchain/sdk';
+
+const MAX_U64_BN = new BN('18446744073709551615', 10);
 
 const PROGRAM_ID = getProgramId();
 const SEEDS = {
@@ -154,7 +156,13 @@ function createProgram(connection: Connection, wallet?: WalletLike): Program<any
   return new Program(effectiveIdl as unknown as Idl, provider);
 }
 
-function parseAmountToBaseUnits(amountUi: string, decimals: number): BN {
+export function parseAmountToBaseUnits(amountUi: string, decimals: number): BN {
+  if (typeof amountUi !== 'string') {
+    throw new Error('Monto inválido. Usa formato numérico, ej: 1.5');
+  }
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+    throw new Error(`Decimales de token inválidos: ${decimals}`);
+  }
   const normalized = amountUi.trim().replace(',', '.');
   if (!/^\d+(\.\d+)?$/.test(normalized)) {
     throw new Error('Monto inválido. Usa formato numérico, ej: 1.5');
@@ -162,7 +170,11 @@ function parseAmountToBaseUnits(amountUi: string, decimals: number): BN {
   const [whole, frac = ''] = normalized.split('.');
   const fracPadded = (frac + '0'.repeat(decimals)).slice(0, decimals);
   const base = `${whole}${fracPadded}`.replace(/^0+/, '') || '0';
-  return new BN(base, 10);
+  const amount = new BN(base, 10);
+  if (amount.gt(MAX_U64_BN)) {
+    throw new Error('Monto excede el límite máximo u64 soportado por Solana.');
+  }
+  return amount;
 }
 
 export async function fetchFixtures(connection: Connection): Promise<FixtureView[]> {
@@ -243,6 +255,8 @@ export async function placeFixtureBet(params: {
   }
 
   const program = createProgram(connection, wallet);
+  // Runtime genesis-hash proof before prompting the user's wallet to sign a bet.
+  await verifyDevnetConnection(connection);
   const [userBet] = PublicKey.findProgramAddressSync(
     [Buffer.from('bet'), wallet.publicKey.toBuffer(), fixture.toBuffer()],
     PROGRAM_ID,
@@ -319,6 +333,8 @@ export async function claimFixturePayout(params: {
   }
 
   const program = createProgram(connection, wallet);
+  // Runtime genesis-hash proof before prompting the user's wallet to sign a payout claim.
+  await verifyDevnetConnection(connection);
   const [userBet] = PublicKey.findProgramAddressSync(
     [Buffer.from('bet'), wallet.publicKey.toBuffer(), fixture.toBuffer()],
     PROGRAM_ID,
@@ -358,6 +374,8 @@ export async function refundFixtureBet(params: {
   }
 
   const program = createProgram(connection, wallet);
+  // Runtime genesis-hash proof before prompting the user's wallet to sign a refund.
+  await verifyDevnetConnection(connection);
   const [userBet] = PublicKey.findProgramAddressSync(
     [Buffer.from('bet'), wallet.publicKey.toBuffer(), fixture.toBuffer()],
     PROGRAM_ID,

@@ -29,6 +29,7 @@ import {
   isAuthorizedOpsRequest,
   getAllowedCorsOrigins,
   createBoundedRateLimiter,
+  isProductionEnv,
 } from "./security";
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
@@ -1660,7 +1661,7 @@ app.post("/api/zealy/webhook", publicWriteLimiter.middleware, async (req, res) =
       process.env.ZEALY_WEBHOOK_SECRET,
       {
         allowUnsignedDev:
-          process.env.NODE_ENV !== "production" &&
+          !isProductionEnv(process.env) &&
           process.env.ALLOW_UNSIGNED_DEV_WEBHOOKS === "1",
       },
     );
@@ -1764,6 +1765,11 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
 });
 
 if (require.main === module) {
+  // Last-resort observability: never let a stray rejected promise (e.g. a fire-and-forget
+  // Discord/webhook call added later) crash the API silently or leak a raw stack to clients.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[API] Unhandled promise rejection:", reason);
+  });
   app.listen(port, () => {
     console.log(`GoalChain API listening at http://localhost:${port} (cluster=${getCluster()})`);
   });

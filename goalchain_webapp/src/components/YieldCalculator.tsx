@@ -44,6 +44,7 @@ export const YieldCalculator: React.FC<YieldCalculatorProps> = ({
 
   // Animate values on change without feedback-looping on displayValues
   useEffect(() => {
+    if (!strategy) return;
     const dailyRate = strategy.apy / 100 / 365;
     const dailyYield = stakeAmount * dailyRate;
     const weeklyYield = dailyYield * 7;
@@ -104,7 +105,10 @@ export const YieldCalculator: React.FC<YieldCalculatorProps> = ({
     if (value === '' || /^\d*\.?\d*$/.test(value)) {
       setStakeInput(value);
       if (value !== '') {
-        onStakeAmountChange?.(parseFloat(value));
+        const parsed = parseFloat(value);
+        if (Number.isFinite(parsed)) {
+          onStakeAmountChange?.(parsed);
+        }
       }
     }
   }, [onStakeAmountChange]);

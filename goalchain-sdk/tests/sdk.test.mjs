@@ -7,7 +7,10 @@ import {
   DevnetGuardrailError,
   ValidationError,
   RequestTimeoutError,
+  SOLANA_GENESIS_HASHES,
   assertDevnetCluster,
+  assertSandboxGenesisHash,
+  verifyDevnetConnection,
   validateDevnetRpcUrl,
   validateDevnetBlockEngineUrl,
   validatePublicKey,
@@ -511,6 +514,197 @@ test('Retry edge cases: NaN/negative/zero/overflow delays, circular cause graph,
     );
     assert.ok(Date.now() - start < 1000, 'backoff sleep must abort promptly on signal');
     assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Opus+Neon hardening: Unicode invisibles, punycode homoglyphs, non-string clusters, and runtime genesis-hash proof', async () => {
+  // 1. Invisible Unicode format chars and C1 controls rejected everywhere
+  for (const invisibleUrl of [
+    'https://api.dev\u200Bnet.solana.com',
+    'https://api.dev\u00ADnet.solana.com',
+    'https://api.\u202Edevnet.solana.com',
+    'https://\uFEFFapi.devnet.solana.com',
+    'https://api.dev\u0085net.solana.com',
+    'http://127.0.0.1\u200B:8899',
+  ]) {
+    assert.throws(
+      () => validateDevnetRpcUrl(invisibleUrl),
+      DevnetGuardrailError,
+      `expected invisible-char URL ${JSON.stringify(invisibleUrl)} to be rejected`,
+    );
+    assert.equal(isLoopbackUrl(invisibleUrl), false);
+  }
+
+  // 2. Punycode / IDN homoglyph hosts rejected (even if A-label contains -devnet-)
+  for (const idnUrl of [
+    'https://devn\u0435t.helius-rpc.com/?api-key=demo', // Cyrillic 'е'
+    'https://xn--devnet--abc.helius-rpc.com/?api-key=demo',
+    'https://xn--bcher-kva.example/',
+  ]) {
+    assert.throws(
+      () => validateDevnetRpcUrl(idnUrl),
+      DevnetGuardrailError,
+      `expected IDN/punycode URL ${JSON.stringify(idnUrl)} to be rejected`,
+    );
+  }
+  assert.equal(isMainnetEndpoint('https://devn\u0435t.helius-rpc.com/?api-key=demo'), true);
+  assert.equal(isMainnetEndpoint('https://xn--devnet--abc.helius-rpc.com/?api-key=demo'), true);
+
+  // 3. Untyped non-string cluster values throw DevnetGuardrailError (never TypeError)
+  for (const badCluster of [123, true, {}, ['devnet']]) {
+    assert.throws(
+      () => assertDevnetCluster(badCluster),
+      (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+    );
+  }
+
+  // 4. assertSandboxGenesisHash & SOLANA_GENESIS_HASHES
+  assert.equal(Object.isFrozen(SOLANA_GENESIS_HASHES), true);
+  assert.equal(
+    assertSandboxGenesisHash(SOLANA_GENESIS_HASHES.devnet, 'https://rpc.neutral-proxy.example'),
+    'devnet',
+  );
+  assert.equal(
+    assertSandboxGenesisHash(SOLANA_GENESIS_HASHES.testnet, 'https://rpc.neutral-proxy.example'),
+    'testnet',
+  );
+  // Random local validator genesis accepted ONLY for loopback
+  const localRandomGenesis = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+  assert.equal(
+    assertSandboxGenesisHash(localRandomGenesis, 'http://127.0.0.1:8899'),
+    'localnet',
+  );
+  // Mainnet genesis ALWAYS blocked — even behind loopback SSH tunnel!
+  assert.throws(
+    () => assertSandboxGenesisHash(SOLANA_GENESIS_HASHES.mainnetBeta, 'http://127.0.0.1:8899'),
+    DevnetGuardrailError,
+  );
+  assert.throws(
+    () => assertSandboxGenesisHash(SOLANA_GENESIS_HASHES.mainnetBeta, 'https://rpc.neutral-proxy.example'),
+    DevnetGuardrailError,
+  );
+  // Unknown genesis blocked for remote URLs; malformed/missing genesis always blocked
+  assert.throws(
+    () => assertSandboxGenesisHash(localRandomGenesis, 'https://rpc.neutral-proxy.example'),
+    DevnetGuardrailError,
+  );
+  for (const malformed of [null, undefined, '', 'short', '0OIl' + '1'.repeat(35)]) {
+    assert.throws(
+      () => assertSandboxGenesisHash(malformed, 'http://127.0.0.1:8899'),
+      DevnetGuardrailError,
+    );
+  }
+
+  // 5. verifyDevnetConnection
+  assert.equal(
+    await verifyDevnetConnection({
+      rpcEndpoint: 'https://rpc.neutral-proxy.example',
+      getGenesisHash: async () => SOLANA_GENESIS_HASHES.devnet,
+    }),
+    'devnet',
+  );
+  await assert.rejects(
+    () =>
+      verifyDevnetConnection({
+        rpcEndpoint: 'https://rpc.neutral-proxy.example',
+        getGenesisHash: async () => SOLANA_GENESIS_HASHES.mainnetBeta,
+      }),
+    DevnetGuardrailError,
+  );
+  let calledOnMainnetUrl = false;
+  await assert.rejects(
+    () =>
+      verifyDevnetConnection({
+        rpcEndpoint: 'https://api.mainnet-beta.solana.com',
+        getGenesisHash: async () => {
+          calledOnMainnetUrl = true;
+          return SOLANA_GENESIS_HASHES.devnet;
+        },
+      }),
+    DevnetGuardrailError,
+  );
+  assert.equal(calledOnMainnetUrl, false, 'URL check must reject before dialing getGenesisHash');
+  await assert.rejects(() => verifyDevnetConnection(null), DevnetGuardrailError);
+});
+
+test('Opus+Neon retry hardening: untyped status codes, throwing shouldRetry/onRetry hooks, and body.cancel() errors', async () => {
+  // String "429" must NOT coerce into substring matching (e.g. status 42 or 4)
+  assert.equal(isRetryableError({ status: 42 }, '429'), false);
+  assert.equal(isRetryableError({ status: 429 }, '429'), true); // falls back to defaults
+  assert.equal(isRetryableError({ status: 429 }, []), false); // explicit empty disables HTTP status retry
+  assert.equal(isRetryableError({ status: 99 }, [99, 600, Number.NaN, '503']), false);
+
+  // Throwing shouldRetry must surface the ORIGINAL error, never mask it
+  await assert.rejects(
+    () =>
+      retryWithBackoff(
+        async () => {
+          throw new Error('original-root-cause');
+        },
+        {
+          maxRetries: 3,
+          baseDelayMs: 1,
+          shouldRetry: () => {
+            throw new Error('predicate-bug');
+          },
+        },
+      ),
+    /original-root-cause/,
+  );
+
+  // Throwing onRetry observability hook must NOT abort the retry loop
+  let attempts = 0;
+  const recovered = await retryWithBackoff(
+    async () => {
+      attempts++;
+      if (attempts < 3) {
+        const err = new Error('transient');
+        err.status = 503;
+        throw err;
+      }
+      return 'ok-after-hook-throw';
+    },
+    {
+      maxRetries: 3,
+      baseDelayMs: 1,
+      maxDelayMs: 5,
+      onRetry: () => {
+        throw new Error('logger-crash');
+      },
+    },
+  );
+  assert.equal(recovered, 'ok-after-hook-throw');
+  assert.equal(attempts, 3);
+
+  // Throwing response.body.cancel() during retry cleanup must not break retry recovery
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  try {
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      if (fetchCalls === 1) {
+        return {
+          ok: false,
+          status: 503,
+          statusText: 'Service Unavailable',
+          body: {
+            cancel() {
+              throw new Error('stream already locked');
+            },
+          },
+        };
+      }
+      return new Response('ok', { status: 200 });
+    };
+    const res = await fetchWithTimeoutAndRetry(
+      'https://api.devnet.solana.com',
+      { timeoutMs: 1000 },
+      { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 5 },
+    );
+    assert.equal(res.status, 200);
+    assert.equal(fetchCalls, 2);
   } finally {
     globalThis.fetch = originalFetch;
   }

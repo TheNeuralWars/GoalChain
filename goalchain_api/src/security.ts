@@ -19,7 +19,8 @@ export type Checked<T> = ValidationResult<T> | ValidationFailure;
 const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@.]+\.[^\s@]{2,}$/;
 const DECIMAL_INT_PATTERN = /^\d+$/;
-const CONTROL_OR_BACKSLASH_RE = /[\u0000-\u001F\u007F\\]/;
+const CONTROL_OR_BACKSLASH_RE =
+  /[\u0000-\u001F\u007F-\u009F\\\u00AD\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u206A-\u206F\uFEFF]/;
 
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const LOOPBACK_URL_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "[::ffff:7f00:1]", "localhost"]);
@@ -45,6 +46,64 @@ const BLOCKED_METADATA_HOSTS = new Set([
 
 function getOwnProp(obj: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+/**
+ * Case/whitespace-insensitive production detection. `NODE_ENV="Production"` or
+ * `NODE_ENV=" production\n"` (common in Docker/systemd env files) must still fail closed;
+ * a strict `=== "production"` comparison silently re-enables dev-only bypasses.
+ */
+export function isProductionEnv(env: Record<string, string | undefined> = process.env): boolean {
+  const raw = env?.NODE_ENV;
+  if (typeof raw !== "string") return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "production" || normalized === "prod";
+}
+
+/**
+ * Normalizes a client IP into a stable rate-limit key:
+ * - IPv4-mapped IPv6 (`::ffff:1.2.3.4`) collapses to its IPv4 form so one client cannot
+ *   occupy two buckets.
+ * - Native IPv6 collapses to its /64 prefix, because a single residential/cloud customer is
+ *   routinely delegated an entire /64 (2^64 addresses) and could otherwise mint unlimited
+ *   fresh buckets to bypass quotas and flush the bounded LRU map.
+ */
+export function normalizeRateLimitKey(rawKey: unknown): string {
+  if (typeof rawKey !== "string") return "unknown";
+  let key = rawKey.trim().toLowerCase();
+  if (!key) return "unknown";
+  if (key.startsWith("[")) {
+    const end = key.indexOf("]");
+    key = end > 0 ? key.slice(1, end) : key.slice(1);
+  }
+  const zoneIdx = key.indexOf("%");
+  if (zoneIdx !== -1) key = key.slice(0, zoneIdx);
+
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(key);
+  if (mapped) return mapped[1];
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(key);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff].join(".");
+  }
+
+  if (key.includes(":") && /^[0-9a-f:.]+$/.test(key)) {
+    const [head, tail] = key.split("::", 2);
+    const headGroups = head ? head.split(":") : [];
+    const tailGroups = tail !== undefined && tail.length > 0 ? tail.split(":") : [];
+    const missing = key.includes("::") ? Math.max(0, 8 - headGroups.length - tailGroups.length) : 0;
+    const groups = [...headGroups, ...Array(missing).fill("0"), ...tailGroups];
+    if (groups.length >= 4) {
+      const prefix = groups
+        .slice(0, 4)
+        .map((g) => (parseInt(g, 16) || 0).toString(16))
+        .join(":");
+      return `${prefix}::/64`;
+    }
+  }
+
+  return key.slice(0, 128);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -380,16 +439,26 @@ function hasAuthorityAtSign(trimmedUrl: string): boolean {
 }
 
 function isBlockedPrivateIpv4(octets: [number, number, number, number]): boolean {
-  const [a, b] = octets;
+  const [a, b, c] = octets;
   if (a === 0) return true; // 0.0.0.0/8 unspecified
   if (a === 10) return true; // 10.0.0.0/8 RFC1918
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT / Alibaba IMDS
   if (a === 127) return true; // 127.0.0.0/8 loopback (handled explicitly before this check)
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud IMDS
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 IETF, 192.0.2.0/24 TEST-NET-1
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
   if (a >= 224) return true; // multicast & reserved
   return false;
+}
+
+function ipv4FromHexWords(hiHex: string, loHex: string): [number, number, number, number] {
+  const hi = parseInt(hiHex, 16);
+  const lo = parseInt(loHex, 16);
+  return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
 }
 
 function parseIpv4Octets(host: string): [number, number, number, number] | null {
@@ -427,6 +496,24 @@ function isBlockedPrivateOrMetadataIp(normalizedHost: string): boolean {
   if (mappedDot) {
     const octets = parseIpv4Octets(mappedDot[1]);
     if (octets) return isBlockedPrivateIpv4(octets);
+  }
+
+  // Deprecated IPv4-compatible IPv6 (::/96, e.g. [::169.254.169.254] -> ::a9fe:a9fe),
+  // SIIT IPv4-translated (::ffff:0:0/96), and NAT64 prefixes (64:ff9b::/96 & 64:ff9b:1::/48)
+  // embed an IPv4 target in the low 32 bits; on dual-stack/NAT64 gateways they can route to IMDS/RFC1918.
+  const compatHex = /^(?:::|::ffff:0:|64:ff9b::|64:ff9b:1::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(unbracketed);
+  if (compatHex) {
+    return isBlockedPrivateIpv4(ipv4FromHexWords(compatHex[1], compatHex[2]));
+  }
+  const compatDot = /^(?:::|::ffff:0:|64:ff9b::|64:ff9b:1::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(unbracketed);
+  if (compatDot) {
+    const octets = parseIpv4Octets(compatDot[1]);
+    if (octets) return isBlockedPrivateIpv4(octets);
+  }
+  // 6to4 (2002::/16) embeds the IPv4 relay target in groups 2-3.
+  const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/i.exec(unbracketed);
+  if (sixToFour) {
+    if (isBlockedPrivateIpv4(ipv4FromHexWords(sixToFour[1], sixToFour[2]))) return true;
   }
 
   // IPv6 ULA (fc00::/7 -> fc.. or fd..), link-local (fe80::/10 -> fe8..feb), multicast (ff00::/8)
@@ -559,7 +646,7 @@ export function isAuthorizedOpsRequest(
     return { authorized: true, reason: "api_key_verified" };
   }
 
-  if (env.NODE_ENV === "production") {
+  if (isProductionEnv(env)) {
     return { authorized: false, reason: "ops_api_key_required_in_production" };
   }
 
@@ -656,8 +743,24 @@ export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
   const trustProxy = Boolean(options.trustProxy);
   const nowFn = options.now ?? (() => Date.now());
   const buckets = new Map<string, RateLimitBucket>();
+  // Full expired-entry sweeps are O(n); throttle them so a flood of unique keys against a
+  // saturated map cannot turn every request into a 50k-entry scan (CPU amplification DoS).
+  const pruneIntervalMs = Math.max(1_000, Math.floor(windowMs / 4));
+  let lastPruneAt = Number.NEGATIVE_INFINITY;
+
+  function safeNow(): number {
+    let value: number;
+    try {
+      value = nowFn();
+    } catch {
+      value = Number.NaN;
+    }
+    // A NaN/Infinity clock would make `resetAt > now` always false, silently disabling limits.
+    return Number.isFinite(value) ? value : Date.now();
+  }
 
   function pruneExpired(currentNow: number): void {
+    lastPruneAt = currentNow;
     for (const [k, entry] of buckets.entries()) {
       if (entry.resetAt <= currentNow) {
         buckets.delete(k);
@@ -666,8 +769,8 @@ export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
   }
 
   function check(rawKey: string): RateLimitCheckResult {
-    const key = (rawKey || "unknown").slice(0, 128);
-    const currentNow = nowFn();
+    const key = normalizeRateLimitKey(rawKey);
+    const currentNow = safeNow();
     const existing = buckets.get(key);
 
     if (existing && existing.resetAt > currentNow) {
@@ -697,7 +800,9 @@ export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
     }
 
     if (buckets.size >= maxEntries) {
-      pruneExpired(currentNow);
+      if (currentNow - lastPruneAt >= pruneIntervalMs) {
+        pruneExpired(currentNow);
+      }
       while (buckets.size >= maxEntries) {
         const oldestKey = buckets.keys().next().value;
         if (oldestKey === undefined) break;
@@ -717,14 +822,19 @@ export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
 
   function resolveClientKey(req: Request): string {
     if (trustProxy) {
-      const xff = collectHeaderValues(
+      // Only the RIGHT-most X-Forwarded-For hop is appended by our own (single) trusted
+      // reverse proxy; every hop to its left is client-controlled and trivially spoofable.
+      const xffValues = collectHeaderValues(
         req.headers as Record<string, string | string[] | undefined>,
         "x-forwarded-for",
-      )[0];
-      if (xff) {
-        const firstHop = xff.split(",")[0]?.trim();
-        if (firstHop) return firstHop;
-      }
+      );
+      const hops = xffValues
+        .join(",")
+        .split(",")
+        .map((hop) => hop.trim())
+        .filter((hop) => hop.length > 0);
+      const lastHop = hops[hops.length - 1];
+      if (lastHop) return lastHop;
     }
     return req.socket?.remoteAddress || "unknown";
   }
@@ -746,6 +856,7 @@ export function createBoundedRateLimiter(options: RateLimiterOptions = {}) {
   return {
     check,
     middleware,
+    resolveClientKey,
     size: () => buckets.size,
     clear: () => buckets.clear(),
     maxEntries,

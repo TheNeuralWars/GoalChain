@@ -5,7 +5,7 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, } from "@so
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { getConnection, getProgramId, idl as sdkIdl, validateDevnetRpcUrl, validatePublicKey, } from "@goalchain/sdk";
+import { getConnection, getProgramId, idl as sdkIdl, validateDevnetRpcUrl, validatePublicKey, verifyDevnetConnection, } from "@goalchain/sdk";
 import { getPriorityFeeInstructions } from "./priorityFees.js";
 import { createMarketsService } from "./markets/index.js";
 import { PlayersService } from "./players/index.js";
@@ -21,6 +21,8 @@ export class OracleService {
     // Services
     markets;
     players;
+    // Cached runtime genesis-hash proof (defense-in-depth against custom domains proxying mainnet)
+    verifiedCluster = null;
     constructor(rpcUrl, keypairPathOrWallet, programIdStr) {
         this.connection = rpcUrl
             ? new Connection(validateDevnetRpcUrl(rpcUrl), "confirmed")
@@ -66,9 +68,22 @@ export class OracleService {
         this.players = new PlayersService(this);
     }
     /**
+     * Verifies once per OracleService instance that the backing RPC node reports a sandbox
+     * (devnet/testnet/localnet) genesis hash before any transaction is signed or broadcast.
+     */
+    async ensureDevnetConnection() {
+        if (this.verifiedCluster) {
+            return this.verifiedCluster;
+        }
+        const cluster = await verifyDevnetConnection(this.connection);
+        this.verifiedCluster = cluster;
+        return cluster;
+    }
+    /**
      * Helper to wrap instruction execution with dynamic Helius priority fees and blockhash management.
      */
     async sendWithPriorityFees(methodBuilder, keysForPriorityEstimate, computeUnitsLimit = 200000) {
+        await this.ensureDevnetConnection();
         const instruction = await methodBuilder.instruction();
         const accountKeys = keysForPriorityEstimate.map((k) => k.toBase58());
         const priorityFeeIxs = await getPriorityFeeInstructions(this.connection, accountKeys, computeUnitsLimit);

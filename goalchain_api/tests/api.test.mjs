@@ -460,3 +460,104 @@ test('Bounded rate limiter enforces quotas, prevents unbounded map memory growth
   assert.equal(third.nextCalled, false);
   assert.equal(third.statusCode, 429);
 });
+
+test('Opus+Neon API hardening: case-insensitive prod env, IPv6 /64 + mapped IP normalization, right-most XFF, NaN clock, extended SSRF', () => {
+  // 1. Case/whitespace-insensitive production detection fails closed
+  for (const prodVal of ['production', 'Production', '  PRODUCTION\n', 'prod', ' PROD ']) {
+    assert.equal(security.isProductionEnv({ NODE_ENV: prodVal }), true);
+    assert.equal(
+      security.isAuthorizedOpsRequest({}, '127.0.0.1', { NODE_ENV: prodVal }).authorized,
+      false,
+    );
+  }
+  assert.equal(security.isProductionEnv({ NODE_ENV: 'development' }), false);
+  assert.equal(security.isProductionEnv({}), false);
+
+  // 2. normalizeRateLimitKey collapses dual-stack IPv4-mapped IPv6 and native IPv6 /64
+  assert.equal(security.normalizeRateLimitKey('198.51.100.7'), '198.51.100.7');
+  assert.equal(security.normalizeRateLimitKey('::ffff:198.51.100.7'), '198.51.100.7');
+  assert.equal(security.normalizeRateLimitKey('::ffff:c633:6407'), '198.51.100.7');
+  assert.equal(security.normalizeRateLimitKey('[::FFFF:198.51.100.7]'), '198.51.100.7');
+  assert.equal(
+    security.normalizeRateLimitKey('2001:db8:abcd:0012::1'),
+    security.normalizeRateLimitKey('2001:db8:abcd:12:ffff:ffff:ffff:ffff'),
+  );
+  assert.equal(
+    security.normalizeRateLimitKey('[2001:DB8:ABCD:12::99%eth0]'),
+    '2001:db8:abcd:12::/64',
+  );
+  assert.equal(security.normalizeRateLimitKey(null), 'unknown');
+  assert.equal(security.normalizeRateLimitKey('   '), 'unknown');
+
+  // 3. Rate limiter shares single bucket across IPv6 /64 hosts & dual-stack IPv4-mapped forms
+  let t = 5_000_000;
+  const v6Limiter = security.createBoundedRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 2,
+    maxEntries: 8,
+    trustProxy: true,
+    now: () => t,
+  });
+  assert.equal(v6Limiter.check('2001:db8:cafe:1::1').allowed, true);
+  assert.equal(v6Limiter.check('2001:db8:cafe:1::dead:beef').allowed, true);
+  assert.equal(v6Limiter.check('2001:db8:cafe:1::9999').allowed, false);
+  assert.equal(v6Limiter.size(), 1);
+
+  assert.equal(v6Limiter.check('198.51.100.42').allowed, true);
+  assert.equal(v6Limiter.check('::ffff:198.51.100.42').allowed, true);
+  assert.equal(v6Limiter.check('::ffff:c633:642a').allowed, false);
+
+  // Right-most X-Forwarded-For hop prevents client-side XFF spoofing when trustProxy=true
+  const spoofReq1 = {
+    headers: { 'x-forwarded-for': '1.1.1.1, 203.0.113.77' },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  const spoofReq2 = {
+    headers: { 'x-forwarded-for': ['9.9.9.9', '8.8.8.8, 203.0.113.77'] },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  assert.equal(v6Limiter.resolveClientKey(spoofReq1), '203.0.113.77');
+  assert.equal(v6Limiter.resolveClientKey(spoofReq2), '203.0.113.77');
+
+  // NaN / throwing clock never disables rate limits
+  const nanClockLimiter = security.createBoundedRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 1,
+    now: () => Number.NaN,
+  });
+  assert.equal(nanClockLimiter.check('198.51.100.88').allowed, true);
+  assert.equal(nanClockLimiter.check('198.51.100.88').allowed, false);
+
+  const throwingClockLimiter = security.createBoundedRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 1,
+    now: () => {
+      throw new Error('clock fault');
+    },
+  });
+  assert.equal(throwingClockLimiter.check('198.51.100.89').allowed, true);
+  assert.equal(throwingClockLimiter.check('198.51.100.89').allowed, false);
+
+  // 4. Extended SSRF defenses: TEST-NET, benchmarking, IPv4-compat, SIIT, NAT64, 6to4, Unicode invisibles
+  for (const ssrfUrl of [
+    'https://192.0.0.1/hook',
+    'https://192.0.2.1/hook',
+    'https://198.18.0.1/hook',
+    'https://198.51.100.1/hook',
+    'https://203.0.113.1/hook',
+    'https://[::169.254.169.254]/latest/meta-data/',
+    'https://[::ffff:0:169.254.169.254]/latest/meta-data/',
+    'https://[64:ff9b::169.254.169.254]/latest/meta-data/',
+    'https://[64:ff9b:1::10.0.0.1]/hook',
+    'https://[2002:a9fe:a9fe::1]/latest/meta-data/',
+    'https://[2002:0a00:0001::1]/hook',
+    'https://hooks.ex\u200Bample.com/alert',
+    'https://hooks.\u202Eexample.com/alert',
+  ]) {
+    assert.equal(
+      security.validateAlertWebhookUrl(ssrfUrl).ok,
+      false,
+      `expected extended SSRF URL ${JSON.stringify(ssrfUrl)} to be rejected`,
+    );
+  }
+});

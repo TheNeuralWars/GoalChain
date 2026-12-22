@@ -1331,7 +1331,7 @@ exports.app.post("/api/zealy/webhook", publicWriteLimiter.middleware, async (req
         const rawSig = req.headers["x-zealy-signature"];
         const signature = typeof rawSig === "string" ? rawSig : undefined;
         const verification = (0, security_1.verifyHmacSha256Signature)((0, security_1.canonicalJson)(req.body), signature, process.env.ZEALY_WEBHOOK_SECRET, {
-            allowUnsignedDev: process.env.NODE_ENV !== "production" &&
+            allowUnsignedDev: !(0, security_1.isProductionEnv)(process.env) &&
                 process.env.ALLOW_UNSIGNED_DEV_WEBHOOKS === "1",
         });
         if (!verification.valid) {
@@ -1423,6 +1423,11 @@ exports.app.use((err, _req, res, next) => {
     return res.status(500).json({ error: "Internal server error" });
 });
 if (require.main === module) {
+    // Last-resort observability: never let a stray rejected promise (e.g. a fire-and-forget
+    // Discord/webhook call added later) crash the API silently or leak a raw stack to clients.
+    process.on("unhandledRejection", (reason) => {
+        console.error("[API] Unhandled promise rejection:", reason);
+    });
     exports.app.listen(port, () => {
         console.log(`GoalChain API listening at http://localhost:${port} (cluster=${(0, sdk_1.getCluster)()})`);
     });

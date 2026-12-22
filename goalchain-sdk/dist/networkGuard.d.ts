@@ -65,6 +65,34 @@ export declare function validateDevnetRpcUrl(rawUrl: string, options?: ValidateR
  */
 export declare function validateDevnetBlockEngineUrl(rawUrl: string): string;
 /**
+ * Well-known Solana cluster genesis hashes. A cluster's genesis hash is immutable, so it is the
+ * only reliable way to detect a mainnet node hidden behind a neutral custom domain
+ * (e.g. `https://rpc.my-company.example` proxying mainnet), which hostname heuristics cannot see.
+ */
+export declare const SOLANA_GENESIS_HASHES: Readonly<{
+    readonly mainnetBeta: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+    readonly devnet: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+    readonly testnet: "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY";
+}>;
+export type GenesisCluster = 'devnet' | 'testnet' | 'localnet';
+/**
+ * Pure check of an RPC-reported genesis hash.
+ * - Mainnet-beta genesis → always blocked.
+ * - Remote (non-loopback) endpoints must report the devnet or testnet genesis hash.
+ * - Loopback endpoints (solana-test-validator) have a random genesis and are accepted
+ *   as `localnet` as long as they are not mainnet.
+ */
+export declare function assertSandboxGenesisHash(genesisHash: unknown, rpcEndpoint?: string): GenesisCluster;
+/**
+ * Runtime defense-in-depth: validates the endpoint URL, then asks the node for its genesis hash
+ * and refuses anything that is not devnet/testnet (or a loopback local validator).
+ * Call this once before signing/sending any transaction.
+ */
+export declare function verifyDevnetConnection(connection: {
+    rpcEndpoint: string;
+    getGenesisHash: () => Promise<string>;
+}): Promise<GenesisCluster>;
+/**
  * Validates and constructs a Solana PublicKey from an untrusted string.
  */
 export declare function validatePublicKey(value: unknown, fieldName?: string): PublicKey;

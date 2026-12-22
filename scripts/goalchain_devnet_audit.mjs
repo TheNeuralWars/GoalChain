@@ -398,6 +398,7 @@ export function checkPolicyLanguageTargets(rootDir, customFiles = null) {
     'goalchain-sdk/src/goalchain_program_environment.ts',
     'goalchain_api/src/security.ts',
     'docs/architecture/INNOVATION_PROPOSALS_20261221.md',
+    'docs/architecture/PEER_REVIEW_20261221.md',
   ];
 
   const findings = [];
