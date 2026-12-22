@@ -86,3 +86,11 @@ All verification commands and offline test suites passed 100% on `2026-12-22`:
 | Bilingual Parity Unit Tests | `python3 -m unittest discover -s scripts/editorial_suite/tests -v` | **PASS** — **12 / 12 tests** OK |
 | Studio Pulse Gate Unit Tests | `python3 -m unittest discover -s goalworld_site/tools/tests -p 'test_studio_pulse_gate.py' -v` | **PASS** — **14 / 14 tests** OK |
 | **New Tests Total** | `test_bilingual_parity.py` + `test_studio_pulse_gate.py` | **26 / 26 tests** OK |
+
+---
+
+## 4. Cross-Account Peer-Review Hardening (`2026-12-22`)
+- **Bilingual Parity (`bilingual_parity.py`):** Strip zero-width/soft-hyphen chars (`\u200b-\u200f\u2060\ufeff\u00ad`) before `unicodedata.normalize('NFC', ...)` so NFD and zero-width bypasses (`her\u200bmana`, `Co\u0301digo`, `Co\u200b\u0301digo`) cannot evade Canon v7.1 or glossary rules.
+- **Studio Pulse Gate (`studio_pulse_gate.py`):** Refuse symlinks via `is_symlink()` + `os.O_NOFOLLOW` on `--feed` and `--dist` (including `dist/` HTML files), reject padded/non-canonical `domain` values (`' Literary '`, `'SANDBOX'`), and enforce strict ASCII ISO-8601 `YYYY-MM-DD` real calendar dates.
+- **Verification:** Added 3 regression tests (`test_bilingual_parity.py`: 13/13 OK; `test_studio_pulse_gate.py`: 16/16 OK; total 29/29 OK); `python3 goalworld_site/tools/studio_pulse_gate.py --strict` PASS (0 errors, 0 warnings).
+- **Verdict:** `REVIEW: approved`

@@ -288,6 +288,29 @@ class BilingualParityTests(unittest.TestCase):
             report = bp.compare_editions(es_dir, en_dir, glossary_path=GLOSSARY_PATH)
             self.assertEqual(report["status"], "PASS")
 
+    def test_unicode_nfd_and_zero_width_soft_hyphen_bypasses_blocked(self):
+        # Decomposed NFD valid Spanish ('Co\u0301digo') still matches locked Canon v7.1 glossary
+        with tempfile.TemporaryDirectory() as td:
+            nfd_es = CLEAN_ES_CHAPTER.replace("Código", "Co\u0301digo")
+            en_f, es_f = self._write_pair(td, CLEAN_EN_CHAPTER, nfd_es)
+            clean_rep = bp.audit_bilingual_parity(en_f, es_f, glossary_path=GLOSSARY_PATH, strict=True)
+            self.assertEqual(clean_rep["status"], "PASS", f"NFD valid ES failed: {clean_rep['findings']}")
+
+        # Adversarial NFD + zero-width / soft-hyphen bypasses must NOT evade canon/glossary/brand rules
+        bypasses = [
+            ("Kora Vega, her\u200bmana de Mileo.", "kora-hermana-drift"),
+            ("Kora Vega, her\u00admana menor.", "kora-hermana-drift"),
+            ("Co\u200b\u0301digo Ro\u200bto en 12 capi\u0301tulos.", "glossary-forbidden-title_fractured_code"),
+            ("Go\u2060al\ufeffChain en So\u200flana.", "brand-goalchain-leak"),
+        ]
+        for snippet, expected_code in bypasses:
+            with self.subTest(snippet=snippet):
+                with tempfile.TemporaryDirectory() as td:
+                    en_f, es_f = self._write_pair(td, CLEAN_EN_CHAPTER, CLEAN_ES_CHAPTER + "\n" + snippet + "\n")
+                    rep = bp.audit_bilingual_parity(en_f, es_f, glossary_path=GLOSSARY_PATH)
+                    self.assertEqual(rep["status"], "FAIL")
+                    self.assertIn(expected_code, {f["code"] for f in rep["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

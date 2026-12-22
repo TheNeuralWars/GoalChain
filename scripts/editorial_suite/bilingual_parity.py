@@ -105,12 +105,20 @@ class ChapterStats:
         return dataclasses.asdict(self)
 
 
-def normalize_for_scan(text: str) -> str:
-    """Normalize text for drift detection (strip invisible chars, fold Unicode dashes, keep accents)."""
+def _normalize_unicode_base(text: str) -> str:
+    """Strip zero-width/soft-hyphen/invisible chars and NFC-compose while preserving dashes."""
     if not text:
         return text
-    out = unicodedata.normalize("NFC", text)
-    out = INVISIBLE_CHARS_RE.sub("", out)
+    out = INVISIBLE_CHARS_RE.sub("", text)
+    out = unicodedata.normalize("NFC", out)
+    return INVISIBLE_CHARS_RE.sub("", out)
+
+
+def normalize_for_scan(text: str) -> str:
+    """Normalize text for Canon v7.1 & glossary scans (strip zero-width/soft-hyphen chars, NFC-compose, fold dashes)."""
+    if not text:
+        return text
+    out = _normalize_unicode_base(text)
     out = UNICODE_DASHES_RE.sub("-", out)
     return out
 
@@ -122,7 +130,8 @@ def _snippet(text: str, start: int, end: int, radius: int = 44) -> str:
 
 
 def _word_count(text: str) -> int:
-    return len(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", text, re.UNICODE))
+    clean = _normalize_unicode_base(text)
+    return len(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", clean, re.UNICODE))
 
 
 def _extract_paragraphs(text: str) -> list[str]:
@@ -377,7 +386,7 @@ def _check_glossary_compliance(
 
         # 1. Always reject forbidden Spanish drift terms in ES regardless of EN presence
         for bad in forbidden_es:
-            bad_rx = _term_pattern(bad, case_sensitive=False)
+            bad_rx = _term_pattern(normalize_for_scan(bad), case_sensitive=False)
             m_bad = bad_rx.search(es_norm)
             if m_bad:
                 findings.append(
@@ -398,10 +407,12 @@ def _check_glossary_compliance(
         en_present = False
         ctx_pat = entry.get("en_context_pattern")
         if ctx_pat:
-            en_present = bool(re.search(str(ctx_pat), en_norm, 0 if case_sensitive else re.IGNORECASE))
+            en_present = bool(
+                re.search(unicodedata.normalize("NFC", str(ctx_pat)), en_norm, 0 if case_sensitive else re.IGNORECASE)
+            )
         else:
             for alias in en_aliases:
-                if _term_pattern(alias, case_sensitive=case_sensitive).search(en_norm):
+                if _term_pattern(normalize_for_scan(alias), case_sensitive=case_sensitive).search(en_norm):
                     en_present = True
                     break
 
@@ -409,7 +420,9 @@ def _check_glossary_compliance(
             continue
 
         checked += 1
-        es_found = any(_term_pattern(alias, case_sensitive=False).search(es_norm) for alias in es_aliases)
+        es_found = any(
+            _term_pattern(normalize_for_scan(alias), case_sensitive=False).search(es_norm) for alias in es_aliases
+        )
         if es_found:
             matched += 1
         else:
@@ -440,7 +453,7 @@ def _check_forbidden_es_rules(
     for rule in glossary.get("forbidden_es_rules", []):
         rid = str(rule["id"])
         cat = str(rule.get("category", "canon_drift"))
-        pat = str(rule["pattern"])
+        pat = unicodedata.normalize("NFC", str(rule["pattern"]))
         reason = str(rule["reason"])
         rx = re.compile(pat, re.IGNORECASE)
         for m in rx.finditer(es_norm):
@@ -615,9 +628,9 @@ def audit_bilingual_parity(
 
         try:
             with open(en_file, "r", encoding="utf-8") as fh:
-                en_text = fh.read()
+                en_text = _normalize_unicode_base(fh.read())
             with open(es_file, "r", encoding="utf-8") as fh:
-                es_text = fh.read()
+                es_text = _normalize_unicode_base(fh.read())
         except (OSError, UnicodeDecodeError) as exc:
             raise ParityInputError(f"failed to read chapter pair ({en_file}, {es_file}): {exc}") from exc
 

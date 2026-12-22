@@ -265,6 +265,57 @@ class StudioPulseGateTests(unittest.TestCase):
             self.assertIn("dist-sandbox-leak", codes)
             self.assertIn("dist-sandbox-title-leak", codes)
 
+    def test_gate_refuses_symlink_feed_and_dist_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            feed_link = os.path.join(td, "feed-link.json")
+            os.symlink(FEED_PATH, feed_link)
+            with self.assertRaises(spg.PulseInputError):
+                spg.audit_studio_pulse(feed_link, canon_path=CANON_PATH, dist_dir=None, strict=True)
+            proc_feed = subprocess.run(
+                [sys.executable, GATE_CLI, "--feed", feed_link, "--no-dist", "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_feed.returncode, 2)
+            self.assertIn("symlink", proc_feed.stdout.lower())
+
+            real_dist = os.path.join(td, "real_dist")
+            os.makedirs(real_dist)
+            dist_link = os.path.join(td, "dist-link")
+            os.symlink(real_dist, dist_link)
+            for candidate in (dist_link, dist_link + os.sep):
+                with self.assertRaises(spg.PulseInputError):
+                    spg.audit_studio_pulse(FEED_PATH, canon_path=CANON_PATH, dist_dir=candidate, strict=True)
+            proc_dist = subprocess.run(
+                [sys.executable, GATE_CLI, "--dist", dist_link, "--json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_dist.returncode, 2)
+            self.assertIn("symlink", proc_dist.stdout.lower())
+
+    def test_gate_rejects_padded_non_canonical_domains_and_invalid_calendar_dates(self):
+        for bad_domain in (" Literary ", "SANDBOX", "Cinema"):
+            with self.subTest(bad_domain=bad_domain):
+                feed = copy.deepcopy(self._load_real_feed())
+                feed["items"][0]["domain"] = bad_domain
+                rep = self._run_gate_on_dict(feed)
+                self.assertEqual(rep["status"], "FAIL")
+                self.assertIn("schema-domain-invalid", {f["code"] for f in rep["findings"]})
+
+        for bad_date in ("2027-02-30", "2027-02-29", "2027-13-01", "2027-2-8", "2027-02-08\n"):
+            with self.subTest(bad_date=bad_date):
+                feed = copy.deepcopy(self._load_real_feed())
+                feed["updated"] = bad_date
+                feed["items"][0]["updated"] = bad_date
+                rep = self._run_gate_on_dict(feed)
+                self.assertEqual(rep["status"], "FAIL")
+                codes = {f["code"] for f in rep["findings"]}
+                self.assertIn("schema-updated-invalid", codes)
+                self.assertIn("schema-item-updated-invalid", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

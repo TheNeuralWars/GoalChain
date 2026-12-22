@@ -24,11 +24,14 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime
+import errno
 import json
 import os
 import re
+import stat
 import sys
 import unicodedata
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -54,8 +57,8 @@ DOMAIN_ALLOWED_KINDS: dict[str, frozenset[str]] = {
     "sandbox": frozenset({"product", "ops", "hackathon"}),
 }
 
-ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-SLUG_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+ISO_DATE_RE = re.compile(r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})\Z", re.ASCII)
+SLUG_ID_RE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z", re.ASCII)
 INVISIBLE_CHARS_RE = re.compile(
     "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
     "\u2060-\u2064\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e007f]"
@@ -120,12 +123,82 @@ def normalize_text(text: str) -> str:
 
 
 def _parse_iso_date(val: Any) -> datetime.date | None:
-    if not isinstance(val, str) or not ISO_DATE_RE.match(val):
+    if not isinstance(val, str):
+        return None
+    m = ISO_DATE_RE.match(val)
+    if not m:
         return None
     try:
-        return datetime.date.fromisoformat(val)
+        parsed = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     except ValueError:
         return None
+    return parsed if parsed.isoformat() == val else None
+
+
+def _is_canonical_domain(val: Any) -> bool:
+    return (
+        isinstance(val, str)
+        and val.isascii()
+        and val == val.strip()
+        and val == val.lower()
+        and val in VALID_DOMAINS
+    )
+
+
+def _strip_trailing_sep(path: str) -> str:
+    stripped = path.rstrip(os.sep)
+    if os.altsep:
+        stripped = stripped.rstrip(os.altsep)
+    return stripped or path
+
+
+def _reject_symlink(path: str, label: str) -> str:
+    clean = _strip_trailing_sep(path)
+    if Path(clean).is_symlink() or os.path.islink(clean):
+        raise PulseInputError(f"refusing symlink path for {label}: {path}")
+    return clean
+
+
+def _read_text_nofollow(path: str, label: str) -> str:
+    clean = _reject_symlink(path, label)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(clean, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise PulseInputError(f"refusing symlink path for {label}: {path}") from exc
+        if exc.errno == errno.ENOENT:
+            raise PulseInputError(f"required {label} not found: {path}") from exc
+        raise PulseInputError(f"failed to open {label} ({path}): {exc}") from exc
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PulseInputError(f"required {label} is not a regular file: {path}")
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = -1
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PulseInputError(f"failed to read {label} ({path}): {exc}") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _check_dist_dir_nofollow(dist_dir: str, label: str = "--dist") -> bool:
+    clean = _reject_symlink(dist_dir, label)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(clean, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise PulseInputError(f"refusing symlink path for {label}: {dist_dir}") from exc
+        if exc.errno == errno.ENOENT:
+            return False
+        if exc.errno == errno.ENOTDIR:
+            raise PulseInputError(f"{label} path is not a directory: {dist_dir}") from exc
+        raise PulseInputError(f"failed to open {label} ({dist_dir}): {exc}") from exc
+    os.close(fd)
+    return True
 
 
 def _snippet(text: str, start: int, end: int, radius: int = 44) -> str:
@@ -135,12 +208,10 @@ def _snippet(text: str, start: int, end: int, radius: int = 44) -> str:
 
 
 def _load_json(path: str, label: str) -> Any:
-    if not os.path.isfile(path):
-        raise PulseInputError(f"required {label} not found: {path}")
+    raw = _read_text_nofollow(path, label)
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
         raise PulseInputError(f"failed to load {label} ({path}): {exc}") from exc
 
 
@@ -219,21 +290,21 @@ def _audit_dist_boards(
     checked_pages: list[str] = []
     boards_checked = 0
 
-    if not os.path.isdir(dist_dir):
+    if not _check_dist_dir_nofollow(dist_dir, "--dist"):
         return {"dist_checked": False, "pages_checked": [], "boards_checked": 0}, findings
 
     target_pages = ("index.html", "live.html", "book.html", "universe.html", "cinema.html", "press.html")
     for fname in target_pages:
         fpath = os.path.join(dist_dir, fname)
-        if not os.path.isfile(fpath):
+        _reject_symlink(fpath, f"--dist/{fname}")
+        if not os.path.exists(fpath):
             continue
         checked_pages.append(fname)
-        with open(fpath, "r", encoding="utf-8") as fh:
-            html_text = fh.read()
+        html_text = _read_text_nofollow(fpath, f"--dist/{fname}")
         for m in LIVE_BOARD_BLOCK_RE.finditer(html_text):
             boards_checked += 1
             attrs, inner = m.group(1), m.group(2)
-            if re.search(r'data-domain\s*=\s*"sandbox"', inner, re.IGNORECASE):
+            if re.search(r'data-domain\s*=\s*["\']\s*sandbox\s*["\']', inner, re.IGNORECASE):
                 findings.append(
                     Finding(
                         severity="error",
@@ -279,8 +350,9 @@ def audit_studio_pulse(
     require_dist: bool = False,
     strict: bool = False,
 ) -> dict[str, Any]:
-    feed = _load_json(feed_path, "live-feed.json")
-    canon = _load_json(canon_path, "canon_facts.json")
+    feed = _load_json(feed_path, "--feed (live-feed.json)")
+    canon = _load_json(canon_path, "--canon (canon_facts.json)")
+    dist_exists = _check_dist_dir_nofollow(dist_dir, "--dist") if dist_dir else False
 
     findings: list[Finding] = []
     if not isinstance(feed, Mapping):
@@ -304,6 +376,18 @@ def audit_studio_pulse(
                 f"Top-level 'updated' must be a valid YYYY-MM-DD date (got {feed.get('updated')!r}).",
             )
         )
+
+    top_domains = feed.get("domains")
+    if top_domains is not None:
+        if not isinstance(top_domains, list) or not all(_is_canonical_domain(d) for d in top_domains):
+            findings.append(
+                Finding(
+                    "error",
+                    "schema-domain-invalid",
+                    "<root>",
+                    f"Top-level 'domains' entries must be canonical lowercase values in {sorted(VALID_DOMAINS)} (got {top_domains!r}).",
+                )
+            )
 
     items = feed.get("items")
     if not isinstance(items, list) or not items:
@@ -349,13 +433,16 @@ def audit_studio_pulse(
             blurb = ""
 
         domain = raw_item.get("domain")
-        if not isinstance(domain, str) or domain not in VALID_DOMAINS:
+        if not _is_canonical_domain(domain):
             findings.append(
                 Finding(
                     "error",
                     "schema-domain-invalid",
                     label,
-                    f"Item 'domain' must be one of {sorted(VALID_DOMAINS)} (got {domain!r}).",
+                    (
+                        f"Item 'domain' must be a canonical lowercase value in {sorted(VALID_DOMAINS)} "
+                        f"with no padding/casing drift (got {domain!r})."
+                    ),
                 )
             )
             domain = ""
@@ -410,6 +497,18 @@ def audit_studio_pulse(
             findings.append(
                 Finding("error", "schema-provisional-invalid", label, "Item 'provisional' must be a boolean.")
             )
+
+        deadline = raw_item.get("deadline")
+        if deadline is not None:
+            if not isinstance(deadline, str) or _parse_iso_date(deadline[:10]) is None:
+                findings.append(
+                    Finding(
+                        "error",
+                        "schema-deadline-invalid",
+                        label,
+                        f"Item 'deadline' must be null or start with a valid ISO-8601 YYYY-MM-DD date (got {deadline!r}).",
+                    )
+                )
 
         item_date = _parse_iso_date(raw_item.get("updated"))
         if item_date is None:
@@ -513,7 +612,7 @@ def audit_studio_pulse(
 
     dist_metrics: dict[str, Any] = {"dist_checked": False, "pages_checked": [], "boards_checked": 0}
     if dist_dir:
-        if os.path.isdir(dist_dir):
+        if dist_exists:
             dist_metrics, dist_findings = _audit_dist_boards(dist_dir, sandbox_ids, sandbox_titles)
             findings.extend(dist_findings)
         elif require_dist:
