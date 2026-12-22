@@ -333,8 +333,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalworld-site-20261222",
         "merge_order": 1,
         "domain": "literary",
-        "verified_head_sha": "352d03ea",
-        "label": "GoalWorld Site, Living Canon v7.1, Hardened Bilingual EN/ES Canon Glossary & Universe Timeline, Hardened Reader & Press FAQ + FAQPage JSON-LD, Hardened Press-Pack EN/ES JSON Exports & Print-Ready Dossier CSS, Hardened 2027 Launch Roadmap & book-quotes.js XSS/Proto-Pollution Guards, Hardened Interactive EN/ES Canon Explorer, Bilingual SEO & Press-Kit/Kit 10366763 Parity",
+        "verified_head_sha": "dcea8ffc",
+        "label": "GoalWorld Site, Living Canon v7.1, Bilingual EN/ES 15-Chapter + Epilogue Companion Index, Hardened Bilingual EN/ES Canon Glossary & Universe Timeline, Hardened Reader & Press FAQ + FAQPage JSON-LD, Hardened Press-Pack EN/ES JSON Exports & Print-Ready Dossier CSS, Hardened 2027 Launch Roadmap & book-quotes.js XSS/Proto-Pollution Guards, Hardened Interactive EN/ES Canon Explorer, Bilingual SEO & Press-Kit/Kit 10366763 Parity",
         "checks": (
             _check_spec(
                 "site-build",
@@ -374,7 +374,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-site-unit",
-                "Run GoalWorld Site, Hardened Bilingual EN/ES Canon Glossary & Universe Timeline, Hardened Reader & Press FAQ + FAQPage JSON-LD, Hardened Press-Pack JSON & Print-Dossier CSS, Hardened 2027 Roadmap & Quote Deep-Links, Hardened Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (262 tests)",
+                "Run GoalWorld Site, Bilingual EN/ES 15-Chapter + Epilogue Companion Index, Hardened Bilingual EN/ES Canon Glossary & Universe Timeline, Hardened Reader & Press FAQ + FAQPage JSON-LD, Hardened Press-Pack JSON & Print-Dossier CSS, Hardened 2027 Roadmap & Quote Deep-Links, Hardened Interactive Canon Explorer, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (268 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -390,7 +390,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-editorial-parity",
-                "Run Bilingual Editorial Parity unit tests (13 tests)",
+                "Run Bilingual Editorial Parity unit tests (14 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -411,12 +411,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "4308167e",
-        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Hardened Trailer-Pack Cut Readiness Matrix (7 Gates), Hardened Caption-Sync Bilingual EN/ES SRT/VTT CLI, Hardened Audio-Spec Loudness/Voice-Authenticity CLI & Hardened Storyboard-Pack Director Beat-Sheet CLI",
+        "verified_head_sha": "1ee5f7bb",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack, Festival-Bundle (8 Gates), Hardened Trailer-Pack Cut Readiness Matrix (7 Gates), Hardened Caption-Sync Bilingual EN/ES SRT/VTT CLI, Hardened Audio-Spec Loudness/Voice-Authenticity CLI, Hardened Storyboard-Pack Director Beat-Sheet CLI & Color-LUTs Rec.709/HDR Spec Validator CLI",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline, Festival-Bundle, Hardened Trailer-Pack, Caption-Sync, Hardened Audio-Spec & Hardened Storyboard-Pack unit tests (194 tests)",
+                "Run Neural Wars Film Pipeline, Festival-Bundle, Hardened Trailer-Pack, Caption-Sync, Hardened Audio-Spec, Hardened Storyboard-Pack & Color-LUTs Spec unit tests (201 tests)",
                 "unit_tests",
                 (
                     "python3",
