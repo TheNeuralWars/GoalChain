@@ -666,5 +666,80 @@ class TestUniverseCanonExplorer(unittest.TestCase):
         self.assertIn("EXPLORER_RUNTIME_OK", res.stdout)
 
 
+    def test_peer_review_hardening_en_es_search_controls_and_aria(self):
+        """Peer-review regression: EN/ES search controls, ARIA attributes, and zero unsafe DOM sinks."""
+        for label, html_path in (
+            ("EN", os.path.join(DIST_DIR, "universe.html")),
+            ("ES", os.path.join(DIST_DIR, "es", "universe.html")),
+        ):
+            with open(html_path, encoding="utf-8") as fh:
+                html = fh.read()
+            self.assertIn('data-msg-search-prefix="', html, f"{label} missing data-msg-search-prefix")
+            self.assertIn("data-explorer-search", html, f"{label} missing data-explorer-search input")
+            self.assertIn('aria-live="polite"', html, f"{label} missing aria-live polite status region")
+
+        with open(os.path.join(SRC_DIR, "assets", "js", "canon-explorer.js"), encoding="utf-8") as fh:
+            js_text = fh.read()
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+            self.assertNotIn(sink, js_text, f"Unsafe DOM/JS sink {sink!r} found in canon-explorer.js")
+        self.assertIn("DANGEROUS_KEYS", js_text)
+        self.assertIn("foldDiacritics", js_text)
+
+    def test_peer_review_hardening_build_policy_folding_and_parity(self):
+        """Peer-review regression: build.mjs NFKC/ZWSP/NFD policy folding, entity parity & expanded guards."""
+        with open(os.path.join(SITE_DIR, "build.mjs"), encoding="utf-8") as fh:
+            build_js = fh.read()
+        for marker in (
+            "foldPolicyText",
+            "Canon Explorer entity parity drift",
+            "assets/js/canon-explorer.js",
+            "Bookshop.org",
+            r"Casa\s+del\s+Libro",
+            "AI voice / TTS",
+        ):
+            self.assertIn(marker, build_js, f"build.mjs missing peer-review guard: {marker}")
+
+    def test_peer_review_hardening_js_security_and_diacritic_search(self):
+        """Peer-review regression: prototype-pollution resistance, URL bounds & NFD diacritic search."""
+        js_path = os.path.join(SRC_DIR, "assets", "js", "canon-explorer.js")
+        script = f"""
+        const assert = require("node:assert/strict");
+        const explorer = require({js_path!r});
+
+        // 1. Prototype-pollution & hostile URL state resistance
+        const hostileUrl = explorer.parseUrlFilterState(
+          "?explorer-faction=__proto__&explorer-role=constructor&explorer-q=" + "a".repeat(300) + "&explorer-entity=../../etc/passwd",
+          "#explorer-faction=prototype&explorer-role=toString",
+          ["all", "fractured", "neurosys", "outer-perimeter"],
+          ["all", "character", "antagonist", "faction"],
+          Object.assign(Object.create(null), {{ "mileo-chen": true, "kora-vega": true }})
+        );
+        assert.equal(hostileUrl.faction, "all");
+        assert.equal(hostileUrl.role, "all");
+        assert.equal(hostileUrl.entity, "");
+        assert.ok(hostileUrl.query.length <= 120, "query must be bounded");
+        assert.equal(({{}}).polluted, undefined);
+
+        // 2. Diacritic folding works for Spanish/English search terms
+        assert.equal(explorer.foldDiacritics("Búsqueda Míleo Facción"), "busqueda mileo faccion");
+        assert.equal(explorer.sanitizeSearchQuery("  <b>Kora\u200B Vega</b>  ").includes("\u200B"), false);
+
+        // 3. Valid entity allowlist passes, unknown slugs rejected
+        const validUrl = explorer.parseUrlFilterState(
+          "?explorer-faction=fractured&explorer-entity=kora-vega",
+          "",
+          ["all", "fractured", "neurosys", "outer-perimeter"],
+          ["all", "character", "antagonist", "faction"],
+          Object.assign(Object.create(null), {{ "mileo-chen": true, "kora-vega": true }})
+        );
+        assert.equal(validUrl.faction, "fractured");
+        assert.equal(validUrl.entity, "kora-vega");
+        console.log("PEER_REVIEW_JS_HARDENING_OK");
+        """
+        res = subprocess.run(["node", "-e", script], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(0, res.returncode, f"Peer-review JS test failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("PEER_REVIEW_JS_HARDENING_OK", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

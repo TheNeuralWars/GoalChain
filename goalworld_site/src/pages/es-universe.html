@@ -95,28 +95,29 @@
     data-msg-zero="Ningún perfil verificado del Canon v7.1 coincide con esta combinación ({total} disponibles en total)."
     data-msg-faction-prefix="Facción"
     data-msg-role-prefix="Rol"
+    data-msg-search-prefix="Búsqueda"
   >
     <div class="wrap">
       <p class="kicker">Explorador interactivo de personajes y facciones &middot; Canon v7.1</p>
       <h2 id="canon-explorer-heading">Rostros, facciones y frecuencias enfrentadas en 2148.</h2>
       <p class="lead">
-        Filtra personajes, fuerzas del sistema y c&eacute;lulas de la resistencia verificadas del Canon v7.1 por facci&oacute;n o rol. Cada ficha obedece los invariantes cerrados de <em>C&oacute;digo Fracturado</em> (<strong>15 cap&iacute;tulos + ep&iacute;logo</strong>), 100 % sin spoilers del desenlace.
+        Filtra personajes, fuerzas del sistema y c&eacute;lulas de la resistencia verificadas del Canon v7.1 por facci&oacute;n, rol o palabra clave. Cada ficha obedece los invariantes cerrados de <em>C&oacute;digo Fracturado</em> (<strong>15 cap&iacute;tulos + ep&iacute;logo</strong>), 100 % sin spoilers del desenlace.
       </p>
 
-      <div class="canon-explorer-controls" aria-label="Filtros del explorador de personajes y facciones">
+      <div class="canon-explorer-controls" role="search" aria-label="Búsqueda y filtros del explorador de personajes y facciones">
         <div class="explorer-filter-row">
           <span class="explorer-filter-label" id="explorer-faction-label">Facci&oacute;n</span>
           <div class="explorer-filter-group" role="group" aria-labelledby="explorer-faction-label" data-explorer-filter-group="faction">
-            <button type="button" class="explorer-filter-btn is-active" data-filter-group="faction" data-filter-key="all" data-filter-label="Todas las facciones" aria-pressed="true">
+            <button type="button" class="explorer-filter-btn is-active" data-filter-group="faction" data-filter-key="all" data-filter-label="Todas las facciones" aria-pressed="true" aria-controls="canon-explorer-grid">
               Todos <span class="explorer-chip-count" aria-hidden="true">10</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="fractured" data-filter-label="Los Fracturados · 528 Hz" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="fractured" data-filter-label="Los Fracturados · 528 Hz" aria-pressed="false" aria-controls="canon-explorer-grid">
               Los Fracturados &middot; 528 Hz <span class="explorer-chip-count" aria-hidden="true">5</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="neurosys" data-filter-label="NeuroSys y El Arquitecto · 432 Hz" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="neurosys" data-filter-label="NeuroSys y El Arquitecto · 432 Hz" aria-pressed="false" aria-controls="canon-explorer-grid">
               NeuroSys y El Arquitecto &middot; 432 Hz <span class="explorer-chip-count" aria-hidden="true">3</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="outer-perimeter" data-filter-label="Perímetro Exterior y Red Yggdrasil" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="outer-perimeter" data-filter-label="Perímetro Exterior y Red Yggdrasil" aria-pressed="false" aria-controls="canon-explorer-grid">
               Per&iacute;metro Exterior y Yggdrasil <span class="explorer-chip-count" aria-hidden="true">2</span>
             </button>
           </div>
@@ -125,33 +126,58 @@
         <div class="explorer-filter-row">
           <span class="explorer-filter-label" id="explorer-role-label">Rol</span>
           <div class="explorer-filter-group" role="group" aria-labelledby="explorer-role-label" data-explorer-filter-group="role">
-            <button type="button" class="explorer-filter-btn is-active" data-filter-group="role" data-filter-key="all" data-filter-label="Todos los roles" aria-pressed="true">
+            <button type="button" class="explorer-filter-btn is-active" data-filter-group="role" data-filter-key="all" data-filter-label="Todos los roles" aria-pressed="true" aria-controls="canon-explorer-grid">
               Todos los roles <span class="explorer-chip-count" aria-hidden="true">10</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="character" data-filter-label="Personajes" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="character" data-filter-label="Personajes" aria-pressed="false" aria-controls="canon-explorer-grid">
               Personajes <span class="explorer-chip-count" aria-hidden="true">6</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="antagonist" data-filter-label="Antagonista del sistema" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="antagonist" data-filter-label="Antagonista del sistema" aria-pressed="false" aria-controls="canon-explorer-grid">
               Antagonista <span class="explorer-chip-count" aria-hidden="true">1</span>
             </button>
-            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="faction" data-filter-label="Facciones y fuerzas" aria-pressed="false">
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="faction" data-filter-label="Facciones y fuerzas" aria-pressed="false" aria-controls="canon-explorer-grid">
               Facciones y fuerzas <span class="explorer-chip-count" aria-hidden="true">3</span>
             </button>
           </div>
         </div>
 
+        <div class="explorer-filter-row explorer-search-row">
+          <label class="explorer-filter-label" for="canon-explorer-search">Buscar</label>
+          <div class="explorer-search-wrap">
+            <input
+              id="canon-explorer-search"
+              class="explorer-search-input"
+              type="search"
+              data-explorer-search
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="120"
+              aria-controls="canon-explorer-grid"
+              placeholder="Buscar Mileo, Kora Vega, 528 Hz, Pabellón 9, Protocolo 23-R…"
+            />
+            <button
+              type="button"
+              class="explorer-search-clear"
+              data-explorer-search-clear
+              aria-label="Borrar búsqueda de perfiles"
+              aria-controls="canon-explorer-grid"
+              hidden
+            >&times;</button>
+          </div>
+        </div>
+
         <div class="explorer-status-row">
-          <p class="explorer-status" role="status" aria-live="polite" data-explorer-status>
+          <p class="explorer-status" role="status" aria-live="polite" aria-atomic="true" data-explorer-status>
             Mostrando 10 de 10 perfiles verificados del Canon v7.1.
           </p>
-          <button type="button" class="chip" data-explorer-reset data-reset-inline="true" hidden>Restablecer filtros</button>
+          <button type="button" class="chip" data-explorer-reset data-reset-inline="true" aria-controls="canon-explorer-grid" hidden>Restablecer filtros</button>
         </div>
         <p class="explorer-kb-hint">
-          Navegaci&oacute;n por teclado: entra a un grupo con Tab, despl&aacute;zate con las flechas, Inicio o Fin, y pulsa Enter o Espacio para aplicar. Todas las fichas permanecen legibles sin JavaScript.
+          Navegaci&oacute;n por teclado: entra a un grupo con Tab, despl&aacute;zate con las flechas, Inicio o Fin, pulsa Enter o Espacio para aplicar, o Escape para limpiar la b&uacute;squeda. Todas las fichas permanecen legibles sin JavaScript.
         </p>
       </div>
 
-      <div class="explorer-grid" data-explorer-grid>
+      <div class="explorer-grid" id="canon-explorer-grid" data-explorer-grid>
         <article class="explorer-card" data-canon-card data-canon-entity="mileo-chen" data-faction="fractured" data-role="character">
           <div class="explorer-card-head">
             <figure class="explorer-thumb">
@@ -400,8 +426,8 @@
 
       <div class="explorer-empty card" data-explorer-empty hidden>
         <h3>Ning&uacute;n perfil verificado del Canon v7.1 coincide con esta combinaci&oacute;n.</h3>
-        <p class="muted">Restablece ambos filtros para recorrer los diez personajes, fuerzas del sistema y facciones.</p>
-        <button type="button" class="btn btn-secondary" data-explorer-reset>Mostrar todos los perfiles</button>
+        <p class="muted">Restablece los filtros y la b&uacute;squeda para recorrer los diez personajes, fuerzas del sistema y facciones.</p>
+        <button type="button" class="btn btn-secondary" data-explorer-reset aria-controls="canon-explorer-grid">Mostrar todos los perfiles</button>
       </div>
     </div>
   </section>
@@ -563,7 +589,7 @@
         ~74.000 palabras) transcurre a lo largo de veinte d&iacute;as en Neo-Citania (2148) m&aacute;s un ep&iacute;logo el D&iacute;a 23. Usa este mapa sin spoilers antes o durante el Cap&iacute;tulo 1.
       </p>
 
-      <div class="reading-guide-orientation" aria-label="Orientación rápida de lectura">
+      <div class="reading-guide-orientation" role="group" aria-label="Orientación rápida de lectura">
         <div class="reading-guide-tip">
           <span class="eyebrow">Paso 1 &middot; Lectura abierta</span>
           <strong>Empieza gratis por el Cap&iacute;tulo 1</strong>

@@ -635,6 +635,9 @@ function build() {
       ) {
         throw new Error(`es/universe.html missing bidirectional hreflang links (en/es/x-default)`);
       }
+      if (!/data-canon-explorer="v7\.1"/.test(html) || !/\/assets\/js\/canon-explorer\.js/.test(html)) {
+        throw new Error(`es/universe.html missing Canon v7.1 Explorer markup or script`);
+      }
     }
     if (f === "universe.html") {
       if (!/<html\s+lang="en"/.test(html)) throw new Error(`universe.html missing <html lang="en">`);
@@ -653,6 +656,9 @@ function build() {
         !/rel="alternate"\s+hreflang="x-default"\s+href="https:\/\/goalworld\.fun\/universe\.html"/.test(html)
       ) {
         throw new Error(`universe.html missing bidirectional hreflang links (en/es/x-default)`);
+      }
+      if (!/data-canon-explorer="v7\.1"/.test(html) || !/\/assets\/js\/canon-explorer\.js/.test(html)) {
+        throw new Error(`universe.html missing Canon v7.1 Explorer markup or script`);
       }
     }
     if (f === "index.html") {
@@ -674,7 +680,26 @@ function build() {
     }
   }
 
+  // EN/ES Canon Explorer entity parity check between dist/universe.html and dist/es/universe.html
+  if (existsSync(join(DIST, "universe.html")) && existsSync(join(DIST, "es/universe.html"))) {
+    const extractEntities = (filePath) =>
+      [...readFileSync(filePath, "utf8").matchAll(/data-canon-entity="([^"]+)"/g)].map((m) => m[1]).sort();
+    const enEntities = extractEntities(join(DIST, "universe.html"));
+    const esEntities = extractEntities(join(DIST, "es/universe.html"));
+    if (!enEntities.length || JSON.stringify(enEntities) !== JSON.stringify(esEntities)) {
+      throw new Error(
+        `Canon Explorer entity parity drift: EN=${JSON.stringify(enEntities)} vs ES=${JSON.stringify(esEntities)}`
+      );
+    }
+  }
+
   // banned-claims contract: fail build if output contains unverified/banned claims
+  const foldPolicyText = (raw) =>
+    String(raw)
+      .normalize("NFKC")
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u00AD\uFEFF]/g, "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
   const BANNED_ALLOWLIST = [/\bno\s+yield\b/gi];
   const BANNED_CLAIMS = [
     { label: "pre-order", re: /\bpre[-\s]?orders?\b/i },
@@ -693,6 +718,10 @@ function build() {
     { label: "Draft2Digital", re: /\bDraft2Digital\b/i },
     { label: "Google Play Books", re: /\bGoogle\s+Play\s+Books\b/i },
     { label: "Smashwords", re: /\bSmashwords\b/i },
+    { label: "Bookshop.org", re: /\bBookshop(?:\.org)?\b/i },
+    { label: "Nook", re: /\bNook\b/i },
+    { label: "Spanish retail store", re: /\b(?:Casa\s+del\s+Libro|Buscalibre|Mercado\s+Libre)\b/i },
+    { label: "AI voice / TTS", re: /\bAI\s+voices?\b|\bvoces?\s+(?:de\s+|con\s+)?IA\b|\bTTS\b/i },
     { label: "exact 2027 launch date", re: /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?2027\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?,?\s+2027\b|\b(?:\d{1,2}\s+de\s+)?(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)(?:\s+de|\s+del)?\s+2027\b|\b2027-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?\b|\b(?:Q|T)[1-4]\s*(?:of\s+|de\s+)?2027\b/i },
     { label: "yield", re: /\byield\b/i },
     { label: "staking", re: /\bstaking\b/i },
@@ -705,7 +734,7 @@ function build() {
     { label: "audited facial likeness", re: /audited\s+facial\s+likeness/i },
     { label: "C2PA-verified", re: /C2PA-verified/i },
     { label: "Kora Chen", re: /\bKora\s+Chen\b/i },
-    { label: "Kora sister/hermana", re: /\bKora(?:\s+Vega)?\b[^.!?\n]{0,100}\b(?:sisters?|siblings?|hermanas?|hermanitas?)\b|\b(?:sisters?|siblings?|hermanas?|hermanitas?)\b[^.!?\n]{0,100}\bKora\b|\bMileo(?:\s+Chen)?['’]s\s+(?:(?:little|younger|older|big|twin)\s+)?(?:sister|sibling)\b|\bhermana(?:\s+(?:menor|mayor|peque[ñn]a|gemela))?\s+de\s+Mileo\b/i },
+    { label: "Kora sister/hermana", re: /\bKora(?:\s+Vega)?\b[^.!?\n]{0,100}\b(?:sisters?|siblings?|hermanas?|hermanos?|hermanitas?|hermanastr[oa]s?)\b|\b(?:sisters?|siblings?|hermanas?|hermanos?|hermanitas?|hermanastr[oa]s?)\b[^.!?\n]{0,100}\bKora\b|\bMileo(?:\s+Chen)?['’]s\s+(?:(?:little|younger|older|big|twin)\s+)?(?:sister|sibling)\b|\bherman[ao](?:\s+(?:menor|mayor|peque[ñn][ao]|gemel[ao]))?\s+de\s+Mileo\b/i },
   ];
   function walkTextFiles(dir, out = []) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -716,13 +745,16 @@ function build() {
     return out;
   }
   const checkedFiles = walkTextFiles(DIST);
+  const canonExplorerDist = join(DIST, "assets/js/canon-explorer.js");
+  if (existsSync(canonExplorerDist)) checkedFiles.push(canonExplorerDist);
   for (const file of checkedFiles) {
     let text = readFileSync(file, "utf8");
     for (const allowRe of BANNED_ALLOWLIST) {
       text = text.replace(allowRe, "");
     }
+    const folded = foldPolicyText(text);
     for (const { label, re } of BANNED_CLAIMS) {
-      const m = text.match(re);
+      const m = text.match(re) || folded.match(re);
       if (m) {
         throw new Error(`banned claim "${label}" (${m[0]}) found in dist/${relative(DIST, file)}`);
       }
@@ -764,8 +796,9 @@ function build() {
     const full = join(DIST, rel);
     if (!existsSync(full)) continue;
     const text = readFileSync(full, "utf8");
+    const folded = foldPolicyText(text);
     for (const { label, re } of BRAND_FORBIDDEN) {
-      const m = text.match(re);
+      const m = text.match(re) || folded.match(re);
       if (m) {
         throw new Error(`brand-separation leak "${label}" (${m[0]}) found in dist/${rel}`);
       }

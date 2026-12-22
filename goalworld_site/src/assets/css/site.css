@@ -3414,6 +3414,68 @@ a.lang-pill:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--ink);
 }
+.explorer-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.explorer-search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 2.75rem 0.55rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.explorer-search-input::placeholder {
+  color: var(--faint);
+}
+.explorer-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.explorer-search-input:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
+.explorer-search-clear {
+  position: absolute;
+  right: 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s var(--ease), background-color 0.16s var(--ease);
+}
+.explorer-search-clear:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
+.explorer-search-clear:focus-visible,
+.canon-explorer-controls .chip:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
 .explorer-status-row {
   display: flex;
   flex-wrap: wrap;
@@ -3732,8 +3794,17 @@ a.lang-pill:hover {
   }
 }
 @media (max-width: 620px) {
-  .explorer-filter-btn {
+  .explorer-filter-btn,
+  .canon-explorer-controls .chip {
     min-height: 44px;
+  }
+  .explorer-search-input {
+    padding-right: 3.1rem;
+  }
+  .explorer-search-clear {
+    min-width: 44px;
+    min-height: 44px;
+    right: 0.1rem;
   }
   .explorer-card-head {
     grid-template-columns: 1fr;
@@ -3754,6 +3825,8 @@ a.lang-pill:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   .explorer-filter-btn,
+  .explorer-search-input,
+  .explorer-search-clear,
   .explorer-card {
     transition: none;
   }
