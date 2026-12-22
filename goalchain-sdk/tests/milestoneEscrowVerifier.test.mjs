@@ -1084,3 +1084,400 @@ test('milestoneEscrowVerifier: validates options mismatches, duplicate/unknown m
   assert.equal(largeReport.totalClaimedLamports, 150_000n);
   assert.match(largeReport.ledgerDigestSha256, /^[0-9a-f]{64}$/);
 });
+
+test('milestoneEscrowVerifier [regression]: blocks spoofed-prototype exotic builtins, Proxy functions, array getters, and non-enumerable properties', () => {
+  // 1. Exotic built-ins with prototypes spoofed to Object.prototype or null
+  const exoticFactories = [
+    () => Object.setPrototypeOf(new Map([['a', 1]]), Object.prototype),
+    () => Object.setPrototypeOf(new Set(['a']), null),
+    () => Object.setPrototypeOf(new Date(1_800_000_000_000), Object.prototype),
+    () => Object.setPrototypeOf(new Uint8Array([1, 2, 3]), Object.prototype),
+    () => Object.setPrototypeOf(new String('devnet'), Object.prototype),
+    () => Object.setPrototypeOf(/devnet/, null),
+  ];
+  for (const makeExotic of exoticFactories) {
+    const ledger = makeValidLedgerInput();
+    ledger.milestones[0].metadata = { exotic: makeExotic() };
+    const report = verifyMilestoneEscrowLedger(ledger);
+    assert.equal(report.ok, false);
+    assert.equal(report.verdict, 'FAIL');
+    assert.equal(hasFinding(report, 'PROTOTYPE_POLLUTION_REJECTED'), true);
+    assert.throws(() => computeMilestoneEscrowDigest(ledger), MilestoneEscrowError);
+  }
+
+  // 2. Proxy-wrapped function must classify as PROXY_OBJECT_REJECTED (not generic INVALID_INPUT)
+  const proxyFnLedger = makeValidLedgerInput();
+  proxyFnLedger.milestones[0].metadata = { cb: new Proxy(() => 'devnet', {}) };
+  const rProxyFn = verifyMilestoneEscrowLedger(proxyFnLedger);
+  assert.equal(rProxyFn.ok, false);
+  assert.equal(hasFinding(rProxyFn, 'PROXY_OBJECT_REJECTED'), true);
+
+  // 3. Array-element TOCTOU getter must be rejected without executing the getter
+  let arrayGetterFired = false;
+  const arrayGetterLedger = makeValidLedgerInput();
+  const baseFirstTransition = arrayGetterLedger.transitions[0];
+  Object.defineProperty(arrayGetterLedger.transitions, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      arrayGetterFired = true;
+      return baseFirstTransition;
+    },
+  });
+  const rArrGetter = verifyMilestoneEscrowLedger(arrayGetterLedger);
+  assert.equal(rArrGetter.ok, false);
+  assert.equal(hasFinding(rArrGetter, 'ACCESSOR_PROPERTY_REJECTED'), true);
+  assert.equal(arrayGetterFired, false, 'Array element getter must never execute');
+
+  // 4. Non-enumerable properties on objects and arrays must be rejected fail-closed
+  const nonEnumObjLedger = makeValidLedgerInput();
+  Object.defineProperty(nonEnumObjLedger.milestones[0].metadata, 'hidden', {
+    value: 'shadow',
+    enumerable: false,
+    configurable: true,
+  });
+  const rNonEnumObj = verifyMilestoneEscrowLedger(nonEnumObjLedger);
+  assert.equal(rNonEnumObj.ok, false);
+  assert.equal(hasFinding(rNonEnumObj, 'INVALID_INPUT'), true);
+
+  const nonEnumArrLedger = makeValidLedgerInput();
+  Object.defineProperty(nonEnumArrLedger.transitions, '0', {
+    value: nonEnumArrLedger.transitions[0],
+    enumerable: false,
+    configurable: true,
+  });
+  const rNonEnumArr = verifyMilestoneEscrowLedger(nonEnumArrLedger);
+  assert.equal(rNonEnumArr.ok, false);
+  assert.equal(hasFinding(rNonEnumArr, 'INVALID_INPUT'), true);
+
+  // 5. Object.prototype property name ("toString") on top-level ledger cannot hit topLevelArrayLimits
+  const protoNameFieldLedger = { ...makeValidLedgerInput(), toString: ['mainnet-beta'] };
+  const rProtoName = verifyMilestoneEscrowLedger(protoNameFieldLedger);
+  assert.equal(rProtoName.ok, false);
+  assert.equal(hasFinding(rProtoName, 'NON_DEVNET_NETWORK'), true);
+  assert.equal(hasFinding(rProtoName, 'INVALID_INPUT'), true);
+});
+
+test('milestoneEscrowVerifier [regression]: blocks Cherokee/squared-Latin/narrow-space/tag homoglyphs, state spoofing, and policy smuggling in unexpected fields', () => {
+  // 1. Expanded Unicode financial policy evasion (Cherokee, negative-squared Latin, narrow space, Unicode Tag, Mongolian FVS, interlinear anchors, compact %/Nx/compound tokens)
+  const evasiveFinancialPayloads = [
+    '\u13AA\u13E2Y season bonus', // Cherokee A, P + Y -> APY
+    '\u13A1\u13A4\u13A5 leaderboard boost', // Cherokee R, O, i -> ROI
+    '\u{1F170}\u{1F17F}\u{1F188} reward tier', // Negative-squared APY
+    '\u{1F181}\u{1F17E}\u{1F178} streak payout', // Negative-squared ROI
+    'p\u2009rofit unlock', // thin space U+2009
+    'y\u{E0020}ield multiplier', // Unicode Tag space U+E0020
+    'pro\u180Bfit share', // Mongolian FVS1 U+180B
+    'to\uFFF9ken sa\uFFFAle pass', // Interlinear annotation anchors
+    'Claim 50%return on match win',
+    'Unlock 10xprofit badge',
+    'megaPassiveIncomeBoost',
+  ];
+  for (const payload of evasiveFinancialPayloads) {
+    const ledger = makeValidLedgerInput();
+    ledger.milestones[0].title = payload;
+    const report = verifyMilestoneEscrowLedger(ledger);
+    assert.equal(report.ok, false, `Expected failure for payload="${payload}"`);
+    assert.equal(
+      hasFinding(report, 'FINANCIAL_LANGUAGE_VIOLATION'),
+      true,
+      `Expected FINANCIAL_LANGUAGE_VIOLATION for "${payload}", got ${JSON.stringify(report.findings.map((f) => f.code))}`,
+    );
+  }
+
+  // 2. Expanded Unicode non-devnet evasion & per-item cluster/network spoofing
+  const evasiveNonDevnetTexts = [
+    '\u13B7\u13AA\u13A5nnet bridge', // Cherokee M, A, i
+    '\u{1F17C}\u{1F170}\u{1F178}\u{1F17D}\u{1F17D}\u{1F174}\u{1F183} deploy', // Negative-squared MAINNET
+    'm\u2009ainnet relay', // thin space U+2009
+    'supermainnetmode', // compact compound token
+  ];
+  for (const payload of evasiveNonDevnetTexts) {
+    const ledger = makeValidLedgerInput();
+    ledger.milestones[0].description = payload;
+    const report = verifyMilestoneEscrowLedger(ledger);
+    assert.equal(report.ok, false);
+    assert.equal(hasFinding(report, 'NON_DEVNET_NETWORK'), true);
+  }
+
+  const perItemBadCluster = makeValidLedgerInput();
+  perItemBadCluster.milestones[0].cluster = 'devn\u0435t'; // Cyrillic small ie
+  perItemBadCluster.transitions[0].network = 'dev\u{E0020}net'; // Unicode Tag
+  const rPerItem = verifyMilestoneEscrowLedger(perItemBadCluster);
+  assert.equal(rPerItem.ok, false);
+  assert.equal(rPerItem.findings.filter((f) => f.code === 'NON_DEVNET_NETWORK').length >= 2, true);
+
+  // 3. Exotic Unicode whitespace rejected in benign text & idempotency keys
+  const exoticSpaceLedger = makeValidLedgerInput();
+  exoticSpaceLedger.milestones[0].title = 'Hat\u00A0Trick\u3000Striker';
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(exoticSpaceLedger), 'INVALID_INPUT'), true);
+
+  // 4. Homoglyph/invisible/policy-smuggled state spoofing
+  for (const badState of ['p\u0435nding', 'ver\u200Bified', 'claimed\u00A0', 'VERIFIED']) {
+    const ledger = makeValidLedgerInput();
+    ledger.transitions[0].toState = badState;
+    assert.equal(hasFinding(verifyMilestoneEscrowLedger(ledger), 'INVALID_STATE'), true);
+  }
+  const policyStateLedger = makeValidLedgerInput();
+  policyStateLedger.transitions[0].toState = 'mainnet';
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(policyStateLedger), 'NON_DEVNET_NETWORK'), true);
+
+  // 5. Policy smuggling inside unexpected properties on ledger, milestone, transition, and options
+  const smuggledLedger = {
+    ...makeValidLedgerInput(),
+    extraEnvelope: { nested: ['switch to mainnet-beta'] },
+  };
+  smuggledLedger.milestones[0] = {
+    ...smuggledLedger.milestones[0],
+    guaranteedProfitField: 'benign',
+  };
+  smuggledLedger.transitions[0] = {
+    ...smuggledLedger.transitions[0],
+    extraNotes: ['earn passive income daily'],
+  };
+  const rSmuggled = verifyMilestoneEscrowLedger(smuggledLedger);
+  assert.equal(rSmuggled.ok, false);
+  assert.equal(hasFinding(rSmuggled, 'NON_DEVNET_NETWORK'), true);
+  assert.equal(hasFinding(rSmuggled, 'FINANCIAL_LANGUAGE_VIOLATION'), true);
+  assert.equal(hasFinding(rSmuggled, 'INVALID_INPUT'), true);
+
+  const rSmuggledOpts = verifyMilestoneEscrowLedger(makeValidLedgerInput(), {
+    unexpectedOpt: 'mainnet-beta settlement',
+  });
+  assert.equal(rSmuggledOpts.ok, false);
+  assert.equal(hasFinding(rSmuggledOpts, 'NON_DEVNET_NETWORK'), true);
+});
+
+test('milestoneEscrowVerifier [regression]: blocks case-normalized idempotency collisions, high-water-mark timestamp rollbacks, and cross-transition mismatches', () => {
+  // 1. Case-insensitive idempotencyKey replay collision
+  const caseDupLedger = makeValidLedgerInput();
+  caseDupLedger.transitions[2].idempotencyKey = 'IDEM-MS01-VERIFY-001';
+  const rCaseDup = verifyMilestoneEscrowLedger(caseDupLedger);
+  assert.equal(rCaseDup.ok, false);
+  assert.equal(rCaseDup.ledgerDigestSha256, null);
+  const dupFinding = rCaseDup.findings.find((f) => f.code === 'DUPLICATE_IDEMPOTENCY_KEY');
+  assert.ok(dupFinding, 'Expected DUPLICATE_IDEMPOTENCY_KEY finding');
+  assert.equal(dupFinding.transitionIndex, 2);
+  assert.equal(dupFinding.details?.firstTransitionIndex, 0);
+  assert.equal(dupFinding.details?.firstIdempotencyKey, 'idem-ms01-verify-001');
+  assert.equal(dupFinding.details?.idempotencyKey, 'IDEM-MS01-VERIFY-001');
+
+  // 2. High-water-mark global timestamp rollback: t0=100, t1=50 (<100), t2=60 (>50 but still <100!)
+  const hwmLedger = makeValidLedgerInput();
+  hwmLedger.transitions = [
+    {
+      idempotencyKey: 'idem-hwm-0',
+      milestoneId: 'ms-01-hat-trick',
+      fromState: 'pending',
+      toState: 'verified',
+      timestampMs: 1_800_000_010_000,
+      proofHashSha256: PROOF_MS1,
+      verifierRef: 'oracle-01',
+    },
+    {
+      idempotencyKey: 'idem-hwm-1',
+      milestoneId: 'ms-03-playmaker',
+      fromState: 'pending',
+      toState: 'verified',
+      timestampMs: 1_800_000_005_000,
+      proofHashSha256: PROOF_MS3,
+      verifierRef: 'oracle-01',
+    },
+    {
+      idempotencyKey: 'idem-hwm-2',
+      milestoneId: 'ms-04-kickoff-open',
+      fromState: 'pending',
+      toState: 'verified',
+      timestampMs: 1_800_000_006_000,
+      proofHashSha256: sha256('goalchain:devnet:proof:ms-04'),
+      verifierRef: 'oracle-01',
+    },
+  ];
+  const rHwm = verifyMilestoneEscrowLedger(hwmLedger, {
+    requireGlobalMonotonicTimestamps: true,
+  });
+  assert.equal(rHwm.ok, false);
+  const regIndices = rHwm.findings
+    .filter((f) => f.code === 'TIMESTAMP_REGRESSION')
+    .map((f) => f.transitionIndex);
+  assert.deepEqual(regIndices, [1, 2]);
+
+  // 3. Cross-transition consistency checks on verify, claim, and expiry transitions
+  const badVerifyFields = makeValidLedgerInput();
+  badVerifyFields.transitions[0].rewardLamports = 999n;
+  badVerifyFields.transitions[0].claimantPubkey = CLAIMANT_B_PUBKEY;
+  const rBadVerify = verifyMilestoneEscrowLedger(badVerifyFields);
+  assert.equal(rBadVerify.ok, false);
+  assert.equal(hasFinding(rBadVerify, 'REWARD_LAMPORTS_MISMATCH'), true);
+  assert.equal(hasFinding(rBadVerify, 'CLAIMANT_PUBKEY_MISMATCH'), true);
+
+  const badClaimProof = makeValidLedgerInput();
+  badClaimProof.transitions[1].proofHashSha256 = sha256('tampered-claim-proof-hash');
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(badClaimProof), 'PROOF_HASH_MISMATCH'), true);
+
+  const badExpiryFields = makeValidLedgerInput();
+  badExpiryFields.milestones[2].claimantPubkey = CLAIMANT_A_PUBKEY;
+  badExpiryFields.transitions[4].rewardLamports = 123n;
+  badExpiryFields.transitions[4].claimantPubkey = CLAIMANT_B_PUBKEY;
+  badExpiryFields.transitions[4].proofHashSha256 = sha256('tampered-expiry-proof-hash');
+  const rBadExpiry = verifyMilestoneEscrowLedger(badExpiryFields);
+  assert.equal(rBadExpiry.ok, false);
+  assert.equal(hasFinding(rBadExpiry, 'REWARD_LAMPORTS_MISMATCH'), true);
+  assert.equal(hasFinding(rBadExpiry, 'CLAIMANT_PUBKEY_MISMATCH'), true);
+  assert.equal(hasFinding(rBadExpiry, 'PROOF_HASH_MISMATCH'), true);
+});
+
+test('milestoneEscrowVerifier [regression]: enforces strict hex/pubkey/u64 edge cases and lone-surrogate sanitization', () => {
+  // 1. Malformed hex hash with invisible tags, lone surrogates, and policy smuggling
+  const tagHashLedger = makeValidLedgerInput();
+  tagHashLedger.transitions[0].proofHashSha256 = `${PROOF_MS1.slice(0, 63)}\u{E0020}a`;
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(tagHashLedger), 'INVALID_HASH_FORMAT'), true);
+
+  const finHashLedger = makeValidLedgerInput();
+  finHashLedger.transitions[0].proofHashSha256 = 'guaranteed profit payout';
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(finHashLedger), 'FINANCIAL_LANGUAGE_VIOLATION'), true);
+
+  // 2. Strict 32-byte Base58 pubkey validation (lone surrogate, proto token, vanity mainnet, policy text)
+  assert.throws(
+    () => validateMilestonePubkey(`${ESCROW_PUBKEY.slice(0, 10)}\uD800${ESCROW_PUBKEY.slice(11)}`, 'pk'),
+    (err) => err instanceof MilestoneEscrowError && err.code === 'INVALID_PUBKEY',
+  );
+  assert.throws(
+    () => validateMilestonePubkey('__\u2009proto__', 'pk'),
+    (err) => err instanceof MilestoneEscrowError && err.code === 'PROTOTYPE_POLLUTION_REJECTED',
+  );
+  assert.throws(
+    () => validateMilestonePubkey('mainnet111111111111111111111111111111111', 'pk'),
+    (err) => err instanceof MilestoneEscrowError && err.code === 'NON_DEVNET_NETWORK',
+  );
+  assert.throws(
+    () => validateMilestonePubkey('1'.repeat(33), 'pk'),
+    (err) => err instanceof MilestoneEscrowError && err.code === 'INVALID_PUBKEY',
+  );
+
+  // 3. Strict u64 edge cases (fullwidth digits, invisible chars, leading zeros, plus sign, underscores, bounds)
+  assert.equal(parseMilestoneU64('0', 'v'), 0n);
+  assert.equal(parseMilestoneU64(Number.MAX_SAFE_INTEGER, 'v'), BigInt(Number.MAX_SAFE_INTEGER));
+  for (const badU64 of ['00', '+1', '1_000', '1\u200B0', '\uFF11', 1n << 64n, -1n, -0]) {
+    assert.throws(
+      () => parseMilestoneU64(badU64, 'rewardLamports'),
+      (err) => err instanceof MilestoneEscrowError && err.code === 'BIGINT_BOUNDS_VIOLATION',
+    );
+  }
+
+  // 4. Lone-surrogate and control-char inputs are sanitized cleanly in report findings and JSON summary
+  const hostileSurrogateLedger = makeValidLedgerInput();
+  hostileSurrogateLedger.cluster = `bad\uD800\u0000\u0007\uDC00${'x'.repeat(110)}\uD83D\uDE80`;
+  hostileSurrogateLedger.milestones[0].title = 'Title\uD800with\uDC00lone\u0000surrogates';
+  const rHostile = verifyMilestoneEscrowLedger(hostileSurrogateLedger);
+  assert.equal(rHostile.ok, false);
+  assert.equal(hasFinding(rHostile, 'NON_DEVNET_NETWORK'), true);
+  const summaryJson = exportMilestoneEscrowSummary(hostileSurrogateLedger);
+  const loneSurrogateRe = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  assert.equal(loneSurrogateRe.test(summaryJson), false, 'Exported summary must not emit unpaired surrogates');
+  const parsed = JSON.parse(summaryJson);
+  assert.equal(parsed.verdict, 'FAIL');
+  assert.equal(parsed.ledgerDigestSha256, null);
+});
+
+test('milestoneEscrowVerifier [regression]: blocks narrow-space, Cherokee, squared-Latin, and Unicode-tag prototype-pollution keys', () => {
+  const obfuscatedProtoKeys = [
+    '__\u2009proto__', // thin space U+2009
+    'c\u2009onstructor',
+    'p\u2009roto',
+    'p_r_o_t_o',
+    '__\u{E0020}proto__', // Unicode Tag space
+    'proto\u180Btype', // Mongolian FVS1
+    '__define\uFFF9Getter__', // interlinear anchor
+    '\u13DFonstructor', // Cherokee C
+    '\u{1F17F}\u{1F181}\u{1F17E}\u{1F183}\u{1F17E}\u{1F183}\u{1F188}\u{1F17F}\u{1F174}', // Negative-squared PROTOTYPE
+  ];
+
+  for (const key of obfuscatedProtoKeys) {
+    const ledger = makeValidLedgerInput();
+    const meta = Object.create(null);
+    meta[key] = 'payload';
+    ledger.milestones[0].metadata = meta;
+    const report = verifyMilestoneEscrowLedger(ledger);
+    assert.equal(report.ok, false, `Expected rejection for key=${JSON.stringify(key)}`);
+    assert.equal(
+      hasFinding(report, 'PROTOTYPE_POLLUTION_REJECTED'),
+      true,
+      `Expected PROTOTYPE_POLLUTION_REJECTED for key=${JSON.stringify(key)}, got ${JSON.stringify(report.findings.map((f) => f.code))}`,
+    );
+  }
+
+  // Prototype-pollution property attached directly onto an array & as idempotencyKey
+  const arrProtoLedger = makeValidLedgerInput();
+  Object.defineProperty(arrProtoLedger.transitions, '__\u2009proto__', {
+    value: 'polluted',
+    enumerable: true,
+    configurable: true,
+  });
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(arrProtoLedger), 'PROTOTYPE_POLLUTION_REJECTED'), true);
+
+  const protoIdemLedger = makeValidLedgerInput();
+  protoIdemLedger.transitions[0].idempotencyKey = '__defineGetter__';
+  assert.equal(hasFinding(verifyMilestoneEscrowLedger(protoIdemLedger), 'PROTOTYPE_POLLUTION_REJECTED'), true);
+
+  // Benign plain "proto" metadata key remains allowed (no false positive)
+  const benignProtoLedger = makeValidLedgerInput();
+  benignProtoLedger.milestones[0].metadata = { proto: 'goalchain-v1' };
+  assert.equal(verifyMilestoneEscrowLedger(benignProtoLedger).ok, true);
+});
+
+test('milestoneEscrowVerifier [regression]: checks expectedLedgerDigestSha256 even when declared digest format is invalid and preserves deterministic digest', () => {
+  const valid = makeValidLedgerInput();
+  const trueDigest = computeMilestoneEscrowDigest(valid);
+
+  // 1. Malformed declared ledgerDigestSha256 + mismatched options.expectedLedgerDigestSha256 -> BOTH findings reported
+  const malformedDeclared = { ...valid, ledgerDigestSha256: trueDigest.toUpperCase() };
+  const wrongExpected = sha256('wrong-expected-digest');
+  const rBoth = verifyMilestoneEscrowLedger(malformedDeclared, {
+    expectedLedgerDigestSha256: wrongExpected,
+  });
+  assert.equal(rBoth.ok, false);
+  assert.equal(rBoth.verdict, 'FAIL');
+  assert.equal(rBoth.ledgerDigestSha256, null);
+  assert.equal(hasFinding(rBoth, 'INVALID_HASH_FORMAT'), true);
+  assert.equal(hasFinding(rBoth, 'LEDGER_DIGEST_MISMATCH'), true);
+
+  // 2. Malformed declared ledgerDigestSha256 + matching options.expectedLedgerDigestSha256 -> INVALID_HASH_FORMAT only (still FAIL)
+  const rFormatOnly = verifyMilestoneEscrowLedger(malformedDeclared, {
+    expectedLedgerDigestSha256: trueDigest,
+  });
+  assert.equal(rFormatOnly.ok, false);
+  assert.equal(rFormatOnly.ledgerDigestSha256, null);
+  assert.equal(hasFinding(rFormatOnly, 'INVALID_HASH_FORMAT'), true);
+  assert.equal(hasFinding(rFormatOnly, 'LEDGER_DIGEST_MISMATCH'), false);
+  assert.throws(
+    () => computeMilestoneEscrowDigest(malformedDeclared),
+    (err) => err instanceof MilestoneEscrowError && err.code === 'INVALID_HASH_FORMAT',
+  );
+
+  // 3. computeMilestoneEscrowDigest recomputes canonical digest over a valid-hex tampered declared digest
+  const validHexWrongDeclared = { ...valid, ledgerDigestSha256: wrongExpected };
+  assert.equal(computeMilestoneEscrowDigest(validHexWrongDeclared), trueDigest);
+
+  // 4. Null-prototype snapshot parity & strict digest sensitivity to casing/ordering
+  const nullProtoLedger = Object.assign(Object.create(null), valid);
+  nullProtoLedger.milestones = valid.milestones.map((m) => {
+    const copy = Object.assign(Object.create(null), m);
+    if (m.metadata) {
+      copy.metadata = Object.assign(Object.create(null), m.metadata);
+    }
+    return copy;
+  });
+  assert.equal(computeMilestoneEscrowDigest(nullProtoLedger), trueDigest);
+
+  const diffCaseIdem = makeValidLedgerInput();
+  diffCaseIdem.transitions[0].idempotencyKey = 'IDEM-MS01-VERIFY-001';
+  assert.notEqual(computeMilestoneEscrowDigest(diffCaseIdem), trueDigest);
+
+  const swappedTransitions = makeValidLedgerInput();
+  [swappedTransitions.transitions[2], swappedTransitions.transitions[3]] = [
+    swappedTransitions.transitions[3],
+    swappedTransitions.transitions[2],
+  ];
+  assert.notEqual(computeMilestoneEscrowDigest(swappedTransitions), trueDigest);
+});

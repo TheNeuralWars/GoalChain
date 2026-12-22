@@ -43,10 +43,31 @@ interface NodeCryptoModule {
   timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean;
 }
 
+interface NodeUtilTypes {
+  isProxy?: (value: unknown) => boolean;
+  isMap?: (value: unknown) => boolean;
+  isSet?: (value: unknown) => boolean;
+  isWeakMap?: (value: unknown) => boolean;
+  isWeakSet?: (value: unknown) => boolean;
+  isDate?: (value: unknown) => boolean;
+  isRegExp?: (value: unknown) => boolean;
+  isPromise?: (value: unknown) => boolean;
+  isNativeError?: (value: unknown) => boolean;
+  isArrayBufferView?: (value: unknown) => boolean;
+  isAnyArrayBuffer?: (value: unknown) => boolean;
+  isBoxedPrimitive?: (value: unknown) => boolean;
+  isArgumentsObject?: (value: unknown) => boolean;
+  isGeneratorObject?: (value: unknown) => boolean;
+  isMapIterator?: (value: unknown) => boolean;
+  isSetIterator?: (value: unknown) => boolean;
+  isModuleNamespaceObject?: (value: unknown) => boolean;
+  isExternal?: (value: unknown) => boolean;
+  isCryptoKey?: (value: unknown) => boolean;
+  isKeyObject?: (value: unknown) => boolean;
+}
+
 interface NodeUtilModule {
-  types?: {
-    isProxy?: (value: unknown) => boolean;
-  };
+  types?: NodeUtilTypes;
 }
 
 const TEXT_ENCODER = new TextEncoder();
@@ -71,10 +92,7 @@ function getNodeCrypto(): NodeCryptoModule {
   return mod;
 }
 
-function isProxyValue(value: unknown): boolean {
-  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
-    return false;
-  }
+function getNodeUtilTypes(): NodeUtilTypes | undefined {
   if (cachedNodeUtil === undefined) {
     const g = globalThis as {
       process?: { getBuiltinModule?: (id: string) => unknown };
@@ -82,7 +100,48 @@ function isProxyValue(value: unknown): boolean {
     const mod = g.process?.getBuiltinModule?.('node:' + 'util') as NodeUtilModule | undefined;
     cachedNodeUtil = mod ?? null;
   }
-  return Boolean(cachedNodeUtil?.types?.isProxy?.(value));
+  return cachedNodeUtil?.types;
+}
+
+function isProxyValue(value: unknown): boolean {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return false;
+  }
+  return Boolean(getNodeUtilTypes()?.isProxy?.(value));
+}
+
+/**
+ * Detects exotic built-in objects (Map, Set, WeakMap, WeakSet, Date, RegExp, Promise,
+ * TypedArray/DataView/ArrayBuffer, boxed primitives, native Errors, arguments, iterators,
+ * generators, CryptoKey, KeyObject, etc.) even when their prototype has been spoofed via
+ * `Object.setPrototypeOf(exotic, Object.prototype)` or `Object.setPrototypeOf(exotic, null)`.
+ */
+function isExoticBuiltinObject(value: object): boolean {
+  const types = getNodeUtilTypes();
+  if (!types) {
+    return false;
+  }
+  return Boolean(
+    types.isMap?.(value) ||
+      types.isSet?.(value) ||
+      types.isWeakMap?.(value) ||
+      types.isWeakSet?.(value) ||
+      types.isDate?.(value) ||
+      types.isRegExp?.(value) ||
+      types.isPromise?.(value) ||
+      types.isNativeError?.(value) ||
+      types.isArrayBufferView?.(value) ||
+      types.isAnyArrayBuffer?.(value) ||
+      types.isBoxedPrimitive?.(value) ||
+      types.isArgumentsObject?.(value) ||
+      types.isGeneratorObject?.(value) ||
+      types.isMapIterator?.(value) ||
+      types.isSetIterator?.(value) ||
+      types.isModuleNamespaceObject?.(value) ||
+      types.isExternal?.(value) ||
+      types.isCryptoKey?.(value) ||
+      types.isKeyObject?.(value),
+  );
 }
 
 function sha256HexUtf8(data: string): string {
@@ -330,12 +389,18 @@ const FORBIDDEN_PROTO_ALNUM = new Set<string>([
 ]);
 
 const INVISIBLE_FORMAT_REPLACE_RE =
-  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/g;
+  /[\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 const INVISIBLE_FORMAT_TEST_RE =
-  /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
+  /[\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u;
+const EXOTIC_WHITESPACE_RE = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/;
+const EXOTIC_NARROW_SPACE_OR_CTRL_REPLACE_RE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u2000-\u200A\u202F\u205F]/g;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+const CONTROL_CHAR_GLOBAL_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/g;
 const LONE_SURROGATE_RE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const LONE_SURROGATE_GLOBAL_RE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 const NON_ASCII_RE = /[^\x00-\x7F]/;
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
@@ -356,6 +421,8 @@ const HOMOGLYPH_MAP: ReadonlyMap<string, string> = new Map<string, string>([
   ['\u0441', 'c'], ['\u0421', 'C'],
   ['\u0501', 'd'], ['\u0500', 'D'],
   ['\u0435', 'e'], ['\u0415', 'E'], ['\u0451', 'e'], ['\u0401', 'E'], ['\u0454', 'e'], ['\u0404', 'E'],
+  ['\u0511', 'e'], ['\u0510', 'E'], ['\u04D9', 'e'], ['\u04D8', 'E'],
+  ['\u04D5', 'ae'],
   ['\u04BB', 'h'], ['\u04BA', 'H'], ['\u043D', 'h'], ['\u041D', 'H'],
   ['\u0456', 'i'], ['\u0406', 'I'], ['\u0457', 'i'], ['\u0407', 'I'], ['\u04CF', 'l'], ['\u04C0', 'I'],
   ['\u0458', 'j'], ['\u0408', 'J'],
@@ -369,48 +436,66 @@ const HOMOGLYPH_MAP: ReadonlyMap<string, string> = new Map<string, string>([
   ['\u0442', 't'], ['\u0422', 'T'],
   ['\u0443', 'y'], ['\u0423', 'Y'], ['\u04AF', 'y'], ['\u04AE', 'Y'],
   ['\u0475', 'v'], ['\u0474', 'V'],
-  ['\u051D', 'w'], ['\u051C', 'W'],
+  ['\u051D', 'w'], ['\u051C', 'W'], ['\u0461', 'w'], ['\u0460', 'W'],
   ['\u0445', 'x'], ['\u0425', 'X'],
   // Greek lookalikes
   ['\u03B1', 'a'], ['\u0391', 'A'],
   ['\u03B2', 'b'], ['\u0392', 'B'],
-  ['\u03B5', 'e'], ['\u0395', 'E'],
+  ['\u03B3', 'y'],
+  ['\u03B5', 'e'], ['\u0395', 'E'], ['\u03F5', 'e'],
   ['\u03B6', 'z'], ['\u0396', 'Z'],
   ['\u0397', 'H'], ['\u03B7', 'n'],
   ['\u03B9', 'i'], ['\u0399', 'I'],
-  ['\u03BA', 'k'], ['\u039A', 'K'],
+  ['\u03F3', 'j'], ['\u037F', 'J'],
+  ['\u03BA', 'k'], ['\u039A', 'K'], ['\u03F0', 'k'],
   ['\u039C', 'M'], ['\u03BC', 'm'],
   ['\u039D', 'N'], ['\u03BD', 'v'],
   ['\u03BF', 'o'], ['\u039F', 'O'],
-  ['\u03C1', 'p'], ['\u03A1', 'P'],
+  ['\u03C1', 'p'], ['\u03A1', 'P'], ['\u03F1', 'p'],
   ['\u03F2', 'c'], ['\u03F9', 'C'],
   ['\u03C2', 's'],
   ['\u03C4', 't'], ['\u03A4', 'T'],
-  ['\u03C5', 'u'], ['\u03A5', 'Y'],
+  ['\u03C5', 'u'], ['\u03A5', 'Y'], ['\u03D2', 'Y'],
   ['\u03C7', 'x'], ['\u03A7', 'X'],
   ['\u03C9', 'w'],
   // Armenian lookalikes
   ['\u0561', 'a'],
+  ['\u0564', 'd'],
+  ['\u0584', 'f'],
   ['\u0570', 'h'],
-  ['\u056C', 'l'],
+  ['\u0575', 'j'],
+  ['\u056C', 'l'], ['\u0582', 'l'],
   ['\u0578', 'n'], ['\u057C', 'n'],
   ['\u0585', 'o'], ['\u0555', 'O'],
+  ['\u0569', 'p'],
   ['\u0580', 'r'],
   ['\u054F', 'S'],
   ['\u057D', 'u'], ['\u054D', 'U'],
   ['\u057E', 'v'],
   ['\u0581', 'g'],
   ['\u0566', 'q'],
+  // Cherokee Latin-identical lookalikes (UTS #39)
+  ['\u13A0', 'D'], ['\u13A1', 'R'], ['\u13A2', 'T'], ['\u13A4', 'O'], ['\u13A5', 'i'],
+  ['\u13AA', 'A'], ['\u13AB', 'J'], ['\u13AC', 'E'], ['\u13B7', 'M'], ['\u13BB', 'H'],
+  ['\u13BE', 'G'], ['\u13C3', 'Z'], ['\u13CF', 'b'], ['\u13D5', 'S'], ['\u13D9', 'V'],
+  ['\u13DE', 'L'], ['\u13DF', 'C'], ['\u13E2', 'P'], ['\u13E6', 'K'], ['\u13EB', 'W'],
+  ['\u13F4', 'B'],
   // Latin extended / IPA / small-caps / Roman numeral lookalikes
-  ['\u0131', 'i'], ['\u0130', 'I'],
+  ['\u0131', 'i'], ['\u0130', 'I'], ['\u0268', 'i'], ['\u0197', 'I'],
   ['\u017F', 's'],
   ['\u0192', 'f'],
   ['\u00D8', 'O'], ['\u00F8', 'o'],
   ['\u0275', 'o'],
   ['\u0110', 'D'], ['\u0111', 'd'],
-  ['\u0141', 'L'], ['\u0142', 'l'],
+  ['\u0141', 'L'], ['\u0142', 'l'], ['\u023D', 'L'], ['\u019A', 'l'],
   ['\uA781', 'l'],
   ['\u00DF', 'ss'],
+  ['\u00E6', 'ae'], ['\u00C6', 'AE'],
+  ['\u0153', 'oe'], ['\u0152', 'OE'],
+  ['\u0180', 'b'], ['\u023C', 'c'], ['\u0247', 'e'], ['\u025B', 'e'],
+  ['\u01E5', 'g'], ['\u0127', 'h'], ['\u0249', 'j'], ['\u019E', 'n'],
+  ['\u024D', 'r'], ['\u0167', 't'], ['\u0166', 'T'], ['\u0289', 'u'],
+  ['\u024F', 'y'], ['\u024E', 'Y'], ['\u01B6', 'z'], ['\u01B5', 'Z'],
   ['\u0251', 'a'],
   ['\u0261', 'g'],
   ['\u0269', 'i'],
@@ -418,27 +503,50 @@ const HOMOGLYPH_MAP: ReadonlyMap<string, string> = new Map<string, string>([
   ['\u1D00', 'a'], ['\u0299', 'b'], ['\u1D04', 'c'], ['\u1D05', 'd'], ['\u1D07', 'e'],
   ['\uA730', 'f'], ['\u0262', 'g'], ['\u029C', 'h'], ['\u026A', 'i'], ['\u1D0A', 'j'],
   ['\u1D0B', 'k'], ['\u029F', 'l'], ['\u1D0D', 'm'], ['\u0274', 'n'], ['\u1D0F', 'o'],
-  ['\u1D18', 'p'], ['\u0280', 'r'], ['\uA731', 's'], ['\u1D1B', 't'], ['\u1D1C', 'u'],
-  ['\u1D20', 'v'], ['\u1D21', 'w'], ['\u028F', 'y'], ['\u1D22', 'z'],
+  ['\u1D18', 'p'], ['\uA7AF', 'q'], ['\u0280', 'r'], ['\uA731', 's'], ['\u1D1B', 't'],
+  ['\u1D1C', 'u'], ['\u1D20', 'v'], ['\u1D21', 'w'], ['\u028F', 'y'], ['\u1D22', 'z'],
   ['\u2170', 'i'], ['\u217C', 'l'],
   ['\uFF04', '$'],
 ]);
 
-function foldPolicyText(raw: string): {
+function mapConfusableChar(ch: string): string {
+  const repl = HOMOGLYPH_MAP.get(ch);
+  if (repl !== undefined) {
+    return repl;
+  }
+  const cp = ch.codePointAt(0);
+  if (cp !== undefined) {
+    // Squared / negative-circled / negative-squared Latin A-Z (not folded by NFKC)
+    if (cp >= 0x1f130 && cp <= 0x1f149) {
+      return String.fromCharCode(0x41 + (cp - 0x1f130));
+    }
+    if (cp >= 0x1f150 && cp <= 0x1f169) {
+      return String.fromCharCode(0x41 + (cp - 0x1f150));
+    }
+    if (cp >= 0x1f170 && cp <= 0x1f189) {
+      return String.fromCharCode(0x41 + (cp - 0x1f170));
+    }
+  }
+  return ch;
+}
+
+interface FoldedPolicyForms {
   readonly folded: string;
   readonly spaced: string;
   readonly camelSplit: string;
   readonly collapsedSpelled: string;
   readonly perTokenCompact: string;
-} {
-  const withoutInvisible = raw.replace(INVISIBLE_FORMAT_REPLACE_RE, '');
-  const nfkc = withoutInvisible.normalize('NFKC');
+  readonly percentSpaced: string;
+  readonly percentPerTokenCompact: string;
+}
+
+function buildFoldedForms(cleaned: string): FoldedPolicyForms {
+  const nfkc = cleaned.normalize('NFKC');
   const strippedMarks = nfkc.normalize('NFD').replace(/\p{M}/gu, '');
 
   let mappedPreserveCase = '';
   for (const ch of strippedMarks) {
-    const repl = HOMOGLYPH_MAP.get(ch);
-    mappedPreserveCase += repl !== undefined ? repl : ch;
+    mappedPreserveCase += mapConfusableChar(ch);
   }
   const finalMarksStripped = mappedPreserveCase.normalize('NFD').replace(/\p{M}/gu, '');
   const camelPreSplit = finalMarksStripped
@@ -460,7 +568,38 @@ function foldPolicyText(raw: string): {
     .filter((tok) => tok.length > 0)
     .join(' ');
 
-  return { folded, spaced, camelSplit, collapsedSpelled, perTokenCompact };
+  const withPercentWord = folded.replace(/%/g, ' percent ');
+  const percentSpaced = withPercentWord.replace(/[^a-z0-9]+/g, ' ').trim();
+  const percentPerTokenCompact = withPercentWord
+    .split(/\s+/)
+    .map((tok) => tok.replace(/[^a-z0-9]+/g, ''))
+    .filter((tok) => tok.length > 0)
+    .join(' ');
+
+  return {
+    folded,
+    spaced,
+    camelSplit,
+    collapsedSpelled,
+    perTokenCompact,
+    percentSpaced,
+    percentPerTokenCompact,
+  };
+}
+
+function foldPolicyText(raw: string): {
+  readonly primary: FoldedPolicyForms;
+  readonly exoticCollapsed: FoldedPolicyForms | null;
+} {
+  const withoutInvisible = raw.replace(INVISIBLE_FORMAT_REPLACE_RE, '');
+  const primary = buildFoldedForms(withoutInvisible);
+  const withoutExoticNarrow = withoutInvisible.replace(
+    EXOTIC_NARROW_SPACE_OR_CTRL_REPLACE_RE,
+    '',
+  );
+  const exoticCollapsed =
+    withoutExoticNarrow !== withoutInvisible ? buildFoldedForms(withoutExoticNarrow) : null;
+  return { primary, exoticCollapsed };
 }
 
 function isForbiddenProtoKey(key: string): boolean {
@@ -468,20 +607,26 @@ function isForbiddenProtoKey(key: string): boolean {
   if (FORBIDDEN_PROTO_KEYS.has(rawLower)) {
     return true;
   }
-  const { folded } = foldPolicyText(key);
-  const foldedTrim = folded.trim();
-  if (FORBIDDEN_PROTO_KEYS.has(foldedTrim)) {
-    return true;
+  const { primary, exoticCollapsed } = foldPolicyText(key);
+  const candidates = exoticCollapsed ? [primary.folded, exoticCollapsed.folded] : [primary.folded];
+  for (const folded of candidates) {
+    const foldedTrim = folded.trim();
+    if (FORBIDDEN_PROTO_KEYS.has(foldedTrim)) {
+      return true;
+    }
+    const noSpaces = foldedTrim.replace(/\s+/g, '');
+    if (FORBIDDEN_PROTO_KEYS.has(noSpaces)) {
+      return true;
+    }
+    const alnumOnly = foldedTrim.replace(/[^a-z0-9]+/g, '');
+    if (FORBIDDEN_PROTO_ALNUM.has(alnumOnly)) {
+      return true;
+    }
+    if (alnumOnly === 'proto' && key.toLowerCase() !== 'proto') {
+      return true;
+    }
   }
-  const noSpaces = foldedTrim.replace(/\s+/g, '');
-  if (FORBIDDEN_PROTO_KEYS.has(noSpaces)) {
-    return true;
-  }
-  const alnumOnly = foldedTrim.replace(/[^a-z0-9]+/g, '');
-  if (FORBIDDEN_PROTO_ALNUM.has(alnumOnly)) {
-    return true;
-  }
-  return alnumOnly === 'proto' && foldedTrim !== 'proto';
+  return false;
 }
 
 const NON_DEVNET_TEXT_RULES: ReadonlyArray<{
@@ -505,7 +650,7 @@ const NON_DEVNET_TEXT_RULES: ReadonlyArray<{
   },
   {
     id: 'compact_non_devnet',
-    rx: /\b(?:mainnetbeta|mainnet|testnet|localnet)\b/i,
+    rx: /(?:mainnetbeta|mainnet|testnet|localnet)/i,
     compactOnly: true,
   },
 ]);
@@ -536,7 +681,7 @@ const FINANCIAL_POLICY_RULES: ReadonlyArray<{
   { id: 'dividend', rx: /\b(?:dividend|dividends|dividendo|dividendos)\b/i },
   {
     id: 'financial_return',
-    rx: /\b(?:guaranteed\s+(?:return|returns|profit|profits|gain|gains|income|yield|yields|payout|payouts)|risk[\s_-]*free\s+(?:return|returns|profit|profits|yield|income)|financial\s+(?:return|returns|gain|gains|yield|reward|rewards|advice|advisor|adviser)|(?:annual|monthly|weekly|daily|expected|projected|high)\s+returns?|\d+x\s+(?:return|returns|gain|gains|profit|profits)|\d+\s*(?:%|percent)\s+(?:return|returns|gain|gains|interest|payout|payouts)|(?:earn|compound|annual|monthly)\s+interest|interest\s+(?:rate|payout|payouts)|capital\s+(?:gain|gains|appreciation)|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|retornos?\s+(?:garantizados?|financieros?)|ganancias?\s+(?:garantizadas?|financieras?|pasivas?))\b/i,
+    rx: /\b(?:guaranteed\s+(?:return|returns|profit|profits|gain|gains|income|yield|yields|payout|payouts)|risk[\s_-]*free\s+(?:return|returns|profit|profits|yield|income)|financial\s+(?:return|returns|gain|gains|yield|reward|rewards|advice|advisor|adviser)|(?:annual|monthly|weekly|daily|expected|projected|high)\s+returns?|\d+x\s*(?:return|returns|gain|gains|profit|profits)|\d+\s*(?:%|percent)\s+(?:return|returns|gain|gains|interest|payout|payouts)|(?:earn|compound|annual|monthly)\s+interest|interest\s+(?:rate|payout|payouts)|capital\s+(?:gain|gains|appreciation)|rendimientos?\s+(?:garantizados?|financieros?|pasivos?)|retornos?\s+(?:garantizados?|financieros?)|ganancias?\s+(?:garantizadas?|financieras?|pasivas?))\b/i,
   },
   {
     id: 'passive_income',
@@ -552,23 +697,48 @@ const FINANCIAL_POLICY_RULES: ReadonlyArray<{
   },
   {
     id: 'compact_financial_evasion',
-    rx: /\b(?:guaranteedreturn|guaranteedprofit|financialreturn|investmentreturn|returnoninvestment|passiveincome|tokensale|tokenpresale|presale|revenueshare|profitshare|stakingprofit|stakingprofits|stakingyield|stakingreward|stakingrewards|tokenyield|yieldfarming|yieldfarm|airdropvalue|capitalgains|securities|securitytoken|securityoffering|investmentcontract|dividend|investment|reinvest|roi|apy|apr|ico|ido|ieo|yield|profit)\b/i,
+    rx: /\b(?:guaranteedreturn|guaranteedreturns|guaranteedprofit|guaranteedprofits|guaranteedpayout|riskfreereturn|riskfreeprofit|financialreturn|financialreturns|financialadvice|financialadvisor|financialadviser|financialsecurity|financialsecurities|investmentreturn|investmentsecurity|investmentsecurities|returnoninvestment|passiveincome|tokensale|tokensales|tokenpresale|coinsale|presale|crowdsale|publicsale|privatesale|seedround|revenueshare|profitshare|equityshare|revshare|stakingprofit|stakingprofits|stakingyield|stakingreward|stakingrewards|tokenyield|yieldfarming|yieldfarm|liquiditypool|liquiditymining|airdropvalue|capitalgain|capitalgains|securities|securitytoken|securitytokens|securityoffering|unregisteredsecurity|investmentcontract|howeytest|dividend|dividends|investment|investments|investor|investors|reinvest|cashout|cashreward|cashrewards|cashpayout|cashpayouts|usdpayout|usdcpayout|fiatpayout|monetaryreward|monetarypayout|earnmoney|makemoney|realmoney|buytoken|buytokens|selltoken|selltokens|tradetoken|tradetokens|shareholder|shareholders|annualreturn|monthlyreturn|weeklyreturn|dailyreturn|expectedreturn|projectedreturn|highreturn|highreturns|earninterest|compoundinterest|interestrate|interestpayout|roi|apy|apr|ico|ido|ieo|sto|yield|profit)\b/i,
+    compactOnly: true,
+  },
+  {
+    id: 'compound_financial_token',
+    rx: /(?:guaranteedreturn|guaranteedprofit|financialreturn|returnoninvestment|passiveincome|tokensale|tokenpresale|coinsale|presale|crowdsale|revenueshare|profitshare|revshare|stakingprofit|stakingyield|stakingreward|yieldfarm|liquiditypool|liquiditymining|securitytoken|securityoffering|investmentcontract|unregisteredsecurity|capitalgains|howeytest|dividend|cashout|shareholder)/i,
     compactOnly: true,
   },
 ]);
 
+function matchesForms(
+  forms: FoldedPolicyForms,
+  rx: RegExp,
+  compactOnly: boolean | undefined,
+): boolean {
+  if (compactOnly) {
+    return (
+      rx.test(forms.perTokenCompact) ||
+      rx.test(forms.collapsedSpelled) ||
+      rx.test(forms.camelSplit) ||
+      rx.test(forms.percentPerTokenCompact)
+    );
+  }
+  return (
+    rx.test(forms.folded) ||
+    rx.test(forms.spaced) ||
+    rx.test(forms.camelSplit) ||
+    rx.test(forms.collapsedSpelled) ||
+    rx.test(forms.perTokenCompact) ||
+    rx.test(forms.percentSpaced) ||
+    rx.test(forms.percentPerTokenCompact)
+  );
+}
+
 function scanNonDevnetText(raw: string): readonly string[] {
-  const { folded, spaced, camelSplit, collapsedSpelled, perTokenCompact } = foldPolicyText(raw);
+  const { primary, exoticCollapsed } = foldPolicyText(raw);
   const hits: string[] = [];
   for (const rule of NON_DEVNET_TEXT_RULES) {
-    const matched = rule.compactOnly
-      ? rule.rx.test(perTokenCompact) || rule.rx.test(collapsedSpelled)
-      : rule.rx.test(raw) ||
-        rule.rx.test(folded) ||
-        rule.rx.test(spaced) ||
-        rule.rx.test(camelSplit) ||
-        rule.rx.test(collapsedSpelled) ||
-        rule.rx.test(perTokenCompact);
+    const matched =
+      (!rule.compactOnly && rule.rx.test(raw)) ||
+      matchesForms(primary, rule.rx, rule.compactOnly) ||
+      (exoticCollapsed !== null && matchesForms(exoticCollapsed, rule.rx, rule.compactOnly));
     if (matched) {
       hits.push(rule.id);
     }
@@ -577,16 +747,12 @@ function scanNonDevnetText(raw: string): readonly string[] {
 }
 
 function scanFinancialText(raw: string): readonly string[] {
-  const { folded, spaced, camelSplit, collapsedSpelled, perTokenCompact } = foldPolicyText(raw);
+  const { primary, exoticCollapsed } = foldPolicyText(raw);
   const hits: string[] = [];
   for (const rule of FINANCIAL_POLICY_RULES) {
-    const matched = rule.compactOnly
-      ? rule.rx.test(perTokenCompact) || rule.rx.test(collapsedSpelled)
-      : rule.rx.test(folded) ||
-        rule.rx.test(spaced) ||
-        rule.rx.test(camelSplit) ||
-        rule.rx.test(collapsedSpelled) ||
-        rule.rx.test(perTokenCompact);
+    const matched =
+      matchesForms(primary, rule.rx, rule.compactOnly) ||
+      (exoticCollapsed !== null && matchesForms(exoticCollapsed, rule.rx, rule.compactOnly));
     if (matched) {
       hits.push(rule.id);
     }
@@ -663,7 +829,10 @@ function snapshotUntrustedRecord(
       fieldPath,
     );
   }
-  if (Object.prototype.toString.call(value) !== '[object Object]') {
+  if (
+    Object.prototype.toString.call(value) !== '[object Object]' ||
+    isExoticBuiltinObject(value)
+  ) {
     throw new MilestoneEscrowError(
       'PROTOTYPE_POLLUTION_REJECTED',
       `${fieldPath} must be a plain object (exotic built-in instances are rejected).`,
@@ -684,7 +853,8 @@ function snapshotUntrustedRecord(
   ancestors.add(value);
   try {
     for (const key of ownKeys) {
-      const keyPath = `${fieldPath}.${key}`;
+      const safeKey = sanitizeDiagnosticString(key);
+      const keyPath = `${fieldPath}.${safeKey}`;
       const desc = Object.getOwnPropertyDescriptor(value, key);
       if (!desc) {
         throw new MilestoneEscrowError(
@@ -698,15 +868,22 @@ function snapshotUntrustedRecord(
           'ACCESSOR_PROPERTY_REJECTED',
           `${keyPath} uses a disallowed getter/setter accessor (TOCTOU protection).`,
           keyPath,
-          { key },
+          { key: safeKey },
         );
       }
       if (isForbiddenProtoKey(key)) {
         throw new MilestoneEscrowError(
           'PROTOTYPE_POLLUTION_REJECTED',
-          `${fieldPath} contains forbidden prototype-pollution key "${key}".`,
+          `${fieldPath} contains forbidden prototype-pollution key "${safeKey}".`,
           keyPath,
-          { key },
+          { key: safeKey },
+        );
+      }
+      if (!desc.enumerable) {
+        throw new MilestoneEscrowError(
+          'INVALID_INPUT',
+          `${keyPath} uses a disallowed non-enumerable property.`,
+          keyPath,
         );
       }
       budget.nodes += 1;
@@ -718,8 +895,19 @@ function snapshotUntrustedRecord(
         );
       }
       const nextVal = desc.value;
+      if (isProxyValue(nextVal)) {
+        throw new MilestoneEscrowError(
+          'PROXY_OBJECT_REJECTED',
+          `${keyPath} must be a plain value (Proxy instances are rejected).`,
+          keyPath,
+        );
+      }
       const topArrayLimit =
-        depth === 0 && budget.topLevelArrayLimits ? budget.topLevelArrayLimits[key] : undefined;
+        depth === 0 &&
+        budget.topLevelArrayLimits &&
+        Object.prototype.hasOwnProperty.call(budget.topLevelArrayLimits, key)
+          ? budget.topLevelArrayLimits[key]
+          : undefined;
       if (topArrayLimit !== undefined && Array.isArray(nextVal)) {
         snap[key] = snapshotUntrustedArray(
           nextVal,
@@ -830,28 +1018,29 @@ function snapshotUntrustedArray(
   let foundCount = 0;
 
   for (const key of Object.getOwnPropertyNames(arr)) {
+    const safeKey = sanitizeDiagnosticString(key);
     const desc = Object.getOwnPropertyDescriptor(arr, key);
     if (!desc) {
       throw new MilestoneEscrowError(
         'INVALID_INPUT',
-        `${fieldPath}[${key}] disappeared during single-read snapshotting (TOCTOU protection).`,
-        `${fieldPath}[${key}]`,
+        `${fieldPath}[${safeKey}] disappeared during single-read snapshotting (TOCTOU protection).`,
+        `${fieldPath}[${safeKey}]`,
       );
     }
     if (typeof desc.get === 'function' || typeof desc.set === 'function' || !('value' in desc)) {
       throw new MilestoneEscrowError(
         'ACCESSOR_PROPERTY_REJECTED',
-        `${fieldPath}[${key}] uses a disallowed getter/setter accessor (TOCTOU protection).`,
-        `${fieldPath}[${key}]`,
-        { key },
+        `${fieldPath}[${safeKey}] uses a disallowed getter/setter accessor (TOCTOU protection).`,
+        `${fieldPath}[${safeKey}]`,
+        { key: safeKey },
       );
     }
     if (isForbiddenProtoKey(key)) {
       throw new MilestoneEscrowError(
         'PROTOTYPE_POLLUTION_REJECTED',
-        `${fieldPath} array contains forbidden prototype-pollution property "${key}".`,
-        `${fieldPath}.${key}`,
-        { key },
+        `${fieldPath} array contains forbidden prototype-pollution property "${safeKey}".`,
+        `${fieldPath}.${safeKey}`,
+        { key: safeKey },
       );
     }
     if (key === 'length') {
@@ -864,12 +1053,19 @@ function snapshotUntrustedArray(
       }
       continue;
     }
+    if (!desc.enumerable) {
+      throw new MilestoneEscrowError(
+        'INVALID_INPUT',
+        `${fieldPath}[${safeKey}] uses a disallowed non-enumerable property.`,
+        `${fieldPath}[${safeKey}]`,
+      );
+    }
     const idx = Number(key);
     if (!Number.isInteger(idx) || idx < 0 || idx >= len || String(idx) !== key) {
       throw new MilestoneEscrowError(
         'INVALID_INPUT',
-        `${fieldPath} array contains unexpected non-index property "${key}".`,
-        `${fieldPath}.${key}`,
+        `${fieldPath} array contains unexpected non-index property "${safeKey}".`,
+        `${fieldPath}.${safeKey}`,
       );
     }
     if (seen[idx] !== 0) {
@@ -935,17 +1131,17 @@ function snapshotUntrustedValue(
   ) {
     return value;
   }
-  if (typeof value === 'symbol' || typeof value === 'function') {
-    throw new MilestoneEscrowError(
-      'INVALID_INPUT',
-      `${fieldPath} has unsupported value type "${typeof value}".`,
-      fieldPath,
-    );
-  }
   if (isProxyValue(value)) {
     throw new MilestoneEscrowError(
       'PROXY_OBJECT_REJECTED',
       `${fieldPath} must be a plain value (Proxy instances are rejected).`,
+      fieldPath,
+    );
+  }
+  if (typeof value === 'symbol' || typeof value === 'function') {
+    throw new MilestoneEscrowError(
+      'INVALID_INPUT',
+      `${fieldPath} has unsupported value type "${typeof value}".`,
       fieldPath,
     );
   }
@@ -980,11 +1176,12 @@ export function assertMilestoneDevnetCluster(
     LONE_SURROGATE_RE.test(value) ||
     NON_ASCII_RE.test(value)
   ) {
+    const safeReceived = sanitizeDiagnosticString(value);
     throw new MilestoneEscrowError(
       'NON_DEVNET_NETWORK',
-      `Blocked non-devnet cluster/network "${value}". GoalChain milestone escrows strictly permit "devnet" only.`,
+      `Blocked non-devnet cluster/network "${safeReceived}". GoalChain milestone escrows strictly permit "devnet" only.`,
       field,
-      { received: sanitizeDiagnosticString(value), allowed: MILESTONE_ESCROW_CLUSTER },
+      { received: safeReceived, allowed: MILESTONE_ESCROW_CLUSTER },
     );
   }
   return MILESTONE_ESCROW_CLUSTER;
@@ -1081,10 +1278,20 @@ function sanitizeDiagnosticString(raw: unknown, maxLen: number = 96): string {
     return String(raw);
   }
   const clean = raw
-    .replace(LONE_SURROGATE_RE, '\uFFFD')
-    .replace(CONTROL_CHAR_RE, '')
+    .replace(LONE_SURROGATE_GLOBAL_RE, '\uFFFD')
+    .replace(CONTROL_CHAR_GLOBAL_RE, '')
     .replace(INVISIBLE_FORMAT_REPLACE_RE, '');
-  return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+  if (clean.length <= maxLen) {
+    return clean;
+  }
+  // Avoid splitting a valid UTF-16 surrogate pair at the truncation boundary
+  const cut =
+    maxLen > 0 &&
+    clean.charCodeAt(maxLen - 1) >= 0xd800 &&
+    clean.charCodeAt(maxLen - 1) <= 0xdbff
+      ? maxLen - 1
+      : maxLen;
+  return `${clean.slice(0, cut)}...`;
 }
 
 /**
@@ -1169,8 +1376,9 @@ export function validateMilestonePubkey(value: unknown, field: string): string {
 
   try {
     const pk = validatePublicKey(value, field);
+    const bytes = pk.toBytes();
     const canonical = pk.toBase58();
-    if (canonical !== value) {
+    if (bytes.byteLength !== 32 || canonical !== value) {
       throw new MilestoneEscrowError(
         'INVALID_PUBKEY',
         `${field} is not in canonical 32-byte Solana Base58 representation.`,
@@ -1297,6 +1505,13 @@ function assertPolicyTextSafe(
     throw new MilestoneEscrowError(
       options.idempotencyKey ? 'INVALID_IDEMPOTENCY_KEY' : 'INVALID_INPUT',
       `${field} must not contain invisible Unicode format characters.`,
+      field,
+    );
+  }
+  if (EXOTIC_WHITESPACE_RE.test(value)) {
+    throw new MilestoneEscrowError(
+      options.idempotencyKey ? 'INVALID_IDEMPOTENCY_KEY' : 'INVALID_INPUT',
+      `${field} must not contain non-ASCII or exotic Unicode whitespace characters.`,
       field,
     );
   }
@@ -1671,7 +1886,19 @@ function canonicalJsonStringify(
       `Canonical JSON exceeds maximum nesting depth (${MILESTONE_ESCROW_MAX_METADATA_DEPTH + 6}).`,
     );
   }
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+  if (isProxyValue(value)) {
+    throw new MilestoneEscrowError('PROXY_OBJECT_REJECTED', 'Canonical JSON rejects Proxy objects.');
+  }
+  if (value === null || typeof value === 'boolean') {
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'string') {
+    if (LONE_SURROGATE_RE.test(value)) {
+      throw new MilestoneEscrowError(
+        'INVALID_METADATA',
+        'Canonical JSON rejects strings containing unpaired UTF-16 surrogates.',
+      );
+    }
     return JSON.stringify(value);
   }
   if (typeof value === 'number') {
@@ -1695,9 +1922,6 @@ function canonicalJsonStringify(
   if (typeof value !== 'object') {
     throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON received unsupported value.');
   }
-  if (isProxyValue(value)) {
-    throw new MilestoneEscrowError('PROXY_OBJECT_REJECTED', 'Canonical JSON rejects Proxy objects.');
-  }
   if (ancestors.has(value)) {
     throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON rejects circular references.');
   }
@@ -1711,11 +1935,64 @@ function canonicalJsonStringify(
         'Canonical JSON rejects arrays with mutated prototypes.',
       );
     }
+    const lenDesc = Object.getOwnPropertyDescriptor(value, 'length');
+    if (
+      !lenDesc ||
+      typeof lenDesc.get === 'function' ||
+      typeof lenDesc.set === 'function' ||
+      !('value' in lenDesc) ||
+      typeof lenDesc.value !== 'number' ||
+      !Number.isSafeInteger(lenDesc.value) ||
+      lenDesc.value < 0
+    ) {
+      throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON rejects invalid array length.');
+    }
+    const len = lenDesc.value;
+    const rawItems: unknown[] = new Array(len);
+    const seen = new Uint8Array(len);
+    let found = 0;
+    for (const k of Object.getOwnPropertyNames(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, k);
+      if (!desc) {
+        throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON detected disappearing array property.');
+      }
+      if (typeof desc.get === 'function' || typeof desc.set === 'function' || !('value' in desc)) {
+        throw new MilestoneEscrowError(
+          'ACCESSOR_PROPERTY_REJECTED',
+          'Canonical JSON rejects getter/setter accessors on arrays.',
+        );
+      }
+      if (isForbiddenProtoKey(k)) {
+        throw new MilestoneEscrowError(
+          'PROTOTYPE_POLLUTION_REJECTED',
+          `Canonical JSON rejects forbidden array key "${sanitizeDiagnosticString(k)}".`,
+        );
+      }
+      if (k === 'length') {
+        if (desc.value !== len) {
+          throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON detected mutated array length.');
+        }
+        continue;
+      }
+      if (!desc.enumerable) {
+        throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON rejects non-enumerable array elements.');
+      }
+      const idx = Number(k);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= len || String(idx) !== k) {
+        throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON rejects non-index array properties.');
+      }
+      seen[idx] = 1;
+      rawItems[idx] = desc.value;
+      found += 1;
+    }
+    if (found !== len) {
+      throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON rejects sparse arrays.');
+    }
     ancestors.add(value);
     try {
       const items: string[] = [];
-      for (let i = 0; i < value.length; i++) {
-        items.push(canonicalJsonStringify(value[i], depth + 1, ancestors));
+      for (let i = 0; i < len; i++) {
+        items.push(canonicalJsonStringify(rawItems[i], depth + 1, ancestors));
       }
       return `[${items.join(',')}]`;
     } finally {
@@ -1723,14 +2000,17 @@ function canonicalJsonStringify(
     }
   }
   const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) {
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    Object.prototype.toString.call(value) !== '[object Object]' ||
+    isExoticBuiltinObject(value)
+  ) {
     throw new MilestoneEscrowError(
       'PROTOTYPE_POLLUTION_REJECTED',
       'Canonical JSON rejects non-plain objects.',
     );
   }
-  const rec = value as Record<string, unknown>;
-  const keys = Object.getOwnPropertyNames(rec).sort(compareUtf8Codepoints);
+  const keys = Object.getOwnPropertyNames(value).sort(compareUtf8Codepoints);
   ancestors.add(value);
   try {
     const pairs: string[] = [];
@@ -1738,14 +2018,36 @@ function canonicalJsonStringify(
       if (isForbiddenProtoKey(k)) {
         throw new MilestoneEscrowError(
           'PROTOTYPE_POLLUTION_REJECTED',
-          `Canonical JSON rejects forbidden key "${k}".`,
+          `Canonical JSON rejects forbidden key "${sanitizeDiagnosticString(k)}".`,
         );
       }
-      const v = rec[k];
+      if (LONE_SURROGATE_RE.test(k)) {
+        throw new MilestoneEscrowError(
+          'INVALID_METADATA',
+          'Canonical JSON rejects object keys containing unpaired UTF-16 surrogates.',
+        );
+      }
+      const desc = Object.getOwnPropertyDescriptor(value, k);
+      if (!desc) {
+        throw new MilestoneEscrowError('INVALID_METADATA', 'Canonical JSON detected disappearing property.');
+      }
+      if (typeof desc.get === 'function' || typeof desc.set === 'function' || !('value' in desc)) {
+        throw new MilestoneEscrowError(
+          'ACCESSOR_PROPERTY_REJECTED',
+          `Canonical JSON rejects getter/setter accessor at "${sanitizeDiagnosticString(k)}".`,
+        );
+      }
+      if (!desc.enumerable) {
+        throw new MilestoneEscrowError(
+          'INVALID_METADATA',
+          `Canonical JSON rejects non-enumerable property "${sanitizeDiagnosticString(k)}".`,
+        );
+      }
+      const v = desc.value;
       if (v === undefined) {
         throw new MilestoneEscrowError(
           'INVALID_METADATA',
-          `Canonical JSON rejects undefined property value at "${k}".`,
+          `Canonical JSON rejects undefined property value at "${sanitizeDiagnosticString(k)}".`,
         );
       }
       pairs.push(`${JSON.stringify(k)}:${canonicalJsonStringify(v, depth + 1, ancestors)}`);
@@ -1837,6 +2139,8 @@ function makeFinding(
     details?: Record<string, unknown>;
   } = {},
 ): MilestoneEscrowFinding {
+  const safeField = field.replace(LONE_SURROGATE_GLOBAL_RE, '\uFFFD');
+  const safeMessage = message.replace(LONE_SURROGATE_GLOBAL_RE, '\uFFFD');
   const base: {
     code: MilestoneEscrowFindingCode;
     severity: MilestoneEscrowFindingSeverity;
@@ -1848,8 +2152,8 @@ function makeFinding(
   } = {
     code,
     severity: severityForCode(code),
-    field,
-    message,
+    field: safeField,
+    message: safeMessage,
   };
   if (extra.milestoneId !== undefined) {
     base.milestoneId = extra.milestoneId;
@@ -2022,6 +2326,86 @@ interface ParsedVerifyOptions {
   readonly requireGlobalMonotonicTimestamps: boolean;
 }
 
+function scanUnexpectedValueRecursive(
+  value: unknown,
+  fieldPath: string,
+  findings: MilestoneEscrowFinding[],
+  extra: { milestoneId?: string; transitionIndex?: number },
+  budget: { remaining: number },
+  depth: number,
+): void {
+  if (budget.remaining <= 0 || depth > MILESTONE_ESCROW_MAX_METADATA_DEPTH) {
+    return;
+  }
+  budget.remaining -= 1;
+  if (typeof value === 'string') {
+    if (!LONE_SURROGATE_RE.test(value)) {
+      const nonDevnetHits = scanNonDevnetText(value);
+      if (nonDevnetHits.length > 0) {
+        findings.push(
+          makeFinding(
+            'NON_DEVNET_NETWORK',
+            fieldPath,
+            `${fieldPath} references disallowed non-devnet network marker (${nonDevnetHits.join(', ')}).`,
+            { ...extra, details: { matchedRules: nonDevnetHits } },
+          ),
+        );
+      }
+      const financialHits = scanFinancialText(value);
+      if (financialHits.length > 0) {
+        findings.push(
+          makeFinding(
+            'FINANCIAL_LANGUAGE_VIOLATION',
+            fieldPath,
+            `${fieldPath} contains prohibited investment or financial-return language (${financialHits.join(', ')}).`,
+            { ...extra, details: { matchedRules: financialHits } },
+          ),
+        );
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length && budget.remaining > 0; i++) {
+      scanUnexpectedValueRecursive(value[i], `${fieldPath}[${i}]`, findings, extra, budget, depth + 1);
+    }
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    for (const k of Object.getOwnPropertyNames(rec)) {
+      if (budget.remaining <= 0) break;
+      const safeK = sanitizeDiagnosticString(k);
+      const childPath = `${fieldPath}.${safeK}`;
+      scanUnexpectedValueRecursive(k, childPath, findings, extra, budget, depth + 1);
+      scanUnexpectedValueRecursive(rec[k], childPath, findings, extra, budget, depth + 1);
+    }
+  }
+}
+
+function recordUnexpectedProperty(
+  key: string,
+  value: unknown,
+  parentPath: string,
+  parentLabel: string,
+  findings: MilestoneEscrowFinding[],
+  extra: { milestoneId?: string; transitionIndex?: number } = {},
+): void {
+  const safeKey = sanitizeDiagnosticString(key);
+  const propPath = `${parentPath}.${safeKey}`;
+  const budget = { remaining: 256 };
+  scanUnexpectedValueRecursive(key, propPath, findings, extra, budget, 0);
+  scanUnexpectedValueRecursive(value, propPath, findings, extra, budget, 0);
+  findings.push(
+    makeFinding(
+      'INVALID_INPUT',
+      propPath,
+      `${parentLabel} contains unexpected property "${safeKey}".`,
+      extra,
+    ),
+  );
+}
+
 function parseVerifyOptions(options: VerifyMilestoneEscrowOptions | undefined): ParsedVerifyOptions {
   if (options === undefined) {
     return Object.freeze({ requireGlobalMonotonicTimestamps: false });
@@ -2035,10 +2419,14 @@ function parseVerifyOptions(options: VerifyMilestoneEscrowOptions | undefined): 
   );
   for (const key of Object.getOwnPropertyNames(snap)) {
     if (!ALLOWED_VERIFY_OPTION_KEYS.has(key)) {
+      const safeKey = sanitizeDiagnosticString(key);
+      const optFindings: MilestoneEscrowFinding[] = [];
+      recordUnexpectedProperty(key, snap[key], 'options', 'options', optFindings);
+      const first = optFindings[0];
       throw new MilestoneEscrowError(
-        'INVALID_INPUT',
-        `options contains unexpected property "${key}".`,
-        `options.${key}`,
+        first?.code ?? 'INVALID_INPUT',
+        first?.message ?? `options contains unexpected property "${safeKey}".`,
+        first?.field ?? `options.${safeKey}`,
       );
     }
   }
@@ -2191,9 +2579,7 @@ function verifyMilestoneEscrowLedgerInternal(
 
   for (const key of Object.getOwnPropertyNames(snap)) {
     if (!ALLOWED_LEDGER_KEYS.has(key)) {
-      findings.push(
-        makeFinding('INVALID_INPUT', `ledger.${key}`, `Unexpected ledger property "${key}".`),
-      );
+      recordUnexpectedProperty(key, snap[key], 'ledger', 'ledger', findings);
     }
   }
 
@@ -2421,7 +2807,9 @@ function verifyMilestoneEscrowLedgerInternal(
   }
 
   let declaredLedgerDigest: string | null = null;
+  let declaredDigestFormatErrorCount = 0;
   if (snap.ledgerDigestSha256 !== undefined) {
+    const beforeDigestFindingCount = findings.length;
     try {
       declaredLedgerDigest = validateSha256Hex(snap.ledgerDigestSha256, 'ledger.ledgerDigestSha256');
     } catch (err) {
@@ -2436,6 +2824,7 @@ function verifyMilestoneEscrowLedgerInternal(
           ),
         );
       }
+      declaredDigestFormatErrorCount = findings.length - beforeDigestFindingCount;
     }
   }
 
@@ -2531,9 +2920,7 @@ function verifyMilestoneEscrowLedgerInternal(
     const mRec = rawM as Record<string, unknown>;
     for (const key of Object.getOwnPropertyNames(mRec)) {
       if (!ALLOWED_MILESTONE_KEYS.has(key)) {
-        findings.push(
-          makeFinding('INVALID_INPUT', `${mField}.${key}`, `${mField} contains unexpected property "${key}".`),
-        );
+        recordUnexpectedProperty(key, mRec[key], mField, mField, findings);
       }
     }
 
@@ -2796,7 +3183,10 @@ function verifyMilestoneEscrowLedgerInternal(
   }
 
   // 6. Execute and verify state-machine transitions with replay & idempotency protection
-  const seenIdempotencyKeys = Object.create(null) as Record<string, number>;
+  const seenIdempotencyKeys = Object.create(null) as Record<
+    string,
+    { readonly index: number; readonly rawKey: string }
+  >;
   const claimedMilestoneFirstIndex = Object.create(null) as Record<string, number>;
   const canonicalTransitions: CanonicalTransitionRecord[] = [];
   let totalClaimedLamports = 0n;
@@ -2819,14 +3209,7 @@ function verifyMilestoneEscrowLedgerInternal(
 
     for (const key of Object.getOwnPropertyNames(tRec)) {
       if (!ALLOWED_TRANSITION_KEYS.has(key)) {
-        findings.push(
-          makeFinding(
-            'INVALID_INPUT',
-            `${tField}.${key}`,
-            `${tField} contains unexpected property "${key}".`,
-            { transitionIndex: i },
-          ),
-        );
+        recordUnexpectedProperty(key, tRec[key], tField, tField, findings, { transitionIndex: i });
       }
     }
 
@@ -2857,7 +3240,7 @@ function verifyMilestoneEscrowLedgerInternal(
       }
     }
 
-    // 6a. Strict idempotencyKey + ledger-wide replay rejection
+    // 6a. Strict idempotencyKey + ledger-wide case-insensitive replay rejection
     let idempotencyKey: string | null = null;
     try {
       idempotencyKey = assertPolicyTextSafe(
@@ -2866,24 +3249,31 @@ function verifyMilestoneEscrowLedgerInternal(
         MILESTONE_ESCROW_MAX_IDEMPOTENCY_KEY_LENGTH,
         { idempotencyKey: true },
       );
-      if (seenIdempotencyKeys[idempotencyKey] !== undefined) {
+      const idempotencyLookupKey = idempotencyKey.toLowerCase();
+      const existingIdem = seenIdempotencyKeys[idempotencyLookupKey];
+      if (existingIdem !== undefined) {
+        const collisionKind =
+          existingIdem.rawKey === idempotencyKey
+            ? 'replayed'
+            : `collides case-insensitively with "${existingIdem.rawKey}"`;
         findings.push(
           makeFinding(
             'DUPLICATE_IDEMPOTENCY_KEY',
             `${tField}.idempotencyKey`,
-            `Duplicate idempotencyKey "${idempotencyKey}" replayed (first seen at transitions[${seenIdempotencyKeys[idempotencyKey]}]).`,
+            `Duplicate idempotencyKey "${idempotencyKey}" ${collisionKind} (first seen at transitions[${existingIdem.index}]).`,
             {
               transitionIndex: i,
               details: {
                 idempotencyKey,
-                firstTransitionIndex: seenIdempotencyKeys[idempotencyKey],
+                firstIdempotencyKey: existingIdem.rawKey,
+                firstTransitionIndex: existingIdem.index,
                 duplicateTransitionIndex: i,
               },
             },
           ),
         );
       } else {
-        seenIdempotencyKeys[idempotencyKey] = i;
+        seenIdempotencyKeys[idempotencyLookupKey] = { index: i, rawKey: idempotencyKey };
       }
     } catch (err) {
       if (err instanceof MilestoneEscrowError) {
@@ -3004,7 +3394,8 @@ function verifyMilestoneEscrowLedgerInternal(
           ),
         );
       }
-      prevGlobalTimestampMs = timestampMs;
+      prevGlobalTimestampMs =
+        prevGlobalTimestampMs === null ? timestampMs : Math.max(prevGlobalTimestampMs, timestampMs);
 
       if (tracker !== undefined) {
         if (timestampMs < tracker.definition.createdAtMs) {
@@ -3264,7 +3655,48 @@ function verifyMilestoneEscrowLedgerInternal(
               ),
             );
           }
+
+          if (rewardLamports !== null && rewardLamports !== tracker.definition.rewardLamports) {
+            findings.push(
+              makeFinding(
+                'REWARD_LAMPORTS_MISMATCH',
+                `${tField}.rewardLamports`,
+                `Transition rewardLamports (${rewardLamports.toString(10)}) does not match milestone rewardLamports (${tracker.definition.rewardLamports.toString(10)}).`,
+                tCtx,
+              ),
+            );
+          }
+
+          if (
+            claimantPubkey !== null &&
+            tracker.definition.claimantPubkey !== null &&
+            claimantPubkey !== tracker.definition.claimantPubkey
+          ) {
+            findings.push(
+              makeFinding(
+                'CLAIMANT_PUBKEY_MISMATCH',
+                `${tField}.claimantPubkey`,
+                `claimantPubkey "${claimantPubkey}" does not match designated milestone claimantPubkey.`,
+                tCtx,
+              ),
+            );
+          }
         } else if (actualState === 'verified' && toState === 'claimed') {
+          if (
+            proofHashSha256 !== null &&
+            tracker.verifiedProofHashSha256 !== null &&
+            !constantTimeHexEqual(proofHashSha256, tracker.verifiedProofHashSha256)
+          ) {
+            findings.push(
+              makeFinding(
+                'PROOF_HASH_MISMATCH',
+                `${tField}.proofHashSha256`,
+                `proofHashSha256 on claim transition does not match verified proofHashSha256.`,
+                tCtx,
+              ),
+            );
+          }
+
           if (claimantPubkey === null) {
             if (tRec.claimantPubkey === undefined) {
               findings.push(
@@ -3362,6 +3794,49 @@ function verifyMilestoneEscrowLedgerInternal(
               ),
             );
           }
+
+          if (rewardLamports !== null && rewardLamports !== tracker.definition.rewardLamports) {
+            findings.push(
+              makeFinding(
+                'REWARD_LAMPORTS_MISMATCH',
+                `${tField}.rewardLamports`,
+                `Transition rewardLamports (${rewardLamports.toString(10)}) does not match milestone rewardLamports (${tracker.definition.rewardLamports.toString(10)}).`,
+                tCtx,
+              ),
+            );
+          }
+
+          if (
+            claimantPubkey !== null &&
+            tracker.definition.claimantPubkey !== null &&
+            claimantPubkey !== tracker.definition.claimantPubkey
+          ) {
+            findings.push(
+              makeFinding(
+                'CLAIMANT_PUBKEY_MISMATCH',
+                `${tField}.claimantPubkey`,
+                `claimantPubkey "${claimantPubkey}" does not match designated milestone claimantPubkey.`,
+                tCtx,
+              ),
+            );
+          }
+
+          if (proofHashSha256 !== null) {
+            const expectedProof =
+              actualState === 'verified'
+                ? tracker.verifiedProofHashSha256
+                : tracker.definition.proofCommitmentSha256;
+            if (expectedProof !== null && !constantTimeHexEqual(proofHashSha256, expectedProof)) {
+              findings.push(
+                makeFinding(
+                  'PROOF_HASH_MISMATCH',
+                  `${tField}.proofHashSha256`,
+                  `proofHashSha256 on expiry transition does not match milestone proof hash.`,
+                  tCtx,
+                ),
+              );
+            }
+          }
         }
 
         // Advance state ONLY if this transition produced zero new findings (fail-closed)
@@ -3422,11 +3897,12 @@ function verifyMilestoneEscrowLedgerInternal(
   }
 
   // 7. Compute deterministic canonical SHA-256 digest if structurally valid
+  //    (still verify options.expectedLedgerDigestSha256 when only declared digest format failed)
   const finalStates = buildSortedFinalStates(trackers);
   let computedDigest: string | null = null;
 
   if (
-    findings.length === 0 &&
+    findings.length === declaredDigestFormatErrorCount &&
     validatedCluster !== null &&
     validatedLedgerId !== null &&
     validatedEscrowPubkey !== null &&
