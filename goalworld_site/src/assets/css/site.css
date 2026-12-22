@@ -3325,3 +3325,440 @@ a.lang-pill:hover {
   font-size: 0.74rem;
   letter-spacing: 0.04em;
 }
+
+/* ===== 2026-12 INTERACTIVE CANON v7.1 CHARACTER & FACTION EXPLORER + READING GUIDE ===== */
+
+.canon-explorer-controls {
+  margin-top: 1.75rem;
+  padding: 1.25rem 1.35rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background:
+    radial-gradient(480px 180px at 0% 0%, rgba(229, 169, 60, 0.08), transparent 72%),
+    var(--bg-elev);
+  display: grid;
+  gap: 0.95rem;
+}
+.explorer-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.95rem;
+}
+.explorer-filter-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  min-width: 5.5rem;
+}
+.explorer-filter-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  flex: 1 1 260px;
+}
+.explorer-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 40px;
+  padding: 0.44rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), color 0.18s var(--ease), transform 0.16s var(--ease);
+}
+.explorer-filter-btn:hover {
+  border-color: rgba(229, 169, 60, 0.6);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+.explorer-filter-btn:focus-visible {
+  outline: 3px solid #fef3c7;
+  outline-offset: 2px;
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 5px rgba(229, 169, 60, 0.28);
+}
+.explorer-filter-btn[aria-pressed="true"] {
+  background: rgba(229, 169, 60, 0.18);
+  border-color: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.34);
+}
+.explorer-filter-btn[data-filter-key="fractured"][aria-pressed="true"] {
+  background: rgba(184, 115, 51, 0.22);
+  border-color: #e5a93c;
+}
+.explorer-filter-btn[data-filter-key="neurosys"][aria-pressed="true"] {
+  background: rgba(70, 130, 180, 0.22);
+  border-color: var(--cyan);
+}
+.explorer-filter-btn[data-filter-key="outer-perimeter"][aria-pressed="true"] {
+  background: rgba(139, 124, 246, 0.2);
+  border-color: var(--purple-text);
+}
+.explorer-chip-count {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  padding: 0.1rem 0.44rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+.explorer-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.explorer-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.explorer-kb-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--faint);
+}
+
+.explorer-grid {
+  margin-top: 1.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+.explorer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.35rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--bg-card);
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.explorer-card:hover {
+  border-color: rgba(229, 169, 60, 0.46);
+  transform: translateY(-2px);
+}
+.explorer-card[data-faction="fractured"] {
+  border-top: 2px solid rgba(229, 169, 60, 0.65);
+}
+.explorer-card[data-faction="neurosys"] {
+  border-top: 2px solid rgba(127, 178, 255, 0.65);
+}
+.explorer-card[data-faction="outer-perimeter"] {
+  border-top: 2px solid rgba(157, 140, 255, 0.65);
+}
+.explorer-card[hidden] {
+  display: none;
+}
+.explorer-card-head {
+  display: grid;
+  grid-template-columns: 6.75rem minmax(0, 1fr);
+  gap: 1.05rem;
+  align-items: start;
+}
+.explorer-card.is-wide-media .explorer-card-head {
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+}
+.explorer-thumb {
+  position: relative;
+  margin: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+}
+.explorer-thumb img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  display: block;
+}
+.explorer-card.is-wide-media .explorer-thumb img {
+  aspect-ratio: 16 / 9;
+}
+.explorer-thumb .ai-pill {
+  position: absolute;
+  left: 0.4rem;
+  bottom: 0.4rem;
+  padding: 0.14rem 0.44rem;
+  border-radius: 999px;
+  background: rgba(10, 11, 14, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.explorer-case-banner {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px dashed rgba(127, 178, 255, 0.48);
+  background: rgba(70, 130, 180, 0.09);
+  font-family: var(--mono);
+}
+.explorer-case-code {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+.explorer-case-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.explorer-card-meta {
+  min-width: 0;
+}
+.explorer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+.explorer-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.explorer-pill.is-528 {
+  border-color: rgba(229, 169, 60, 0.5);
+  color: var(--green);
+}
+.explorer-pill.is-432 {
+  border-color: rgba(127, 178, 255, 0.5);
+  color: var(--cyan);
+}
+.explorer-pill.is-horizon {
+  border-color: rgba(157, 140, 255, 0.5);
+  color: var(--purple-text);
+}
+.explorer-card-meta h3 {
+  margin: 0.1rem 0 0.22rem;
+  font-size: 1.24rem;
+}
+.explorer-card-role {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--faint);
+}
+.explorer-card-summary {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--muted);
+}
+.explorer-specs {
+  display: grid;
+  gap: 0.42rem;
+  margin: auto 0 0;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+.explorer-spec-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.explorer-spec-row dt {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding-top: 0.12rem;
+}
+.explorer-spec-row dd {
+  margin: 0;
+  color: var(--ink);
+}
+.explorer-empty {
+  margin-top: 1.5rem;
+  text-align: center;
+  padding: 2rem 1.5rem;
+}
+.explorer-empty[hidden] {
+  display: none;
+}
+.explorer-empty:hover {
+  transform: none;
+}
+
+/* Canon v7.1 Reading Guide */
+.reading-guide-orientation {
+  margin-top: 1.65rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.reading-guide-tip {
+  padding: 1.15rem 1.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+}
+.reading-guide-tip strong {
+  display: block;
+  margin: 0.25rem 0 0.35rem;
+  color: var(--ink);
+  font-size: 1rem;
+}
+.reading-guide-tip p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.reading-guide-acts {
+  margin-top: 1.35rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+.reading-guide-act {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.35rem 1.45rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--act-accent, var(--green));
+  background: var(--bg-card);
+}
+.reading-guide-act:hover {
+  border-color: rgba(229, 169, 60, 0.42);
+}
+.reading-guide-act-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+.reading-guide-act-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--act-accent, var(--green));
+}
+.reading-guide-act-span {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--faint);
+}
+.reading-guide-act h3 {
+  margin: 0.1rem 0 0.2rem;
+  font-size: 1.18rem;
+}
+.reading-guide-act p {
+  margin: 0;
+  font-size: 0.93rem;
+  color: var(--muted);
+}
+.reading-guide-cta {
+  margin-top: 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem 1.75rem;
+  padding: 1.45rem 1.6rem;
+  border-radius: var(--radius);
+  border: 1px solid rgba(229, 169, 60, 0.36);
+  background:
+    linear-gradient(125deg, rgba(229, 169, 60, 0.1), rgba(18, 20, 28, 0.92) 58%);
+}
+.reading-guide-cta-copy {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+.reading-guide-cta-copy h3 {
+  margin: 0.15rem 0 0.35rem;
+  font-size: 1.22rem;
+}
+.reading-guide-cta-copy p {
+  margin: 0;
+  font-size: 0.93rem;
+  color: var(--muted);
+}
+.reading-guide-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+@media (max-width: 980px) {
+  .explorer-grid,
+  .reading-guide-acts {
+    grid-template-columns: 1fr;
+  }
+  .reading-guide-orientation {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 620px) {
+  .explorer-filter-btn {
+    min-height: 44px;
+  }
+  .explorer-card-head {
+    grid-template-columns: 1fr;
+  }
+  .explorer-thumb {
+    max-width: 14rem;
+  }
+  .explorer-card.is-wide-media .explorer-thumb {
+    max-width: none;
+  }
+  .explorer-spec-row {
+    grid-template-columns: 1fr;
+    gap: 0.12rem;
+  }
+  .canon-explorer-controls {
+    padding: 1rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .explorer-filter-btn,
+  .explorer-card {
+    transition: none;
+  }
+  .explorer-filter-btn:hover,
+  .explorer-card:hover {
+    transform: none;
+  }
+}

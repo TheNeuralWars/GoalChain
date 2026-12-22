@@ -758,6 +758,7 @@ function build() {
     "assets/js/site.js",
     "assets/js/reader-ui.js",
     "assets/js/live-feed-render.js",
+    "assets/js/canon-explorer.js",
   ];
   for (const rel of brandCleanFiles) {
     const full = join(DIST, rel);

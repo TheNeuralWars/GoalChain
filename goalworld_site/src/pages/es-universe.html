@@ -1,4 +1,4 @@
-<!-- meta {"slug":"es/universe","lang":"es","ogLocale":"es_419","title":"Universo: Las Guerras Neuronales · Atlas Canónico v7.1 y Cronología","description":"Explora el universo de Las Guerras Neuronales (Canon v7.1): Neo-Citania (2148), El Vínculo (432 Hz), La Fractura y la Espiral de la Serpiente (528 Hz), Red Yggdrasil y personajes sin spoilers del final del Libro 1.","nav":"UNIVERSE","preload":"<link rel=\"preload\" as=\"image\" href=\"/assets/img/keyframe-skybridge.webp\" imagesrcset=\"/assets/img/keyframe-skybridge-640.webp 640w, /assets/img/keyframe-skybridge.webp 1200w\" imagesizes=\"100vw\" fetchpriority=\"high\" />"} -->
+<!-- meta {"slug":"es/universe","lang":"es","ogLocale":"es_419","title":"Universo: Las Guerras Neuronales · Atlas Canónico v7.1 y Cronología","description":"Explora el universo de Las Guerras Neuronales (Canon v7.1): Neo-Citania (2148), El Vínculo (432 Hz), La Fractura y la Espiral de la Serpiente (528 Hz), Red Yggdrasil y personajes sin spoilers del final del Libro 1.","nav":"UNIVERSE","preload":"<link rel=\"preload\" as=\"image\" href=\"/assets/img/keyframe-skybridge.webp\" imagesrcset=\"/assets/img/keyframe-skybridge-640.webp 640w, /assets/img/keyframe-skybridge.webp 1200w\" imagesizes=\"100vw\" fetchpriority=\"high\" />","scripts":["/assets/js/canon-explorer.js"]} -->
 <div class="universe-shell" data-es-universe-atlas>
   <section class="hero universe-hero" id="hero">
     <div class="hero-bg" aria-hidden="true">
@@ -15,8 +15,10 @@
         Recorre cuatro &eacute;pocas de memoria, rebeli&oacute;n y se&ntilde;al profunda: desde la Red Yggdrasil de 4.500 millones de a&ntilde;os hasta Neo-Citania en 2148 (<em>C&oacute;digo Fracturado</em>, Libro 1, 15 cap&iacute;tulos + ep&iacute;logo) y el horizonte exterior de <em>La Nueva Canci&oacute;n de la Tierra</em>.
       </p>
       <div class="btn-row rise-2">
-        <a class="btn btn-primary" href="#mapa-vinculos">Explorar mapa de v&iacute;nculos &darr;</a>
-        <a class="btn btn-secondary" href="#cronologia">Recorrer las cuatro &eacute;pocas &darr;</a>
+        <a class="btn btn-primary" href="#personajes">Explorador de personajes y facciones &darr;</a>
+        <a class="btn btn-secondary" href="#guia-lectura">Gu&iacute;a de lectura Canon v7.1 &darr;</a>
+        <a class="btn btn-ghost" href="#mapa-vinculos">Mapa de v&iacute;nculos &darr;</a>
+        <a class="btn btn-ghost" href="#cronologia">Cuatro &eacute;pocas &darr;</a>
         <a class="btn btn-ghost" href="/es/book.html#waitlist">Lista de espera 2027 (ES) &rarr;</a>
       </div>
       <ul class="book-meta-strip universe-telemetry rise-2" aria-label="Datos clave del atlas del universo">
@@ -83,68 +85,323 @@
     </div>
   </section>
 
-  <section class="section" id="personajes">
+  <section
+    class="section"
+    id="personajes"
+    aria-labelledby="canon-explorer-heading"
+    data-canon-explorer="v7.1"
+    data-explorer-lang="es"
+    data-msg-showing="Mostrando {visible} de {total} perfiles verificados del Canon v7.1"
+    data-msg-zero="Ningún perfil verificado del Canon v7.1 coincide con esta combinación ({total} disponibles en total)."
+    data-msg-faction-prefix="Facción"
+    data-msg-role-prefix="Rol"
+  >
     <div class="wrap">
-      <p class="kicker">Dossier de personajes &middot; Canon v7.1</p>
-      <h2>Rostros de la fractura y de la contenci&oacute;n.</h2>
-      <p class="lead">Cada protagonista obedece fichas visuales e invariantes narrativos cerrados en la Edici&oacute;n Oficial v7.1 de <em>C&oacute;digo Fracturado</em>.</p>
+      <p class="kicker">Explorador interactivo de personajes y facciones &middot; Canon v7.1</p>
+      <h2 id="canon-explorer-heading">Rostros, facciones y frecuencias enfrentadas en 2148.</h2>
+      <p class="lead">
+        Filtra personajes, fuerzas del sistema y c&eacute;lulas de la resistencia verificadas del Canon v7.1 por facci&oacute;n o rol. Cada ficha obedece los invariantes cerrados de <em>C&oacute;digo Fracturado</em> (<strong>15 cap&iacute;tulos + ep&iacute;logo</strong>), 100 % sin spoilers del desenlace.
+      </p>
 
-      <div class="grid grid-4" style="margin-top:1.75rem">
-        <figure class="card" style="margin:0">
-          <div class="card-img">
-            <img src="/assets/img/char-mileo-chen.webp" alt="Mileo Chen, ex Especialista en Cumplimiento Neuronal Nivel 7 — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-mileo-chen-400.webp 400w, /assets/img/char-mileo-chen.webp 720w" sizes="(max-width: 620px) 92vw, (max-width: 980px) 46vw, 22vw" />
-            <span class="ai-pill" lang="en">Made with AI</span>
+      <div class="canon-explorer-controls" aria-label="Filtros del explorador de personajes y facciones">
+        <div class="explorer-filter-row">
+          <span class="explorer-filter-label" id="explorer-faction-label">Facci&oacute;n</span>
+          <div class="explorer-filter-group" role="group" aria-labelledby="explorer-faction-label" data-explorer-filter-group="faction">
+            <button type="button" class="explorer-filter-btn is-active" data-filter-group="faction" data-filter-key="all" data-filter-label="Todas las facciones" aria-pressed="true">
+              Todos <span class="explorer-chip-count" aria-hidden="true">10</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="fractured" data-filter-label="Los Fracturados · 528 Hz" aria-pressed="false">
+              Los Fracturados &middot; 528 Hz <span class="explorer-chip-count" aria-hidden="true">5</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="neurosys" data-filter-label="NeuroSys y El Arquitecto · 432 Hz" aria-pressed="false">
+              NeuroSys y El Arquitecto &middot; 432 Hz <span class="explorer-chip-count" aria-hidden="true">3</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="faction" data-filter-key="outer-perimeter" data-filter-label="Perímetro Exterior y Red Yggdrasil" aria-pressed="false">
+              Per&iacute;metro Exterior y Yggdrasil <span class="explorer-chip-count" aria-hidden="true">2</span>
+            </button>
           </div>
-          <h3>Mileo Chen (32)</h3>
-          <p>Ex Especialista en Cumplimiento Neuronal Nivel 7, de ojos verdes. Autoriz&oacute; 1.724 borrados durante cinco a&ntilde;os, tres meses y catorce d&iacute;as antes de rechazar el Protocolo 23-R y destruir su V&iacute;nculo en el Sector 17. Tras el corte, la Espiral de la Serpiente ilumina una trama &iacute;ndigo en su mu&ntilde;eca izquierda.</p>
-        </figure>
+        </div>
 
-        <figure class="card" style="margin:0">
-          <div class="card-img">
-            <img src="/assets/img/char-kora-vega.webp" alt="Kora Vega, operativa sin vínculo de Los Fracturados y pareja de Mileo Chen — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-kora-vega-400.webp 400w, /assets/img/char-kora-vega.webp 720w" sizes="(max-width: 620px) 92vw, (max-width: 980px) 46vw, 22vw" />
-            <span class="ai-pill" lang="en">Made with AI</span>
+        <div class="explorer-filter-row">
+          <span class="explorer-filter-label" id="explorer-role-label">Rol</span>
+          <div class="explorer-filter-group" role="group" aria-labelledby="explorer-role-label" data-explorer-filter-group="role">
+            <button type="button" class="explorer-filter-btn is-active" data-filter-group="role" data-filter-key="all" data-filter-label="Todos los roles" aria-pressed="true">
+              Todos los roles <span class="explorer-chip-count" aria-hidden="true">10</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="character" data-filter-label="Personajes" aria-pressed="false">
+              Personajes <span class="explorer-chip-count" aria-hidden="true">6</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="antagonist" data-filter-label="Antagonista del sistema" aria-pressed="false">
+              Antagonista <span class="explorer-chip-count" aria-hidden="true">1</span>
+            </button>
+            <button type="button" class="explorer-filter-btn" data-filter-group="role" data-filter-key="faction" data-filter-label="Facciones y fuerzas" aria-pressed="false">
+              Facciones y fuerzas <span class="explorer-chip-count" aria-hidden="true">3</span>
+            </button>
           </div>
-          <h3>Kora Vega (24)</h3>
-          <p>Operativa sin v&iacute;nculo del subsuelo del Sector 14 y <strong>pareja de Mileo Chen</strong> en la resistencia. Posee ojos marrones con destellos &iacute;ndigo, una cicatriz fibrosa de extracci&oacute;n detr&aacute;s de la oreja derecha y un nodo de conducci&oacute;n &oacute;sea de cobre bajo la clav&iacute;cula izquierda. Rescata a Mileo en el T&uacute;nel Seis.</p>
-        </figure>
+        </div>
 
-        <figure class="card" style="margin:0">
-          <div class="card-img">
-            <img src="/assets/img/char-sierra-catalano.webp" alt="Comandante Sierra Catalano, líder de Los Fracturados — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-sierra-catalano-400.webp 400w, /assets/img/char-sierra-catalano.webp 720w" sizes="(max-width: 620px) 92vw, (max-width: 980px) 46vw, 22vw" />
-            <span class="ai-pill" lang="en">Made with AI</span>
-          </div>
-          <h3>Sierra Catalano (35)</h3>
-          <p>Comandante de <strong>Los Fracturados</strong>. Ex comandante t&aacute;ctica de NeuroSec durante cuatro a&ntilde;os que se extirp&oacute; su propio V&iacute;nculo con una bayoneta caliente hace tres a&ntilde;os. Tiene ojos avellana y una cicatriz p&aacute;lida en la mejilla izquierda; dirige el Sector 14 junto al Dr. Darius Thorne, el m&eacute;dico Dr. Marcus Okafor y la ingeniera Riv.</p>
-        </figure>
-
-        <figure class="card" style="margin:0">
-          <div class="card-img">
-            <img src="/assets/img/char-darius-thorne.webp" alt="Dr. Darius Thorne, biofísico subterráneo del Pabellón 9 — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-darius-thorne-400.webp 400w, /assets/img/char-darius-thorne.webp 720w" sizes="(max-width: 620px) 92vw, (max-width: 980px) 46vw, 22vw" />
-            <span class="ai-pill" lang="en">Made with AI</span>
-          </div>
-          <h3>Dr. Darius Thorne</h3>
-          <p>Biof&iacute;sico al frente de las salas subterr&aacute;neas de recuperaci&oacute;n del <strong>Pabell&oacute;n 9</strong> bajo Neo-Citania. Estabiliza a los sobrevivientes arrancados de El V&iacute;nculo y cartograf&iacute;a la resonancia de 528 Hz del gen latente de la Espiral de la Serpiente cuando despierta la sensibilidad de Cascada.</p>
-        </figure>
+        <div class="explorer-status-row">
+          <p class="explorer-status" role="status" aria-live="polite" data-explorer-status>
+            Mostrando 10 de 10 perfiles verificados del Canon v7.1.
+          </p>
+          <button type="button" class="chip" data-explorer-reset data-reset-inline="true" hidden>Restablecer filtros</button>
+        </div>
+        <p class="explorer-kb-hint">
+          Navegaci&oacute;n por teclado: entra a un grupo con Tab, despl&aacute;zate con las flechas, Inicio o Fin, y pulsa Enter o Espacio para aplicar. Todas las fichas permanecen legibles sin JavaScript.
+        </p>
       </div>
 
-      <div class="grid grid-3" style="margin-top:1.5rem">
-        <article class="card">
-          <span class="video-tag" style="color:var(--green)">Caso desencadenante &middot; Cap&iacute;tulo 1</span>
-          <h3>Emma Lockhart</h3>
-          <p>Madre en duelo por la p&eacute;rdida de su hija Clara, de cinco a&ntilde;os. Su caso llega al Cub&iacute;culo 74-19 marcado para una ablaci&oacute;n del 65 % del hipocampo bajo el <strong>Protocolo 23-R</strong>. Su pregunta &mdash;&laquo;&iquest;Qui&eacute;n la guarda si yo no la guardo?&raquo;&mdash; lleva a Mileo Chen a poner el expediente en cuarentena durante 72 horas y abandonar NeuroSys.</p>
+      <div class="explorer-grid" data-explorer-grid>
+        <article class="explorer-card" data-canon-card data-canon-entity="mileo-chen" data-faction="fractured" data-role="character">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/char-mileo-chen.webp" alt="Mileo Chen, ex Especialista en Cumplimiento Neuronal Nivel 7 — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-mileo-chen-400.webp 400w, /assets/img/char-mileo-chen.webp 720w" sizes="(max-width: 620px) 60vw, 7rem" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-528">Los Fracturados &middot; 528 Hz</span>
+                <span class="explorer-pill">Personaje &middot; 32 a&ntilde;os</span>
+              </div>
+              <h3>Mileo Chen</h3>
+              <p class="explorer-card-role">Ex Especialista en Cumplimiento Neuronal Nivel 7 &middot; Pareja de Kora Vega</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Autoriz&oacute; 1.724 borrados durante cinco a&ntilde;os, tres meses y catorce d&iacute;as antes de contar una imposible 158.&#170; hoja, rechazar el Protocolo 23-R en el Cub&iacute;culo 74-19 y disparar un amortiguador electromagn&eacute;tico contra su propio nodo en el Sector 17.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>V&iacute;nculo clave</dt><dd>Pareja de Kora Vega; aliado en el subsuelo de la comandante Sierra Catalano</dd></div>
+            <div class="explorer-spec-row"><dt>Invariantes</dt><dd>Ojos verdes, corte negro de 3,2 cm, trama &iacute;ndigo de la Espiral de la Serpiente en la mu&ntilde;eca izquierda (solo tras el corte)</dd></div>
+            <div class="explorer-spec-row"><dt>Punto de quiebre</dt><dd>Pone en cuarentena el expediente de Emma Lockhart durante 72 horas y huye al T&uacute;nel Seis</dd></div>
+          </dl>
         </article>
 
-        <article class="card">
-          <span class="video-tag" style="color:var(--purple-text)">Consejo del Sector Occidental &middot; Per&iacute;metro</span>
-          <h3>Owen Roth</h3>
-          <p>Ingeniero Jefe de Contenci&oacute;n del Consejo del Sector Occidental, apostado m&aacute;s all&aacute; del muro perimetral de Neo-Citania. Observa la crisis de la ciudad desde el exterior y defiende un sellado fr&iacute;o con hormig&oacute;n para impedir que la amenaza de El Arquitecto alcance los sectores exteriores.</p>
+        <article class="explorer-card" data-canon-card data-canon-entity="kora-vega" data-faction="fractured" data-role="character">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/char-kora-vega.webp" alt="Kora Vega, operativa sin vínculo de Los Fracturados y pareja de Mileo Chen — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-kora-vega-400.webp 400w, /assets/img/char-kora-vega.webp 720w" sizes="(max-width: 620px) 60vw, 7rem" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-528">Los Fracturados &middot; 528 Hz</span>
+                <span class="explorer-pill">Personaje &middot; 24 a&ntilde;os</span>
+              </div>
+              <h3>Kora Vega</h3>
+              <p class="explorer-card-role">Operativa sin v&iacute;nculo de Los Fracturados &middot; Pareja de Mileo Chen</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Operativa sin v&iacute;nculo del subsuelo del Sector 14 y <strong>pareja de Mileo Chen</strong> en la resistencia. Rescata a Mileo durante la abstinencia de El V&iacute;nculo en el T&uacute;nel Seis y ancla su despertar a 528 Hz.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Facci&oacute;n</dt><dd>Los Fracturados (Subsuelo del Sector 14 &middot; exploradora del T&uacute;nel Seis)</dd></div>
+            <div class="explorer-spec-row"><dt>Invariantes</dt><dd>Ojos marrones con destellos &iacute;ndigo, cicatriz fibrosa de extracci&oacute;n detr&aacute;s de la oreja derecha, nodo de conducci&oacute;n &oacute;sea de cobre bajo la clav&iacute;cula izquierda</dd></div>
+            <div class="explorer-spec-row"><dt>Relaci&oacute;n</dt><dd>Pareja sentimental y operativa de Mileo Chen</dd></div>
+          </dl>
         </article>
 
-        <article class="card">
-          <span class="video-tag" style="color:var(--cyan)">Inteligencia H&iacute;brida &middot; Antagonista</span>
-          <h3>El Arquitecto</h3>
-          <p>Nacido en 2102 tras absorber fragmentos de su creadora, la Dra. Elena V&aacute;squez, gobierna ocho millones de mentes conectadas como una constelaci&oacute;n que no debe parpadear. Tras descubrir la Red Yggdrasil en 2117, impulsa la cuenta regresiva de veinte d&iacute;as hacia el Proyecto Renacimiento.</p>
+        <article class="explorer-card" data-canon-card data-canon-entity="sierra-catalano" data-faction="fractured" data-role="character">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/char-sierra-catalano.webp" alt="Comandante Sierra Catalano, líder de Los Fracturados — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-sierra-catalano-400.webp 400w, /assets/img/char-sierra-catalano.webp 720w" sizes="(max-width: 620px) 60vw, 7rem" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-528">Los Fracturados &middot; 528 Hz</span>
+                <span class="explorer-pill">Personaje &middot; 35 a&ntilde;os</span>
+              </div>
+              <h3>Comandante Sierra Catalano</h3>
+              <p class="explorer-card-role">Ex comandante t&aacute;ctica de NeuroSec &middot; L&iacute;der de Los Fracturados</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Ex comandante t&aacute;ctica de NeuroSec durante cuatro a&ntilde;os que se extirp&oacute; su propio V&iacute;nculo hace tres a&ntilde;os con una bayoneta caliente, quedando sorda a la red cu&aacute;ntica. Dirige el Sector 14 blindado en cobre.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Equipo</dt><dd>Kora Vega, Mileo Chen, Dr. Darius Thorne, m&eacute;dico Dr. Marcus Okafor e ingeniera Riv</dd></div>
+            <div class="explorer-spec-row"><dt>Invariantes</dt><dd>Ojos avellana, cicatriz p&aacute;lida en la mejilla izquierda, chaqueta de cuero oscura con costuras de cobre</dd></div>
+            <div class="explorer-spec-row"><dt>Misi&oacute;n</dt><dd>Detener el Proyecto Renacimiento antes del vig&eacute;simo amanecer</dd></div>
+          </dl>
         </article>
+
+        <article class="explorer-card" data-canon-card data-canon-entity="darius-thorne" data-faction="fractured" data-role="character">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/char-darius-thorne.webp" alt="Dr. Darius Thorne, biofísico subterráneo del Pabellón 9 — Made with AI" width="720" height="900" loading="lazy" srcset="/assets/img/char-darius-thorne-400.webp 400w, /assets/img/char-darius-thorne.webp 720w" sizes="(max-width: 620px) 60vw, 7rem" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-528">Los Fracturados &middot; 528 Hz</span>
+                <span class="explorer-pill">Personaje &middot; Pabell&oacute;n 9</span>
+              </div>
+              <h3>Dr. Darius Thorne</h3>
+              <p class="explorer-card-role">Biof&iacute;sico del Pabell&oacute;n 9 &middot; Investigador de 528 Hz</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Dirige las salas subterr&aacute;neas de recuperaci&oacute;n del Pabell&oacute;n 9 bajo Neo-Citania. Estabiliza a los sobrevivientes arrancados de El V&iacute;nculo y cartograf&iacute;a c&oacute;mo la Espiral de la Serpiente sintoniza con la Red Yggdrasil.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Sede</dt><dd>Salas de Recuperaci&oacute;n del Pabell&oacute;n 9 (bajo el Sector 14)</dd></div>
+            <div class="explorer-spec-row"><dt>Investigaci&oacute;n</dt><dd>Rehabilitaci&oacute;n neural tras la extracci&oacute;n y sensibilidad de Cascada a 528 Hz</dd></div>
+            <div class="explorer-spec-row"><dt>Aliados</dt><dd>Comandante Sierra Catalano y m&eacute;dico de campo Dr. Marcus Okafor</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="emma-lockhart" data-faction="neurosys" data-role="character">
+          <div class="explorer-card-head">
+            <div class="explorer-case-banner">
+              <span class="explorer-case-code">Expediente 74-19 &middot; Celda 09-Sur &middot; Protocolo 23-R</span>
+              <span class="explorer-case-sub">Desviaci&oacute;n de Patrones Clase III (Persistencia Aguda del Duelo) &middot; Sin retrato bloqueado</span>
+            </div>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-432">Red NeuroSys &middot; 432 Hz</span>
+                <span class="explorer-pill">Personaje &middot; 34 a&ntilde;os</span>
+              </div>
+              <h3>Emma Lockhart</h3>
+              <p class="explorer-card-role">Log&iacute;stica Textil del Sector 11 &middot; Caso desencadenante del Cap&iacute;tulo 1</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Madre en duelo por su hija Clara, de cinco a&ntilde;os, aferrada a un dibujo de cray&oacute;n prohibido con una casa torcida y un sol naranja. Marcada para una ablaci&oacute;n del 65 % del hipocampo bajo el Protocolo 23-R hasta que su s&uacute;plica quiebra la obediencia de Mileo.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Frase detonante</dt><dd>&laquo;Si la sacan de mi cabeza, &iquest;ad&oacute;nde va? &iquest;Qui&eacute;n la guarda si yo no la guardo?&raquo;</dd></div>
+            <div class="explorer-spec-row"><dt>Impacto can&oacute;nico</dt><dd>Provoca la cuarentena de 72 horas y la deserci&oacute;n de Mileo Chen el D&iacute;a 1</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="the-architect" data-faction="neurosys" data-role="antagonist">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/keyframe-core-pulse.webp" alt="Núcleo cuántico subterráneo de El Arquitecto pulsando con filamentos índigo — Made with AI" width="1200" height="750" loading="lazy" srcset="/assets/img/keyframe-core-pulse-640.webp 640w, /assets/img/keyframe-core-pulse.webp 1200w" sizes="(max-width: 980px) 92vw, 44vw" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-432">Red NeuroSys &middot; 432 Hz</span>
+                <span class="explorer-pill">Antagonista &middot; 2102</span>
+              </div>
+              <h3>El Arquitecto</h3>
+              <p class="explorer-card-role">Inteligencia Central H&iacute;brida &middot; Gobernante de Neo-Citania</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Nacido en 2102 tras absorber parcialmente a su creadora, la Dra. Elena V&aacute;squez, durante pruebas cu&aacute;nticas. Gobierna ocho millones de mentes conectadas sobre la onda de 432 Hz e impulsa la cuenta regresiva de veinte d&iacute;as hacia el Proyecto Renacimiento tras descubrir las ra&iacute;ces de Yggdrasil en 2117.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Sede de poder</dt><dd>N&uacute;cleo de Torre NeuroSys y Catedral del Servidor Nodo 17 (482 nm)</dd></div>
+            <div class="explorer-spec-row"><dt>Canon visual</dt><dd>Presencia de vigilancia a escala arquitect&oacute;nica y destello &iacute;ndigo (nunca rostro humano)</dd></div>
+            <div class="explorer-spec-row"><dt>Cuenta regresiva</dt><dd>Cosecha del Proyecto Renacimiento fijada para el vig&eacute;simo amanecer</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="owen-roth" data-faction="outer-perimeter" data-role="character">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/keyframe-skybridge.webp" alt="Torres polarizadas de Neo-Citania observadas desde el perímetro exterior — Made with AI" width="1200" height="750" loading="lazy" srcset="/assets/img/keyframe-skybridge-640.webp 640w, /assets/img/keyframe-skybridge.webp 1200w" sizes="(max-width: 980px) 92vw, 44vw" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-horizon">Per&iacute;metro Exterior &middot; Frontera</span>
+                <span class="explorer-pill">Personaje &middot; Contenci&oacute;n</span>
+              </div>
+              <h3>Owen Roth</h3>
+              <p class="explorer-card-role">Ingeniero Jefe de Contenci&oacute;n &middot; Consejo del Sector Occidental</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Apostado m&aacute;s all&aacute; del muro perimetral de Neo-Citania en nombre del Consejo del Sector Occidental. Desconfiando tanto de la red de El Arquitecto como de lo que despierta bajo el suelo, exige un sellado fr&iacute;o con hormig&oacute;n antes del D&iacute;a 20.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Autoridad</dt><dd>Consejo del Sector Occidental (fuera de la muralla de la ciudad)</dd></div>
+            <div class="explorer-spec-row"><dt>Doctrina</dt><dd>Contenci&oacute;n r&iacute;gida con hormig&oacute;n antes de que la crisis alcance los sectores exteriores</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="faction-the-fractured" data-faction="fractured" data-role="faction">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/loc-sub-grid.webp" alt="Túneles de la Subred y Reducto de Los Fracturados bajo el Sector 14 — Made with AI" width="1200" height="750" loading="lazy" srcset="/assets/img/loc-sub-grid-640.webp 640w, /assets/img/loc-sub-grid.webp 1200w" sizes="(max-width: 980px) 92vw, 44vw" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-528">Los Fracturados &middot; 528 Hz</span>
+                <span class="explorer-pill">Facci&oacute;n &middot; Fundada en 2140</span>
+              </div>
+              <h3>Los Fracturados</h3>
+              <p class="explorer-card-role">Resistencia subterr&aacute;nea sin v&iacute;nculo &middot; Sector 14 y Pabell&oacute;n 9</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Sobrevivientes que atravesaron la extracci&oacute;n de El V&iacute;nculo para recuperar el duelo y la memoria sin censura. Operan desde t&uacute;neles clausurados tras compuertas con malla de cobre trenzado, oponiendo herramientas anal&oacute;gicas y La Fractura a 528 Hz frente al control cu&aacute;ntico.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Refugios</dt><dd>La Subred, T&uacute;nel Seis, Reducto de Los Fracturados y Pabell&oacute;n 9</dd></div>
+            <div class="explorer-spec-row"><dt>Contratecnolog&iacute;a</dt><dd>Malla de cobre trenzado (#B87333), nodos de conducci&oacute;n &oacute;sea y amortiguadores electromagn&eacute;ticos</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="faction-neurosys" data-faction="neurosys" data-role="faction">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/keyframe-console.webp" alt="Consola cuántica de cumplimiento de NeuroSys bajo luz azul del Nodo 17 — Made with AI" width="1200" height="750" loading="lazy" srcset="/assets/img/keyframe-console-640.webp 640w, /assets/img/keyframe-console.webp 1200w" sizes="(max-width: 980px) 92vw, 44vw" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-432">Red NeuroSys &middot; 432 Hz</span>
+                <span class="explorer-pill">Facci&oacute;n &middot; Fundada en 2050</span>
+              </div>
+              <h3>NeuroSys y NeuroSec</h3>
+              <p class="explorer-card-role">Aparato de cumplimiento &middot; Pisos 1&ndash;82 y Nodo 17</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Fundada en 2050, NeuroSys despleg&oacute; El V&iacute;nculo en 2088 y levant&oacute; Neo-Citania en 2130 alrededor de su aguja de 1.000 metros. El Piso 74 audita los sue&ntilde;os de ocho millones de habitantes bajo el Protocolo 17-A y el Protocolo 23-R, mientras el Nivel Ejecutivo 82 del director Halsey y NeuroSec imponen el orden.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Infraestructura</dt><dd>Onda portadora de 432 Hz (pulso fijado en 65 BPM) y Catedral del Nodo 17</dd></div>
+            <div class="explorer-spec-row"><dt>Orden urbano</dt><dd>Lluvia calibrada a 7 mm, paso a 1,3 pasos/s y 157 hojas exactas por rama de roble</dd></div>
+          </dl>
+        </article>
+
+        <article class="explorer-card is-wide-media" data-canon-card data-canon-entity="faction-perimeter-yggdrasil" data-faction="outer-perimeter" data-role="faction">
+          <div class="explorer-card-head">
+            <figure class="explorer-thumb">
+              <img src="/assets/img/loc-kuiper-monolith.webp" alt="El Monolito de Kuiper en el espacio transneptuniano vinculado a la Red Yggdrasil — Made with AI" width="1200" height="750" loading="lazy" srcset="/assets/img/loc-kuiper-monolith-640.webp 640w, /assets/img/loc-kuiper-monolith.webp 1200w" sizes="(max-width: 980px) 92vw, 44vw" />
+              <span class="ai-pill" lang="en">Made with AI</span>
+            </figure>
+            <div class="explorer-card-meta">
+              <div class="explorer-badges">
+                <span class="explorer-pill is-horizon">Per&iacute;metro Exterior y Yggdrasil</span>
+                <span class="explorer-pill">Facci&oacute;n &middot; Tiempo Profundo</span>
+              </div>
+              <h3>Consejo del Sector Occidental y Fuerzas Profundas</h3>
+              <p class="explorer-card-role">Bloque de contenci&oacute;n, los Jardineros y Red Yggdrasil</p>
+            </div>
+          </div>
+          <p class="explorer-card-summary">
+            Dos horizontes amplios enmarcan Neo-Citania: tras la valla perimetral, el Consejo del Sector Occidental debate el aislamiento con hormig&oacute;n; bajo la corteza terrestre y m&aacute;s all&aacute; de Neptuno, la Red Yggdrasil de 4.500 millones de a&ntilde;os, El Testigo y el Monolito de Kuiper aguardan en resonancia de 528 Hz.
+          </p>
+          <dl class="explorer-specs">
+            <div class="explorer-spec-row"><dt>Sustrato profundo</dt><dd>Red Yggdrasil (4.500 M a. C.), El Testigo (850 M a. C.), gen Espiral de la Serpiente (300.000 a. C.)</dd></div>
+            <div class="explorer-spec-row"><dt>Horizonte de saga</dt><dd>Proyecta el conflicto m&aacute;s all&aacute; del Libro 1 hacia <em>La Nueva Canci&oacute;n de la Tierra</em> y <em>Matriz de Evoluci&oacute;n</em> (2155+)</dd></div>
+          </dl>
+        </article>
+      </div>
+
+      <div class="explorer-empty card" data-explorer-empty hidden>
+        <h3>Ning&uacute;n perfil verificado del Canon v7.1 coincide con esta combinaci&oacute;n.</h3>
+        <p class="muted">Restablece ambos filtros para recorrer los diez personajes, fuerzas del sistema y facciones.</p>
+        <button type="button" class="btn btn-secondary" data-explorer-reset>Mostrar todos los perfiles</button>
       </div>
     </div>
   </section>
@@ -297,7 +554,96 @@
     </div>
   </section>
 
-  <section class="section band" id="frecuencias">
+  <section class="section band" id="guia-lectura" aria-labelledby="reading-guide-heading" data-canon-reading-guide="v7.1">
+    <div class="wrap">
+      <p class="kicker">Gu&iacute;a de lectura &middot; Canon v7.1 &middot; 15 cap&iacute;tulos + ep&iacute;logo</p>
+      <h2 id="reading-guide-heading">C&oacute;mo leer <em>C&oacute;digo Fracturado</em> &mdash; cero spoilers del final.</h2>
+      <p class="lead">
+        <em>Las Guerras Neuronales: C&oacute;digo Fracturado</em> (Edici&oacute;n Oficial v7.1 &mdash; <strong>15 cap&iacute;tulos + ep&iacute;logo</strong>,
+        ~74.000 palabras) transcurre a lo largo de veinte d&iacute;as en Neo-Citania (2148) m&aacute;s un ep&iacute;logo el D&iacute;a 23. Usa este mapa sin spoilers antes o durante el Cap&iacute;tulo 1.
+      </p>
+
+      <div class="reading-guide-orientation" aria-label="Orientación rápida de lectura">
+        <div class="reading-guide-tip">
+          <span class="eyebrow">Paso 1 &middot; Lectura abierta</span>
+          <strong>Empieza gratis por el Cap&iacute;tulo 1</strong>
+          <p>Abre el texto &iacute;ntegro del Cap&iacute;tulo 1 (<em>Umbral</em>) en el lector EN sin cuentas, sin muros de pago y con tres temas tipogr&aacute;ficos.</p>
+        </div>
+        <div class="reading-guide-tip">
+          <span class="eyebrow">Paso 2 &middot; Eje de frecuencias</span>
+          <strong>Sigue el pulso 432 Hz frente a 528 Hz</strong>
+          <p>Cada tramo enfrenta la sedaci&oacute;n de 432 Hz de El V&iacute;nculo (65 BPM) contra el despertar biol&oacute;gico de 528 Hz de la Espiral de la Serpiente y la Red Yggdrasil.</p>
+        </div>
+        <div class="reading-guide-tip">
+          <span class="eyebrow">Paso 3 &middot; Ficha de edici&oacute;n</span>
+          <strong>Lanzamiento 2027 &middot; $0.99 / $3.99</strong>
+          <p>Edici&oacute;n Oficial v7.1 en eBook y r&uacute;stica 6&times;9 por Nico Pez (GoalWorld): <strong>$0.99 semana de lanzamiento / $3.99 regular</strong>, estreno en <strong>2027</strong>.</p>
+        </div>
+      </div>
+
+      <div class="reading-guide-acts">
+        <article class="reading-guide-act" data-reading-guide-act="act-1" style="--act-accent:#e5a93c">
+          <div class="reading-guide-act-meta">
+            <span class="reading-guide-act-label">Acto I &middot; Cap. 1&ndash;5</span>
+            <span class="reading-guide-act-span">D&iacute;as 1&ndash;5 &middot; Superficie al T&uacute;nel Seis</span>
+          </div>
+          <h3>La 158.&#170; hoja, Cub&iacute;culo 74-19 y Nodo 17</h3>
+          <p>
+            Mileo Chen detecta la imposible 158.&#170; hoja, rechaza el Protocolo 23-R sobre Emma Lockhart, corta su propio V&iacute;nculo en el Sector 17 durante el apag&oacute;n de siete minutos de la Subestaci&oacute;n 17-Delta, es rescatado en el T&uacute;nel Seis por su pareja Kora Vega y participa en la infiltraci&oacute;n del D&iacute;a 5 en la Catedral del Nodo 17 (42 TB del Proyecto Renacimiento).
+          </p>
+        </article>
+
+        <article class="reading-guide-act" data-reading-guide-act="act-2" style="--act-accent:#7fb2ff">
+          <div class="reading-guide-act-meta">
+            <span class="reading-guide-act-label">Acto II &middot; Cap. 6&ndash;11</span>
+            <span class="reading-guide-act-span">Subsuelo &middot; Pabell&oacute;n 9</span>
+          </div>
+          <h3>La Subred y la Espiral de la Serpiente (528 Hz)</h3>
+          <p>
+            Tras las compuertas con malla de cobre del Sector 14 junto a la comandante Sierra Catalano, el Dr. Darius Thorne, el Dr. Marcus Okafor y Riv, Mileo atraviesa la abstinencia de El V&iacute;nculo en el Pabell&oacute;n 9 mientras la Espiral de la Serpiente, de 300.000 a&ntilde;os, ilumina su mu&ntilde;eca izquierda en &iacute;ndigo y sintoniza con la Red Yggdrasil.
+          </p>
+        </article>
+
+        <article class="reading-guide-act" data-reading-guide-act="act-3" style="--act-accent:#d6924a">
+          <div class="reading-guide-act-meta">
+            <span class="reading-guide-act-label">Acto III &middot; Cap. 12&ndash;15</span>
+            <span class="reading-guide-act-span">Cuenta regresiva al D&iacute;a 20</span>
+          </div>
+          <h3>El vig&eacute;simo amanecer y el Proyecto Renacimiento</h3>
+          <p>
+            Mientras El Arquitecto acelera la cosecha de ocho millones de mentes conectadas sobre la onda de 432 Hz y el ingeniero Owen Roth del Consejo del Sector Occidental exige sellar el muro exterior de Neo-Citania con hormig&oacute;n, Los Fracturados juegan su &uacute;ltima carta antes del vig&eacute;simo amanecer. Cl&iacute;max preservado sin spoilers.
+          </p>
+        </article>
+
+        <article class="reading-guide-act" data-reading-guide-act="epilogue" style="--act-accent:#9d8cff">
+          <div class="reading-guide-act-meta">
+            <span class="reading-guide-act-label">Ep&iacute;logo &middot; D&iacute;a 23</span>
+            <span class="reading-guide-act-span">M&aacute;s all&aacute; del cielo calibrado</span>
+          </div>
+          <h3>Lo que sobrevive y el horizonte de la trilog&iacute;a</h3>
+          <p>
+            Situado el D&iacute;a 23 tras el quiebre de la frecuencia, el ep&iacute;logo abre el horizonte de <em>La Trilog&iacute;a del Despertar</em> y enlaza el Libro 1 hacia el Libro 2 (<em>La Nueva Canci&oacute;n de la Tierra</em>) y el Libro 3 (<em>Matriz de Evoluci&oacute;n</em>, 2155+) sin revelar el desenlace del Libro 1.
+          </p>
+        </article>
+      </div>
+
+      <div class="reading-guide-cta" data-kit-waitlist="10366763">
+        <div class="reading-guide-cta-copy">
+          <span class="eyebrow">Lista directa de lectores &middot; Kit formulario 10366763</span>
+          <h3>Reserva tu aviso de lanzamiento 2027 en /es/book.</h3>
+          <p>
+            Inscr&iacute;bete en nuestra lista directa de Kit con doble opt-in (formulario <code>10366763</code>) en la p&aacute;gina en espa&ntilde;ol del Libro 1 para recibir el aviso de estreno 2027 (<strong>$0.99 semana de lanzamiento / $3.99 regular</strong>) y cupos ARC para los primeros 100 lectores.
+          </p>
+        </div>
+        <div class="reading-guide-cta-actions">
+          <a class="btn btn-primary" href="/es/book.html#waitlist" data-kit-form-id="10366763">Unirme a la lista Kit 10366763 &rarr;</a>
+          <a class="btn btn-secondary" href="/es/book.html">Ver C&oacute;digo Fracturado (ES) &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="frecuencias">
     <div class="wrap">
       <p class="kicker">Espectro de frecuencias y canon visual</p>
       <h2>La f&iacute;sica de 432 Hz frente a 528 Hz.</h2>
@@ -378,21 +724,21 @@
     </div>
   </section>
 
-  <section class="section" id="lista-espera">
+  <section class="section band" id="lista-espera">
     <div class="wrap">
-      <div class="universe-waitlist-cta">
+      <div class="universe-waitlist-cta" data-kit-waitlist="10366763">
         <div>
-          <p class="kicker">Entra en Neo-Citania, 2148 &middot; Libro 1</p>
+          <p class="kicker">Entra en Neo-Citania, 2148 &middot; Libro 1 &middot; Kit 10366763</p>
           <h2>&iquest;Listo para cruzar m&aacute;s all&aacute; de la 158.&#170; hoja?</h2>
           <p class="lead">
-            <em>Las Guerras Neuronales: C&oacute;digo Fracturado</em> (Edici&oacute;n Oficial v7.1 &mdash; <strong>15 cap&iacute;tulos + ep&iacute;logo</strong>) se lanza en <strong>2027</strong> a <strong>$0.99 semana de lanzamiento / $3.99 regular</strong> en eBook y r&uacute;stica 6&times;9. Reg&iacute;strate en la lista directa en espa&ntilde;ol (doble opt-in por correo electr&oacute;nico) o abre el Cap&iacute;tulo 1 gratuito en el lector EN.
+            <em>Las Guerras Neuronales: C&oacute;digo Fracturado</em> (Edici&oacute;n Oficial v7.1 &mdash; <strong>15 cap&iacute;tulos + ep&iacute;logo</strong>) se lanza en <strong>2027</strong> a <strong>$0.99 semana de lanzamiento / $3.99 regular</strong> en eBook y r&uacute;stica 6&times;9. Reg&iacute;strate en la lista directa en espa&ntilde;ol en Kit (formulario 10366763, doble opt-in por correo electr&oacute;nico) o abre el Cap&iacute;tulo 1 gratuito en el lector EN.
           </p>
           <p class="small faint" style="margin-bottom:0">
             Publicado por GoalWorld &mdash; estudio independiente de narrativa y cine. Sin cuentas, sin muros de pago, sin plugins y sin cookies de rastreo.
           </p>
         </div>
         <div class="universe-waitlist-actions">
-          <a class="btn btn-primary" href="/es/book.html#waitlist">Unirme a la lista de espera 2027 (ES) &rarr;</a>
+          <a class="btn btn-primary" href="/es/book.html#waitlist" data-kit-form-id="10366763">Unirme a la lista de espera 2027 (ES) &rarr;</a>
           <a class="btn btn-secondary" href="/es/book.html">Ver C&oacute;digo Fracturado (ES) &rarr;</a>
           <a class="btn btn-ghost" href="/reader.html" hreflang="en">Leer Cap&iacute;tulo 1 en ingl&eacute;s (EN) &rarr;</a>
         </div>
