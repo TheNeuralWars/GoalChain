@@ -7,6 +7,7 @@ export * from './utils/retry.js';
 export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
 export * from './replayProof.js';
+export * from './sessionKey.js';
 export declare const SEEDS: {
     CONFIG: string;
     STAKE: string;
@@ -20,4 +21,5 @@ export declare const SEEDS: {
     MARKET: string;
     MARKET_VAULT: string;
     POSITION: string;
+    SESSION: string;
 };

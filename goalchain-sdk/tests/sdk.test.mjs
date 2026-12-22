@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { Keypair, PublicKey } from '@solana/web3.js';
 import {
   PROGRAM_ID,
   SEEDS,
@@ -45,6 +46,30 @@ import {
   computeReplayRoot,
   createReplayProofCommitment,
   verifyReplayProof,
+  SESSION_SEED,
+  DEVNET_SANDBOX_HUD_BADGE,
+  MIN_SESSION_TTL_SECONDS,
+  MAX_SESSION_TTL_SECONDS,
+  SESSION_ACTION_BITS,
+  ALLOWED_GAMEPLAY_MASK,
+  SessionKeyError,
+  SessionNonceTracker,
+  assertValidGameplayMask,
+  assertValidSingleActionBit,
+  assertValidSessionTtl,
+  decodeActionMask,
+  deriveSessionGrantPda,
+  createSessionGrant,
+  signSessionGrant,
+  verifySessionGrantSignature,
+  validateSessionGrant,
+  canExecuteAction,
+  isSessionExpired,
+  getSessionRemainingTtlSeconds,
+  revokeSessionGrant,
+  createActionEnvelope,
+  signActionEnvelope,
+  verifyActionEnvelope,
 } from '../dist/index.js';
 
 test('SDK exports valid PROGRAM_ID, SEEDS, and IDL aligned to devnet program', () => {
@@ -1118,4 +1143,220 @@ test('Opus+Neon Proof-of-Matchday hardening: strict config aliasing, lone surrog
   });
   assert.equal(badScoreShape.valid, false);
   assert.equal(badScoreShape.reason, 'invalid_input');
+});
+
+// ─── Devnet Ephemeral Session Keys & Gameplay Action Bitmask Tests ───────────
+
+test('SessionKey bitmask enforces gameplay-only actions (0b1111) and rejects zero/privileged bits', () => {
+  assert.equal(SEEDS.SESSION, 'session');
+  assert.equal(SESSION_SEED, 'session');
+  assert.equal(DEVNET_SANDBOX_HUD_BADGE, 'Devnet Sandbox Session · Play Credits Only · Zero Real Funds');
+  assert.equal(SESSION_ACTION_BITS.FEED_POTION, 1 << 0);
+  assert.equal(SESSION_ACTION_BITS.EQUIP_LOCKER_ITEM, 1 << 1);
+  assert.equal(SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE, 1 << 2);
+  assert.equal(SESSION_ACTION_BITS.CLAIM_DAILY_PLAY_CREDITS, 1 << 3);
+  assert.equal(ALLOWED_GAMEPLAY_MASK, 0b1111);
+
+  assert.equal(assertValidGameplayMask(ALLOWED_GAMEPLAY_MASK), 15);
+  assert.deepEqual(decodeActionMask(SESSION_ACTION_BITS.FEED_POTION | SESSION_ACTION_BITS.CLAIM_DAILY_PLAY_CREDITS), [
+    'FEED_POTION',
+    'CLAIM_DAILY_PLAY_CREDITS',
+  ]);
+
+  const manager = Keypair.generate().publicKey.toBase58();
+  const sessionKey = Keypair.generate().publicKey.toBase58();
+
+  for (const badMask of [0, -1, 1 << 4, 0b10000, 0b11111, 0x100, 0xffff, 1.5, Number.NaN, '15', null]) {
+    assert.throws(
+      () => assertValidGameplayMask(badMask),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+      `expected mask ${String(badMask)} to be rejected`,
+    );
+    assert.throws(
+      () => createSessionGrant({ manager, sessionKey, actionMask: badMask }),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+    );
+  }
+
+  for (const badBit of [0, 3, 1 << 4, 0b1111, -1, 1.5]) {
+    assert.throws(
+      () => assertValidSingleActionBit(badBit),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_BIT',
+    );
+  }
+});
+
+test('SessionKey enforces hard TTL bounds [60, 86400] and strict Devnet/Localnet guardrails', () => {
+  assert.equal(MIN_SESSION_TTL_SECONDS, 60);
+  assert.equal(MAX_SESSION_TTL_SECONDS, 86_400);
+
+  const manager = Keypair.generate().publicKey.toBase58();
+  const sessionKey = Keypair.generate().publicKey.toBase58();
+  const nowSec = 1_800_000_000;
+
+  assert.equal(assertValidSessionTtl(60), 60);
+  assert.equal(assertValidSessionTtl(86_400), 86_400);
+
+  for (const badTtl of [0, -60, 59, 86_401, 100_000, 60.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => createSessionGrant({ manager, sessionKey, ttlSeconds: badTtl, issuedAt: nowSec }),
+      (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
+      `expected TTL ${String(badTtl)} to be rejected`,
+    );
+  }
+
+  // Mainnet cluster & mainnet RPC URL must throw DevnetGuardrailError
+  for (const badCluster of ['mainnet', 'mainnet-beta', 'testnet', 'prod']) {
+    assert.throws(
+      () => createSessionGrant({ manager, sessionKey, cluster: badCluster, issuedAt: nowSec }),
+      (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+    );
+  }
+  for (const badRpc of [
+    'https://api.mainnet-beta.solana.com',
+    'https://mainnet.helius-rpc.com/?api-key=demo',
+    'http://api.devnet.solana.com',
+  ]) {
+    assert.throws(
+      () => createSessionGrant({ manager, sessionKey, rpcUrl: badRpc, issuedAt: nowSec }),
+      (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+    );
+  }
+
+  // Valid devnet & localnet grants succeed with deterministic PDA
+  const devGrant = createSessionGrant({
+    manager,
+    sessionKey,
+    cluster: 'devnet',
+    rpcUrl: 'https://api.devnet.solana.com',
+    ttlSeconds: 86_400,
+    issuedAt: nowSec,
+  });
+  const localGrant = createSessionGrant({
+    manager,
+    sessionKey,
+    cluster: 'localnet',
+    rpcUrl: 'http://127.0.0.1:8899',
+    ttlSeconds: 60,
+    issuedAt: nowSec,
+  });
+
+  assert.equal(devGrant.cluster, 'devnet');
+  assert.equal(devGrant.hudBadge, DEVNET_SANDBOX_HUD_BADGE);
+  assert.equal(localGrant.cluster, 'localnet');
+  assert.equal(isSessionExpired(localGrant, nowSec + 59), false);
+  assert.equal(isSessionExpired(localGrant, nowSec + 60), true);
+  assert.equal(getSessionRemainingTtlSeconds(localGrant, nowSec + 45), 15);
+  assert.equal(getSessionRemainingTtlSeconds(localGrant, nowSec + 60), 0);
+
+  // Deterministic PDA derivation matches ['session', manager, sessionKey]
+  const derived = deriveSessionGrantPda(manager, sessionKey, PROGRAM_ID);
+  const [expectedPda, expectedBump] = PublicKey.findProgramAddressSync(
+    [
+      new TextEncoder().encode('session'),
+      new PublicKey(manager).toBytes(),
+      new PublicKey(sessionKey).toBytes(),
+    ],
+    PROGRAM_ID,
+  );
+  assert.equal(derived.pdaBase58, expectedPda.toBase58());
+  assert.equal(derived.bump, expectedBump);
+  assert.equal(devGrant.pda, derived.pdaBase58);
+  assert.equal(devGrant.pdaBump, derived.bump);
+});
+
+test('SessionKey Ed25519 & HMAC signing, action permissions, revocation, and nonce anti-replay', async () => {
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+  const attackerKp = Keypair.generate();
+  const nowSec = 1_800_000_000;
+  const hmacSecret = 'devnet-sandbox-hmac-test-secret';
+
+  const scopedMask = SESSION_ACTION_BITS.FEED_POTION | SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE;
+  const unsignedGrant = createSessionGrant({
+    manager: managerKp.publicKey,
+    sessionKey: sessionKp.publicKey,
+    actionMask: scopedMask,
+    ttlSeconds: 3_600,
+    issuedAt: nowSec,
+  });
+
+  // Ed25519 grant sign & verify
+  const edGrant = await signSessionGrant(unsignedGrant, {
+    scheme: 'ed25519',
+    secretKey: managerKp.secretKey,
+  });
+  assert.equal(await verifySessionGrantSignature(edGrant, { scheme: 'ed25519' }), true);
+  assert.equal(
+    await verifySessionGrantSignature(edGrant, { scheme: 'ed25519', publicKey: attackerKp.publicKey }),
+    false,
+  );
+  assert.equal(
+    await verifySessionGrantSignature({ ...edGrant, actionMask: ALLOWED_GAMEPLAY_MASK }, { scheme: 'ed25519' }),
+    false,
+  );
+
+  // HMAC-SHA256 grant sign & verify (sync via createSessionGrant + validateSessionGrant)
+  const hmacGrant = createSessionGrant({
+    manager: managerKp.publicKey,
+    sessionKey: sessionKp.publicKey,
+    actionMask: scopedMask,
+    ttlSeconds: 3_600,
+    issuedAt: nowSec,
+    hmacSecret,
+  });
+  assert.equal(validateSessionGrant(hmacGrant, { nowSec: nowSec + 10, hmacSecret }).valid, true);
+  assert.equal(validateSessionGrant(hmacGrant, { nowSec: nowSec + 10, hmacSecret: 'wrong-secret' }).valid, false);
+  assert.equal(validateSessionGrant({ ...hmacGrant, hudBadge: 'Fake Badge' }, { nowSec }).reason, 'invalid_hud_badge');
+
+  // Action permission enforcement
+  assert.equal(canExecuteAction(edGrant, SESSION_ACTION_BITS.FEED_POTION, nowSec + 10), true);
+  assert.equal(canExecuteAction(edGrant, SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE, nowSec + 10), true);
+  assert.equal(canExecuteAction(edGrant, SESSION_ACTION_BITS.EQUIP_LOCKER_ITEM, nowSec + 10), false);
+  assert.equal(canExecuteAction(edGrant, 1 << 4, nowSec + 10), false);
+  assert.equal(canExecuteAction(edGrant, SESSION_ACTION_BITS.FEED_POTION, nowSec + 3_600), false);
+
+  // Action envelope signing (Ed25519 & HMAC)
+  const envelope = createActionEnvelope({
+    grant: edGrant,
+    actionBit: SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 1,
+    payload: { playerId: 'home_9', potion: 'stamina_boost' },
+    issuedAt: nowSec + 5,
+  });
+  const signedEdEnv = await signActionEnvelope(envelope, {
+    scheme: 'ed25519',
+    secretKey: sessionKp.secretKey,
+  });
+  assert.equal(await verifyActionEnvelope(signedEdEnv, edGrant, { scheme: 'ed25519' }, nowSec + 10), true);
+  assert.equal(
+    await verifyActionEnvelope({ ...signedEdEnv, nonce: 2 }, edGrant, { scheme: 'ed25519' }, nowSec + 10),
+    false,
+  );
+  const signedHmacEnv = await signActionEnvelope(envelope, { scheme: 'hmac-sha256', secret: hmacSecret });
+  assert.equal(
+    await verifyActionEnvelope(signedHmacEnv, edGrant, { scheme: 'hmac-sha256', secret: hmacSecret }, nowSec + 10),
+    true,
+  );
+
+  // Revocation is immutable and immediately disables execution & validation
+  const revoked = revokeSessionGrant(edGrant, 'player_clicked_end_session', nowSec + 20);
+  assert.equal(edGrant.revoked, false, 'revokeSessionGrant must not mutate original grant');
+  assert.equal(revoked.revoked, true);
+  assert.equal(revoked.revocationReason, 'player_clicked_end_session');
+  assert.equal(canExecuteAction(revoked, SESSION_ACTION_BITS.FEED_POTION, nowSec + 25), false);
+  assert.equal(validateSessionGrant(revoked, { nowSec: nowSec + 25 }).reason, 'revoked');
+  assert.equal(await verifyActionEnvelope(signedEdEnv, revoked, { scheme: 'ed25519' }, nowSec + 25), false);
+
+  // Explicit Nonce / Replay Tracker
+  const tracker = new SessionNonceTracker({ maxSessions: 2, maxStringNoncesPerSession: 2 });
+  assert.equal(tracker.consume(edGrant.sessionId, 1).accepted, true);
+  assert.equal(tracker.consume(edGrant.sessionId, 3).accepted, true);
+  assert.equal(tracker.consume(edGrant.sessionId, 3).reason, 'nonce_replay');
+  assert.equal(tracker.consume(edGrant.sessionId, 2).reason, 'nonce_not_monotonic');
+  assert.equal(tracker.consume(edGrant.sessionId, 0).reason, 'invalid_nonce');
+  assert.equal(tracker.consume(edGrant.sessionId, 'str-1').accepted, true);
+  assert.equal(tracker.consume(edGrant.sessionId, 'str-1').reason, 'nonce_replay');
+  assert.equal(tracker.consume(edGrant.sessionId, 'str-2').accepted, true);
+  assert.equal(tracker.consume(edGrant.sessionId, 'str-3').reason, 'nonce_capacity_exceeded');
 });

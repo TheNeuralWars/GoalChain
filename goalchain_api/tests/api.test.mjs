@@ -6,9 +6,12 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+const { Keypair } = require('@solana/web3.js');
+const sdk = require('@goalchain/sdk');
 const security = require('../dist/security.js');
 const tactical = require('../dist/services/tacticalAnalyzer.js');
-const { app } = require('../dist/index.js');
+const { DevnetSessionRelayer } = require('../dist/services/devnetRelayer.js');
+const { app, devnetSessionRelayer } = require('../dist/index.js');
 
 const VALID_PUBKEY_A = 'FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXdNcBwg';
 const VALID_PUBKEY_B = 'So11111111111111111111111111111111111111112';
@@ -1026,4 +1029,429 @@ test('Neon-xhigh adversarial hardening: Unicode homoglyph/BiDi/Tag injection neu
   const nullRes = tactical.analyzeTactics(null);
   assert.equal(nullRes.mode, 'deterministic');
   assert.equal(nullRes.spendUsd, 0);
+});
+
+// ─── Devnet Sandbox Session Relayer Unit & Express Integration Tests ─────────
+
+test('DevnetSessionRelayer enforces mainnet rejection, TTL <= 86400s, gameplay bitmask, anti-replay nonces, rate limits, revocation, and honest HUD', async () => {
+  const EXPECTED_HUD = 'Devnet Sandbox Session · Play Credits Only · Zero Real Funds';
+  assert.equal(sdk.DEVNET_SANDBOX_HUD_BADGE, EXPECTED_HUD);
+
+  // 1. Mainnet cluster / RPC throws DevnetGuardrailError in constructor & methods
+  assert.throws(() => new DevnetSessionRelayer({ cluster: 'mainnet-beta' }), sdk.DevnetGuardrailError);
+  assert.throws(
+    () => new DevnetSessionRelayer({ rpcUrl: 'https://api.mainnet-beta.solana.com' }),
+    sdk.DevnetGuardrailError,
+  );
+
+  let fakeNowMs = 1_800_000_000_000;
+  const relayer = new DevnetSessionRelayer({
+    cluster: 'devnet',
+    maxSessions: 3,
+    maxActiveSessionsPerManager: 2,
+    maxActionsPerSession: 4,
+    sessionRateLimitMax: 3,
+    sessionRateLimitWindowMs: 60_000,
+    managerRateLimitMax: 5,
+    managerRateLimitWindowMs: 60_000,
+    now: () => fakeNowMs,
+  });
+
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+  const otherKp = Keypair.generate();
+
+  await assert.rejects(
+    () =>
+      relayer.registerGrant({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        cluster: 'mainnet-beta',
+      }),
+    sdk.DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () =>
+      relayer.registerGrant({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        rpcUrl: 'https://mainnet.helius-rpc.com/?api-key=demo',
+      }),
+    sdk.DevnetGuardrailError,
+  );
+
+  // 2. Rejects TTL > 86400s, TTL < 60s, zero bitmask, and privileged bitmask
+  const badTtlHigh = await relayer.registerGrant({
+    manager: managerKp.publicKey.toBase58(),
+    sessionKey: sessionKp.publicKey.toBase58(),
+    ttlSeconds: 86_401,
+  });
+  assert.equal(badTtlHigh.ok, false);
+  assert.equal(badTtlHigh.code, 'INVALID_TTL');
+  assert.equal(badTtlHigh.hudBadge, EXPECTED_HUD);
+
+  const badTtlLow = await relayer.registerGrant({
+    manager: managerKp.publicKey.toBase58(),
+    sessionKey: sessionKp.publicKey.toBase58(),
+    ttlSeconds: 59,
+  });
+  assert.equal(badTtlLow.ok, false);
+  assert.equal(badTtlLow.code, 'INVALID_TTL');
+
+  const zeroMask = await relayer.registerGrant({
+    manager: managerKp.publicKey.toBase58(),
+    sessionKey: sessionKp.publicKey.toBase58(),
+    actionMask: 0,
+  });
+  assert.equal(zeroMask.ok, false);
+  assert.equal(zeroMask.code, 'INVALID_ACTION_MASK');
+
+  const privMask = await relayer.registerGrant({
+    manager: managerKp.publicKey.toBase58(),
+    sessionKey: sessionKp.publicKey.toBase58(),
+    actionMask: sdk.ALLOWED_GAMEPLAY_MASK | (1 << 4),
+  });
+  assert.equal(privMask.ok, false);
+  assert.equal(privMask.code, 'INVALID_ACTION_MASK');
+
+  // 3. Valid Ed25519-signed grant registers cleanly
+  const issuedAt = Math.floor(fakeNowMs / 1000);
+  const signedGrant = await sdk.signSessionGrant(
+    sdk.createSessionGrant({
+      manager: managerKp.publicKey,
+      sessionKey: sessionKp.publicKey,
+      actionMask: sdk.SESSION_ACTION_BITS.FEED_POTION | sdk.SESSION_ACTION_BITS.CLAIM_DAILY_PLAY_CREDITS,
+      ttlSeconds: 3_600,
+      issuedAt,
+      maxActions: 4,
+    }),
+    { scheme: 'ed25519', secretKey: managerKp.secretKey },
+  );
+
+  const registered = await relayer.registerGrant({
+    manager: signedGrant.manager,
+    sessionKey: signedGrant.sessionKey,
+    actionMask: signedGrant.actionMask,
+    ttlSeconds: signedGrant.ttlSeconds,
+    issuedAt: signedGrant.issuedAt,
+    maxActions: signedGrant.maxActions,
+    signatureScheme: signedGrant.signatureScheme,
+    signature: signedGrant.signature,
+  });
+  assert.equal(registered.ok, true);
+  assert.equal(registered.hudBadge, EXPECTED_HUD);
+  assert.equal(registered.grant.sessionId, signedGrant.sessionId);
+
+  // 4. Forged action signature fails closed (401) WITHOUT burning nonce 1
+  const env1 = sdk.createActionEnvelope({
+    grant: signedGrant,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 1,
+    payload: { playerId: 'home_9' },
+    issuedAt,
+  });
+  const forgedEnv = await sdk.signActionEnvelope(env1, {
+    scheme: 'ed25519',
+    secretKey: otherKp.secretKey,
+  });
+  const badSigRes = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: env1.actionBit,
+    nonce: 1,
+    payload: { playerId: 'home_9' },
+    issuedAt,
+    signatureScheme: 'ed25519',
+    signature: forgedEnv.signature,
+  });
+  assert.equal(badSigRes.ok, false);
+  assert.equal(badSigRes.statusCode, 401);
+  assert.equal(badSigRes.code, 'INVALID_SIGNATURE');
+
+  // 5. Genuine Ed25519-signed action succeeds with nonce 1
+  const validEnv1 = await sdk.signActionEnvelope(env1, {
+    scheme: 'ed25519',
+    secretKey: sessionKp.secretKey,
+  });
+  const relay1 = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: validEnv1.actionBit,
+    nonce: 1,
+    payload: { playerId: 'home_9' },
+    issuedAt,
+    signatureScheme: 'ed25519',
+    signature: validEnv1.signature,
+  });
+  assert.equal(relay1.ok, true);
+  assert.equal(relay1.hudBadge, EXPECTED_HUD);
+  assert.equal(relay1.receipt.signatureVerified, true);
+  assert.equal(relay1.receipt.realFundsMoved, false);
+  assert.equal(relay1.receipt.playCreditsOnly, true);
+
+  // 6. Nonce replay & ungranted/privileged action bit rejected
+  const replay1 = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 1,
+  });
+  assert.equal(replay1.ok, false);
+  assert.equal(replay1.statusCode, 409);
+  assert.equal(replay1.code, 'NONCE_REPLAY');
+
+  const privAction = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: 1 << 4,
+    nonce: 2,
+  });
+  assert.equal(privAction.ok, false);
+  assert.equal(privAction.statusCode, 403);
+
+  const ungrantedAction = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.EQUIP_LOCKER_ITEM,
+    nonce: 2,
+  });
+  assert.equal(ungrantedAction.ok, false);
+  assert.equal(ungrantedAction.statusCode, 403);
+  assert.equal(ungrantedAction.code, 'ACTION_NOT_PERMITTED');
+
+  // 7. Per-session rate limit triggers 429 on 4th action in same 60s window
+  assert.equal((await relayer.relayAction({ sessionId: signedGrant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 2 })).ok, true);
+  assert.equal((await relayer.relayAction({ sessionId: signedGrant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.CLAIM_DAILY_PLAY_CREDITS, nonce: 3 })).ok, true);
+  const rateLimited = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 4,
+  });
+  assert.equal(rateLimited.ok, false);
+  assert.equal(rateLimited.statusCode, 429);
+  assert.equal(rateLimited.code, 'SESSION_RATE_LIMIT_EXCEEDED');
+  assert.ok(rateLimited.retryAfterSec >= 1);
+
+  // Advance clock past rate-limit window -> 4th action hits action cap on 5th
+  fakeNowMs += 61_000;
+  assert.equal((await relayer.relayAction({ sessionId: signedGrant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 5 })).ok, true);
+  const capHit = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 6,
+  });
+  assert.equal(capHit.ok, false);
+  assert.equal(capHit.statusCode, 429);
+  assert.equal(capHit.code, 'SESSION_ACTION_CAP_EXCEEDED');
+
+  // 8. Explicit revocation rejects wrong manager and blocks all future relays + re-registration
+  const wrongMgrRevoke = relayer.revokeSession({
+    sessionId: signedGrant.sessionId,
+    manager: otherKp.publicKey.toBase58(),
+  });
+  assert.equal(wrongMgrRevoke.ok, false);
+  assert.equal(wrongMgrRevoke.statusCode, 403);
+
+  const revoked = relayer.revokeSession({
+    sessionId: signedGrant.sessionId,
+    manager: managerKp.publicKey.toBase58(),
+    reason: 'arcade_logout',
+  });
+  assert.equal(revoked.ok, true);
+  assert.equal(revoked.revoked, true);
+  assert.equal(revoked.hudBadge, EXPECTED_HUD);
+
+  const afterRevoke = await relayer.relayAction({
+    sessionId: signedGrant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 7,
+  });
+  assert.equal(afterRevoke.ok, false);
+  assert.equal(afterRevoke.statusCode, 403);
+  assert.equal(afterRevoke.code, 'SESSION_REVOKED');
+
+  const statusAfter = relayer.getSessionStatus(signedGrant.sessionId);
+  assert.equal(statusAfter.ok, true);
+  assert.equal(statusAfter.session.active, false);
+  assert.equal(statusAfter.session.revoked, true);
+  assert.equal(statusAfter.session.remainingTtlSeconds, 0);
+});
+
+test('Express HTTP integration: /api/devnet/session/{grant,relay,revoke,:sessionId} endpoints', async () => {
+  const EXPECTED_HUD = 'Devnet Sandbox Session · Play Credits Only · Zero Real Funds';
+  devnetSessionRelayer.reset();
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const managerKp = Keypair.generate();
+    const sessionKp = Keypair.generate();
+
+    // 1. Mainnet cluster & mainnet RPC rejected with 403 DEVNET_GUARDRAIL_VIOLATION
+    const mainnetClusterRes = await fetch(`${baseUrl}/api/devnet/session/grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        cluster: 'mainnet-beta',
+      }),
+    });
+    assert.equal(mainnetClusterRes.status, 403);
+    const mainnetClusterJson = await mainnetClusterRes.json();
+    assert.equal(mainnetClusterJson.code, 'DEVNET_GUARDRAIL_VIOLATION');
+    assert.equal(mainnetClusterJson.hudBadge, EXPECTED_HUD);
+
+    const mainnetRpcRes = await fetch(`${baseUrl}/api/devnet/session/grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        rpcUrl: 'https://api.mainnet-beta.solana.com',
+      }),
+    });
+    assert.equal(mainnetRpcRes.status, 403);
+
+    // 2. TTL > 86400s and privileged bitmask rejected with 400
+    const badTtlRes = await fetch(`${baseUrl}/api/devnet/session/grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        ttlSeconds: 90_000,
+      }),
+    });
+    assert.equal(badTtlRes.status, 400);
+    assert.equal((await badTtlRes.json()).code, 'INVALID_TTL');
+
+    const badMaskRes = await fetch(`${baseUrl}/api/devnet/session/grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        manager: managerKp.publicKey.toBase58(),
+        sessionKey: sessionKp.publicKey.toBase58(),
+        actionMask: 1 << 4,
+      }),
+    });
+    assert.equal(badMaskRes.status, 400);
+    assert.equal((await badMaskRes.json()).code, 'INVALID_ACTION_MASK');
+
+    // 3. Valid Ed25519 grant registers (201)
+    const nowSec = Math.floor(Date.now() / 1000);
+    const signedGrant = await sdk.signSessionGrant(
+      sdk.createSessionGrant({
+        manager: managerKp.publicKey,
+        sessionKey: sessionKp.publicKey,
+        actionMask: sdk.ALLOWED_GAMEPLAY_MASK,
+        ttlSeconds: 1_800,
+        issuedAt: nowSec,
+      }),
+      { scheme: 'ed25519', secretKey: managerKp.secretKey },
+    );
+
+    const grantRes = await fetch(`${baseUrl}/api/devnet/session/grant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        manager: signedGrant.manager,
+        sessionKey: signedGrant.sessionKey,
+        actionMask: signedGrant.actionMask,
+        ttlSeconds: signedGrant.ttlSeconds,
+        issuedAt: signedGrant.issuedAt,
+        maxActions: signedGrant.maxActions,
+        signatureScheme: signedGrant.signatureScheme,
+        signature: signedGrant.signature,
+      }),
+    });
+    assert.equal(grantRes.status, 201);
+    const grantBody = await grantRes.json();
+    assert.equal(grantBody.ok, true);
+    assert.equal(grantBody.hudBadge, EXPECTED_HUD);
+    const sessionId = grantBody.grant.sessionId;
+
+    // 4. GET /api/devnet/session/:sessionId
+    const badIdRes = await fetch(`${baseUrl}/api/devnet/session/not-a-valid-id`);
+    assert.equal(badIdRes.status, 400);
+
+    const statusRes = await fetch(`${baseUrl}/api/devnet/session/${sessionId}`);
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.ok, true);
+    assert.equal(statusBody.hudBadge, EXPECTED_HUD);
+    assert.equal(statusBody.session.active, true);
+    assert.equal(statusBody.session.actionsExecuted, 0);
+
+    // 5. POST /api/devnet/session/relay (signed action succeeds, replay returns 409)
+    const actionEnv = await sdk.signActionEnvelope(
+      sdk.createActionEnvelope({
+        grant: signedGrant,
+        actionBit: sdk.SESSION_ACTION_BITS.EQUIP_LOCKER_ITEM,
+        nonce: 1,
+        payload: { itemId: 'neon_boots_v1' },
+        issuedAt: nowSec,
+      }),
+      { scheme: 'ed25519', secretKey: sessionKp.secretKey },
+    );
+    const relayRes = await fetch(`${baseUrl}/api/devnet/session/relay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        actionBit: actionEnv.actionBit,
+        nonce: 1,
+        payload: { itemId: 'neon_boots_v1' },
+        issuedAt: nowSec,
+        signatureScheme: actionEnv.signatureScheme,
+        signature: actionEnv.signature,
+      }),
+    });
+    assert.equal(relayRes.status, 200);
+    const relayBody = await relayRes.json();
+    assert.equal(relayBody.ok, true);
+    assert.equal(relayBody.hudBadge, EXPECTED_HUD);
+    assert.equal(relayBody.receipt.signatureVerified, true);
+    assert.equal(relayBody.receipt.actionName, 'EQUIP_LOCKER_ITEM');
+    assert.equal(relayBody.receipt.realFundsMoved, false);
+
+    const replayRes = await fetch(`${baseUrl}/api/devnet/session/relay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        actionBit: actionEnv.actionBit,
+        nonce: 1,
+        payload: { itemId: 'neon_boots_v1' },
+        issuedAt: nowSec,
+        signatureScheme: actionEnv.signatureScheme,
+        signature: actionEnv.signature,
+      }),
+    });
+    assert.equal(replayRes.status, 409);
+    assert.equal((await replayRes.json()).code, 'NONCE_REPLAY');
+
+    // 6. POST /api/devnet/session/revoke -> subsequent relay returns 403 SESSION_REVOKED
+    const revokeRes = await fetch(`${baseUrl}/api/devnet/session/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, manager: signedGrant.manager, reason: 'done_playing' }),
+    });
+    assert.equal(revokeRes.status, 200);
+    const revokeBody = await revokeRes.json();
+    assert.equal(revokeBody.revoked, true);
+    assert.equal(revokeBody.hudBadge, EXPECTED_HUD);
+
+    const postRevokeRelay = await fetch(`${baseUrl}/api/devnet/session/relay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+        nonce: 2,
+      }),
+    });
+    assert.equal(postRevokeRelay.status, 403);
+    assert.equal((await postRevokeRelay.json()).code, 'SESSION_REVOKED');
+  } finally {
+    devnetSessionRelayer.reset();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

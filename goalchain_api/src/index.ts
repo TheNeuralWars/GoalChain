@@ -7,6 +7,8 @@ import { AnchorProvider, Program } from "@coral-xyz/anchor";
 import {
   idl,
   PROGRAM_ID,
+  DEVNET_SANDBOX_HUD_BADGE,
+  DevnetGuardrailError,
   retryRpcCall,
   getConnection,
   getRpcUrl,
@@ -38,6 +40,10 @@ import {
   type LegacyCoachContextInput,
   type TacticalAnalysisResult,
 } from "./services/tacticalAnalyzer";
+import {
+  DevnetSessionRelayer,
+  isValidSessionIdFormat,
+} from "./services/devnetRelayer";
 
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
@@ -1875,6 +1881,147 @@ app.post("/api/zealy/webhook", publicWriteLimiter.middleware, async (req, res) =
   } catch (err: any) {
     console.error("[Zealy] Unexpected webhook handler error:", err);
     return res.status(500).json({ error: "Failed to process Zealy webhook" });
+  }
+});
+
+// ─── DEVNET SANDBOX EPHEMERAL SESSION RELAYER (PLAY CREDITS ONLY · ZERO REAL FUNDS) ──
+export const devnetSessionRelayer = new DevnetSessionRelayer({
+  cluster: getCluster(),
+  rpcUrl: getRpcUrl(),
+  programId: PROGRAM_ID.toBase58(),
+  hmacSecret: process.env.DEVNET_SESSION_HMAC_SECRET || undefined,
+});
+
+function isJsonPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+app.post("/api/devnet/session/grant", publicWriteLimiter.middleware, async (req, res) => {
+  try {
+    if (!isJsonPlainObject(req.body)) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_PAYLOAD",
+        error: "Request body must be a JSON object.",
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+
+    const result = await devnetSessionRelayer.registerGrant(req.body as any);
+    if (!result.ok && result.retryAfterSec !== undefined) {
+      res.setHeader("Retry-After", String(result.retryAfterSec));
+    }
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    if (err instanceof DevnetGuardrailError) {
+      return res.status(403).json({
+        ok: false,
+        code: err.code,
+        error: err.message,
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+    console.error("[DevnetRelayer] Unexpected /session/grant error:", err);
+    return res.status(500).json({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      error: "Failed to register Devnet sandbox session grant.",
+      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+    });
+  }
+});
+
+app.post("/api/devnet/session/relay", publicWriteLimiter.middleware, async (req, res) => {
+  try {
+    if (!isJsonPlainObject(req.body)) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_PAYLOAD",
+        error: "Request body must be a JSON object.",
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+
+    const result = await devnetSessionRelayer.relayAction(req.body as any);
+    if (!result.ok && result.retryAfterSec !== undefined) {
+      res.setHeader("Retry-After", String(result.retryAfterSec));
+    }
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    if (err instanceof DevnetGuardrailError) {
+      return res.status(403).json({
+        ok: false,
+        code: err.code,
+        error: err.message,
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+    console.error("[DevnetRelayer] Unexpected /session/relay error:", err);
+    return res.status(500).json({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      error: "Failed to relay Devnet sandbox session action.",
+      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+    });
+  }
+});
+
+app.post("/api/devnet/session/revoke", publicWriteLimiter.middleware, (req, res) => {
+  try {
+    if (!isJsonPlainObject(req.body)) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_PAYLOAD",
+        error: "Request body must be a JSON object.",
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+
+    const result = devnetSessionRelayer.revokeSession(req.body as any);
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    if (err instanceof DevnetGuardrailError) {
+      return res.status(403).json({
+        ok: false,
+        code: err.code,
+        error: err.message,
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+    console.error("[DevnetRelayer] Unexpected /session/revoke error:", err);
+    return res.status(500).json({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      error: "Failed to revoke Devnet sandbox session.",
+      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+    });
+  }
+});
+
+app.get("/api/devnet/session/:sessionId", (req, res) => {
+  try {
+    const rawSessionId = req.params.sessionId;
+    if (!isValidSessionIdFormat(rawSessionId)) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_SESSION_ID",
+        error: "sessionId must match sess_<32-hex>.",
+        hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+      });
+    }
+
+    const result = devnetSessionRelayer.getSessionStatus(rawSessionId);
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    console.error("[DevnetRelayer] Unexpected /session/:sessionId error:", err);
+    return res.status(500).json({
+      ok: false,
+      code: "INTERNAL_ERROR",
+      error: "Failed to load Devnet sandbox session status.",
+      hudBadge: DEVNET_SANDBOX_HUD_BADGE,
+    });
   }
 });
 

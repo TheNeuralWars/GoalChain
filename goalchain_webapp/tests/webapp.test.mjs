@@ -13,12 +13,26 @@ import {
   resolveEffectiveReplayConfig,
   verifyReplayProof,
 } from '../src/workers/sim-engine.ts';
+import { Keypair } from '@solana/web3.js';
 import {
+  DevnetGuardrailError,
+  SessionKeyError,
   buildCanonicalEventTranscript as sdkBuildCanonicalEventTranscript,
   computeReplayRoot as sdkComputeReplayRoot,
   verifyReplayProof as sdkVerifyReplayProof,
+  verifySessionGrantSignature,
+  verifyActionEnvelope,
 } from '@goalchain/sdk';
 import { explorerTxUrl, explorerProgramUrl } from '../src/lib/explorerLinks.ts';
+import {
+  ArcadeSessionManager,
+  ARCADE_ONBOARDING_TARGET_MS,
+  ALLOWED_GAMEPLAY_MASK,
+  DEVNET_SANDBOX_HUD_BADGE,
+  MAX_SESSION_TTL_SECONDS,
+  SESSION_ACTION_BITS,
+  createArcadeSessionManager,
+} from '../src/wallet/ephemeralSession.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEBAPP_ROOT = path.resolve(__dirname, '..');
@@ -478,4 +492,152 @@ test('Opus+Neon Proof-of-Matchday webapp parity: byte-for-byte SDK sync, sloppy 
   });
   assert.equal(hugeRoot.reason, 'invalid_expected_root');
   assert.equal(hugeRoot.expectedRoot?.length, MAX_REPORTED_ROOT_PREVIEW);
+});
+
+// ─── <15s Arcade Matchday Onboarding & Ephemeral Devnet Session Helper Tests ─
+
+test('ArcadeSessionManager <15s 1-click guest bootstrap, honest HUD badge, TTL helper, and action permissions', async () => {
+  const EXPECTED_HUD = 'Devnet Sandbox Session · Play Credits Only · Zero Real Funds';
+  assert.equal(DEVNET_SANDBOX_HUD_BADGE, EXPECTED_HUD);
+  assert.equal(ARCADE_ONBOARDING_TARGET_MS, 15_000);
+
+  const storageMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+  };
+
+  let fakeNowMs = 1_800_000_000_000;
+  const manager = createArcadeSessionManager({
+    cluster: 'devnet',
+    storage: mockStorage,
+    now: () => fakeNowMs,
+  });
+
+  assert.equal(manager.hudBadge, EXPECTED_HUD);
+  assert.equal(manager.isActive(), false);
+
+  const snap = await manager.bootstrapArcadeSession({
+    ttlSeconds: 3_600,
+    actionMask: SESSION_ACTION_BITS.FEED_POTION | SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE,
+  });
+
+  assert.equal(snap.active, true);
+  assert.equal(snap.mode, 'guest');
+  assert.equal(snap.hudBadge, EXPECTED_HUD);
+  assert.equal(snap.cluster, 'devnet');
+  assert.equal(snap.withinOnboardingBudget, true);
+  assert.ok(snap.bootstrapDurationMs < ARCADE_ONBOARDING_TARGET_MS);
+  assert.equal(snap.remainingTtlSeconds, 3_600);
+  assert.equal(snap.ttlPercentRemaining, 100);
+  assert.ok(snap.grant !== null);
+  assert.equal(snap.grant.hudBadge, EXPECTED_HUD);
+
+  // Guest grant signature verifies via Ed25519
+  assert.equal(await verifySessionGrantSignature(snap.grant, { scheme: 'ed25519' }), true);
+
+  // Storage persists ONLY non-secret public metadata (never private keys)
+  const storedRaw = [...storageMap.values()][0];
+  assert.ok(typeof storedRaw === 'string' && storedRaw.includes(snap.grant.sessionId));
+  assert.ok(!storedRaw.includes('secretKey'), 'ephemeral private key must never be persisted to storage');
+
+  // Action permission checks
+  assert.equal(manager.canPerform(SESSION_ACTION_BITS.FEED_POTION), true);
+  assert.equal(manager.canPerform(SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE), true);
+  assert.equal(manager.canPerform(SESSION_ACTION_BITS.EQUIP_LOCKER_ITEM), false);
+  assert.equal(manager.canPerform(1 << 4), false);
+  assert.equal(manager.canPerform(0), false);
+
+  // TTL remaining helper advances cleanly and expires at TTL boundary
+  fakeNowMs += 1_800_000; // +1800s
+  assert.equal(manager.getRemainingTtlSeconds(), 1_800);
+  assert.equal(manager.getTtlStatus().percentRemaining, 50);
+  assert.equal(manager.isExpired(), false);
+
+  fakeNowMs += 1_800_000; // +1800s -> expired
+  assert.equal(manager.getRemainingTtlSeconds(), 0);
+  assert.equal(manager.isExpired(), true);
+  assert.equal(manager.canPerform(SESSION_ACTION_BITS.FEED_POTION), false);
+  await assert.rejects(
+    () => manager.signGameplayAction(SESSION_ACTION_BITS.FEED_POTION),
+    (err) => err instanceof SessionKeyError && err.code === 'SESSION_EXPIRED',
+  );
+});
+
+test('ArcadeSessionManager enforces mainnet rejection (DevnetGuardrailError), TTL <= 86400s, bitmask bounds, signing, and safe revokeAndWipe', async () => {
+  // Mainnet cluster & mainnet RPC blocked in constructor
+  assert.throws(() => new ArcadeSessionManager({ cluster: 'mainnet-beta' }), DevnetGuardrailError);
+  assert.throws(
+    () => new ArcadeSessionManager({ rpcUrl: 'https://api.mainnet-beta.solana.com' }),
+    DevnetGuardrailError,
+  );
+
+  const storageMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+  };
+
+  const manager = new ArcadeSessionManager({ cluster: 'devnet', storage: mockStorage });
+  const connectedWallet = Keypair.generate().publicKey;
+
+  // Mainnet override during bootstrap throws DevnetGuardrailError
+  await assert.rejects(
+    () => manager.bootstrapArcadeSession({ cluster: 'mainnet' }),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => manager.bootstrapArcadeSession({ rpcUrl: 'https://mainnet.helius-rpc.com/?api-key=demo' }),
+    DevnetGuardrailError,
+  );
+
+  // TTL > 86400s and privileged/zero bitmasks rejected
+  await assert.rejects(
+    () => manager.bootstrapArcadeSession({ ttlSeconds: MAX_SESSION_TTL_SECONDS + 1 }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
+  );
+  await assert.rejects(
+    () => manager.bootstrapArcadeSession({ actionMask: 0 }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+  );
+  await assert.rejects(
+    () => manager.bootstrapArcadeSession({ actionMask: ALLOWED_GAMEPLAY_MASK | (1 << 4) }),
+    (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+  );
+
+  // Connected-wallet bootstrap + monotonic signed gameplay actions
+  const snap = await manager.bootstrapArcadeSession({
+    managerPublicKey: connectedWallet,
+    actionMask: ALLOWED_GAMEPLAY_MASK,
+    ttlSeconds: 1_800,
+  });
+  assert.equal(snap.mode, 'connected-wallet');
+  assert.equal(snap.grant.manager, connectedWallet.toBase58());
+
+  const env1 = await manager.signGameplayAction(SESSION_ACTION_BITS.FEED_POTION, { playerId: 'home_9' });
+  const env2 = await manager.signGameplayAction(SESSION_ACTION_BITS.CLAIM_DAILY_PLAY_CREDITS, { day: 1 });
+  assert.equal(env1.nonce, 1);
+  assert.equal(env2.nonce, 2);
+  assert.equal(await verifyActionEnvelope(env1, snap.grant, { scheme: 'ed25519' }), true);
+  assert.equal(await verifyActionEnvelope(env2, snap.grant, { scheme: 'ed25519' }), true);
+
+  // Relayer helper blocks mainnet URLs
+  await assert.rejects(
+    () => manager.registerWithRelayer('https://api.mainnet-beta.solana.com'),
+    DevnetGuardrailError,
+  );
+
+  // Safe wipe / revoke clears storage, marks revoked, and disables all signing
+  const revokedGrant = manager.revokeAndWipe('session_finished');
+  assert.ok(revokedGrant !== null && revokedGrant.revoked === true);
+  assert.equal(storageMap.size, 0, 'revokeAndWipe must remove stored session metadata');
+  assert.equal(manager.isActive(), false);
+  assert.equal(manager.getSnapshot().revoked, true);
+  assert.equal(manager.canPerform(SESSION_ACTION_BITS.FEED_POTION), false);
+  await assert.rejects(
+    () => manager.signGameplayAction(SESSION_ACTION_BITS.FEED_POTION),
+    (err) => err instanceof SessionKeyError && err.code === 'SESSION_REVOKED',
+  );
 });
