@@ -43,6 +43,14 @@ Subcommands:
                   caption track presence, Zero AI Voice, Canon v7.1 lint, strict
                   finite JSON, and O_NOFOLLOW + O_NONBLOCK symlink/traversal/FIFO
                   safety.
+  caption-sync    Validate and normalize single-track or bilingual EN/ES SRT/VTT
+                  subtitle & caption tracks for Fractured Code teasers/trailers,
+                  enforcing O_NOFOLLOW + O_NONBLOCK regular-file I/O safety,
+                  strict UTF-8 without NUL bytes, monotonic non-overlapping
+                  timestamps, CPS/line-length/duration bounds, bilingual EN/ES
+                  sync parity, mandatory 'Made with AI'/'Hecho con IA' end-card
+                  disclosure, Zero AI Voice metadata/cue guards, and Canon v7.1
+                  homoglyph/ZWSP lint; emits deterministic JSON + normalized VTT/SRT.
 """
 
 from __future__ import annotations
@@ -5640,6 +5648,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
     else:
         from . import trailer_pack as tp_mod
     tp_mod.add_trailer_pack_arguments(p_tp)
+
+    # caption-sync subcommand
+    p_cs = sub.add_parser(
+        "caption-sync",
+        help=(
+            "Validate & normalize single-track or bilingual EN/ES SRT/VTT caption tracks "
+            "(Canon v7.1, Made with AI/Hecho con IA end-card, Zero AI Voice, CPS/sync)."
+        ),
+    )
+    if __package__ in (None, ""):
+        from tools.neural_wars_pipeline import caption_sync as cs_mod
+    else:
+        from . import caption_sync as cs_mod
+    cs_mod.add_caption_sync_arguments(p_cs)
     return parser
 
 
@@ -5953,6 +5975,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             from . import trailer_pack as tp_mod
         return tp_mod.run_cli_args(args)
+
+    if args.command == "caption-sync":
+        if __package__ in (None, ""):
+            from tools.neural_wars_pipeline import caption_sync as cs_mod
+        else:
+            from . import caption_sync as cs_mod
+        return cs_mod.run_cli_args(args)
 
     return 2
 
