@@ -97,14 +97,19 @@ class BoundedFixedWindowQuota {
   }
 
   public peek(key: string, nowMs: number): QuotaCheckResult {
+    const safeNowMs = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
     const existing = this.buckets.get(key);
-    if (existing && existing.resetAt > nowMs) {
+    if (existing && existing.resetAt > safeNowMs) {
       if (existing.count >= this.maxRequests) {
+        // Keep saturated active windows hot in LRU so burst traffic from other keys
+        // cannot evict and prematurely reset a rate-limited caller's window.
+        this.buckets.delete(key);
+        this.buckets.set(key, existing);
         return {
           allowed: false,
           remaining: 0,
           resetAt: existing.resetAt,
-          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
+          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - safeNowMs) / 1000)),
         };
       }
       return {
@@ -117,20 +122,23 @@ class BoundedFixedWindowQuota {
     return {
       allowed: true,
       remaining: Math.max(0, this.maxRequests - 1),
-      resetAt: nowMs + this.windowMs,
+      resetAt: safeNowMs + this.windowMs,
       retryAfterSec: 0,
     };
   }
 
   public consume(key: string, nowMs: number): QuotaCheckResult {
+    const safeNowMs = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
     const existing = this.buckets.get(key);
-    if (existing && existing.resetAt > nowMs) {
+    if (existing && existing.resetAt > safeNowMs) {
       if (existing.count >= this.maxRequests) {
+        this.buckets.delete(key);
+        this.buckets.set(key, existing);
         return {
           allowed: false,
           remaining: 0,
           resetAt: existing.resetAt,
-          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
+          retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - safeNowMs) / 1000)),
         };
       }
       existing.count += 1;
@@ -149,8 +157,18 @@ class BoundedFixedWindowQuota {
     }
 
     if (this.buckets.size >= this.maxEntries) {
-      if (nowMs - this.lastPruneAt >= this.pruneIntervalMs) {
-        this.pruneExpired(nowMs);
+      // Always reclaim expired buckets before evicting any active rate-limit window.
+      if (safeNowMs > this.lastPruneAt || safeNowMs - this.lastPruneAt >= this.pruneIntervalMs) {
+        this.pruneExpired(safeNowMs);
+      }
+      // Prefer evicting non-saturated buckets before saturated active windows.
+      if (this.buckets.size >= this.maxEntries) {
+        for (const [k, entry] of this.buckets.entries()) {
+          if (this.buckets.size < this.maxEntries) break;
+          if (entry.count < this.maxRequests) {
+            this.buckets.delete(k);
+          }
+        }
       }
       while (this.buckets.size >= this.maxEntries) {
         const oldestKey = this.buckets.keys().next().value;
@@ -159,7 +177,7 @@ class BoundedFixedWindowQuota {
       }
     }
 
-    const resetAt = nowMs + this.windowMs;
+    const resetAt = safeNowMs + this.windowMs;
     this.buckets.set(key, { count: 1, resetAt });
     return {
       allowed: true,
@@ -269,6 +287,12 @@ export interface RevokeSessionInput {
   manager?: string;
   reason?: string;
   cluster?: string;
+  rpcUrl?: string;
+}
+
+export interface SessionStatusQueryOptions {
+  cluster?: string;
+  rpcUrl?: string;
 }
 
 export interface RelayerFailure {
@@ -1181,6 +1205,9 @@ export class DevnetSessionRelayer {
     }
 
     assertDevnetCluster(input.cluster ?? this.cluster);
+    if (input.rpcUrl !== undefined) {
+      validateDevnetRpcUrl(input.rpcUrl);
+    }
 
     if (!isValidSessionIdFormat(input.sessionId)) {
       return this.fail(400, "INVALID_SESSION_ID", "sessionId must match sess_<32-hex>.");
@@ -1262,7 +1289,14 @@ export class DevnetSessionRelayer {
   /**
    * Returns current status, remaining TTL, action counters, and canonical grant metadata.
    */
-  public getSessionStatus(sessionId: string): RelayerResult<SessionStatusSuccess> {
+  public getSessionStatus(
+    sessionId: string,
+    options?: SessionStatusQueryOptions,
+  ): RelayerResult<SessionStatusSuccess> {
+    assertDevnetCluster(options?.cluster ?? this.cluster);
+    if (options?.rpcUrl !== undefined) {
+      validateDevnetRpcUrl(options.rpcUrl);
+    }
     if (isForbiddenProtoKeyString(sessionId)) {
       return this.fail(
         400,
@@ -1324,7 +1358,7 @@ export class DevnetSessionRelayer {
     return {
       cluster: this.cluster,
       sessionCount: this.sessions.size,
-      revocationTombstoneCount: this.revocations.size,
+      revocationTombstoneCount: this.revocations.size + this.evictedRevocations.size,
       maxSessions: this.maxSessions,
       hudBadge: DEVNET_SANDBOX_HUD_BADGE,
     };

@@ -1635,3 +1635,213 @@ test('Peer-review hardening (Relayer): prototype-pollution rejection and irrevoc
   assert.equal(replayAfterRevoke.statusCode, 403);
   assert.equal(replayAfterRevoke.code, 'SESSION_REVOKED');
 });
+
+test('Cross-account hardening (Relayer): revocation tombstones survive full LRU + tombstone-cache eviction, exact expiry boundaries, and cross-type nonce bursts', async () => {
+  let fakeNowMs = 1_800_000_000_000;
+  const issuedAt = Math.floor(fakeNowMs / 1000);
+  const ttlSeconds = 60;
+  const expiresAt = issuedAt + ttlSeconds;
+
+  const relayer = new DevnetSessionRelayer({
+    cluster: 'devnet',
+    maxSessions: 2,
+    maxRevocationTombstones: 1,
+    maxActiveSessionsPerManager: 5,
+    maxActionsPerSession: 10,
+    sessionRateLimitMax: 20,
+    managerRateLimitMax: 50,
+    now: () => fakeNowMs,
+  });
+
+  const makeParams = () => ({
+    manager: Keypair.generate().publicKey.toBase58(),
+    sessionKey: Keypair.generate().publicKey.toBase58(),
+    actionMask: sdk.ALLOWED_GAMEPLAY_MASK,
+    ttlSeconds,
+    issuedAt,
+  });
+
+  // 1. Register S1 at exact nowSec === issuedAt, verify cross-type numeric/string burst replay blocked
+  const p1 = makeParams();
+  const r1 = await relayer.registerGrant(p1);
+  assert.equal(r1.ok, true);
+  const s1Id = r1.grant.sessionId;
+
+  const burstCrossType = await Promise.all([
+    relayer.relayAction({ sessionId: s1Id, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 1 }),
+    relayer.relayAction({ sessionId: s1Id, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: '1' }),
+    relayer.relayAction({ sessionId: s1Id, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: '4' }),
+    relayer.relayAction({ sessionId: s1Id, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 4 }),
+  ]);
+  assert.deepEqual(
+    burstCrossType.map((r) => (r.ok ? 'OK' : `${r.statusCode}:${r.code}`)),
+    ['OK', '409:NONCE_REPLAY', 'OK', '409:NONCE_REPLAY'],
+  );
+
+  // 2. Revoke S1, then overflow BOTH maxRevocationTombstones (1) and maxSessions (2) with fresh sessions
+  assert.equal(relayer.revokeSession({ sessionId: s1Id, manager: p1.manager }).ok, true);
+  const p2 = makeParams();
+  const r2 = await relayer.registerGrant(p2);
+  assert.equal(r2.ok, true);
+  assert.equal(relayer.revokeSession({ sessionId: r2.grant.sessionId, manager: p2.manager }).ok, true);
+
+  const p3 = makeParams();
+  const p4 = makeParams();
+  const r3 = await relayer.registerGrant(p3);
+  const r4 = await relayer.registerGrant(p4);
+  assert.equal(r3.ok, true);
+  assert.equal(r4.ok, true);
+  assert.equal(relayer.getStats().sessionCount, 2);
+  assert.equal(relayer.getStats().revocationTombstoneCount, 2);
+
+  // S1 was evicted from active sessions AND overflowed primary revocation map, yet can NEVER be resurrected or replayed
+  const resurrectS1 = await relayer.registerGrant(p1);
+  assert.equal(resurrectS1.ok, false);
+  assert.equal(resurrectS1.statusCode, 403);
+  assert.equal(resurrectS1.code, 'SESSION_REVOKED');
+
+  const replayS1 = await relayer.relayAction({
+    sessionId: s1Id,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 99,
+  });
+  assert.equal(replayS1.ok, false);
+  assert.equal(replayS1.statusCode, 403);
+  assert.equal(replayS1.code, 'SESSION_REVOKED');
+
+  // 3. Exact expiry boundary on active S4: nowSec === expiresAt - 1 succeeds; nowSec === expiresAt is rejected
+  fakeNowMs = (expiresAt - 1) * 1000;
+  const atLastValidSec = await relayer.relayAction({
+    sessionId: r4.grant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 1,
+  });
+  assert.equal(atLastValidSec.ok, true);
+  assert.equal(atLastValidSec.sessionSummary.remainingTtlSeconds, 1);
+
+  fakeNowMs = expiresAt * 1000;
+  const atExactExpiry = await relayer.relayAction({
+    sessionId: r4.grant.sessionId,
+    actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 2,
+  });
+  assert.equal(atExactExpiry.ok, false);
+  assert.equal(atExactExpiry.statusCode, 403);
+  assert.equal(atExactExpiry.code, 'SESSION_EXPIRED');
+
+  const statusAtExpiry = relayer.getSessionStatus(r4.grant.sessionId);
+  assert.equal(statusAtExpiry.ok, true);
+  assert.equal(statusAtExpiry.session.active, false);
+  assert.equal(statusAtExpiry.session.expired, true);
+  assert.equal(statusAtExpiry.session.remainingTtlSeconds, 0);
+});
+
+test('Cross-account hardening (Relayer): per-manager rate-limit window never resets early/leaks negatives and mainnet/custom URLs fail closed on all entrypoints', async () => {
+  let fakeNowMs = 1_800_000_000_000;
+  const issuedAt = Math.floor(fakeNowMs / 1000);
+  const relayer = new DevnetSessionRelayer({
+    cluster: 'devnet',
+    maxSessions: 8,
+    maxActiveSessionsPerManager: 4,
+    maxActionsPerSession: 10,
+    sessionRateLimitMax: 10,
+    sessionRateLimitWindowMs: 10_000,
+    managerRateLimitMax: 2,
+    managerRateLimitWindowMs: 10_000,
+    now: () => fakeNowMs,
+  });
+
+  const mgr = Keypair.generate().publicKey.toBase58();
+  const sA = await relayer.registerGrant({
+    manager: mgr,
+    sessionKey: Keypair.generate().publicKey.toBase58(),
+    ttlSeconds: 300,
+    issuedAt,
+  });
+  const sB = await relayer.registerGrant({
+    manager: mgr,
+    sessionKey: Keypair.generate().publicKey.toBase58(),
+    ttlSeconds: 300,
+    issuedAt,
+  });
+  assert.equal(sA.ok && sB.ok, true);
+
+  // 1. Per-manager quota (2/10s) spans both sessions without resetting early at resetAt - 1ms or burning rejected nonces
+  const m1 = await relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 1 });
+  const m2 = await relayer.relayAction({ sessionId: sB.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 1 });
+  assert.equal(m1.ok && m2.ok, true);
+  assert.ok(m1.sessionSummary.remainingActions >= 0 && m2.sessionSummary.remainingActions >= 0);
+
+  const m3Blocked = await relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 2 });
+  assert.equal(m3Blocked.ok, false);
+  assert.equal(m3Blocked.statusCode, 429);
+  assert.equal(m3Blocked.code, 'MANAGER_RATE_LIMIT_EXCEEDED');
+  assert.equal(m3Blocked.retryAfterSec, 10);
+
+  // 1ms before window end (T + 9999ms): MUST still reject with retryAfterSec === 1 (never early reset)
+  fakeNowMs += 9_999;
+  const stillBlocked = await relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 2 });
+  assert.equal(stillBlocked.ok, false);
+  assert.equal(stillBlocked.statusCode, 429);
+  assert.equal(stillBlocked.code, 'MANAGER_RATE_LIMIT_EXCEEDED');
+  assert.equal(stillBlocked.retryAfterSec, 1);
+
+  // Exact window boundary (T + 10000ms): rolls over cleanly and unburned nonce 2 succeeds
+  fakeNowMs += 1;
+  const afterRollover = await relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 2 });
+  assert.equal(afterRollover.ok, true);
+  assert.ok(afterRollover.sessionSummary.remainingActions >= 0);
+
+  // 2. Fail-closed DevnetGuardrailError across every public entrypoint on mainnet-beta & custom mainnet URLs
+  const customMainnetUrl = 'https://my-node.quiknode.pro/secret-token/';
+  assert.throws(() => new DevnetSessionRelayer({ rpcUrl: customMainnetUrl }), sdk.DevnetGuardrailError);
+  await assert.rejects(
+    () => relayer.registerGrant({ manager: mgr, sessionKey: Keypair.generate().publicKey.toBase58(), rpcUrl: customMainnetUrl }),
+    sdk.DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 3, cluster: 'mainnet-beta' }),
+    sdk.DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => relayer.relayAction({ sessionId: sA.grant.sessionId, actionBit: sdk.SESSION_ACTION_BITS.FEED_POTION, nonce: 3, rpcUrl: customMainnetUrl }),
+    sdk.DevnetGuardrailError,
+  );
+  assert.throws(
+    () => relayer.revokeSession({ sessionId: sA.grant.sessionId, cluster: 'mainnet-beta' }),
+    sdk.DevnetGuardrailError,
+  );
+  assert.throws(
+    () => relayer.revokeSession({ sessionId: sA.grant.sessionId, rpcUrl: customMainnetUrl }),
+    sdk.DevnetGuardrailError,
+  );
+  assert.throws(
+    () => relayer.getSessionStatus(sA.grant.sessionId, { cluster: 'mainnet-beta' }),
+    sdk.DevnetGuardrailError,
+  );
+  assert.throws(
+    () => relayer.getSessionStatus(sA.grant.sessionId, { rpcUrl: customMainnetUrl }),
+    sdk.DevnetGuardrailError,
+  );
+
+  // Verify HTTP GET /api/devnet/session/:sessionId and POST /revoke map custom mainnet URL / mainnet-beta -> 403
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const statusMainnet = await fetch(`${baseUrl}/api/devnet/session/${sA.grant.sessionId}?cluster=mainnet-beta`);
+    assert.equal(statusMainnet.status, 403);
+    assert.equal((await statusMainnet.json()).code, 'DEVNET_GUARDRAIL_VIOLATION');
+
+    const revokeCustomMainnet = await fetch(`${baseUrl}/api/devnet/session/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: sA.grant.sessionId, rpcUrl: customMainnetUrl }),
+    });
+    assert.equal(revokeCustomMainnet.status, 403);
+    assert.equal((await revokeCustomMainnet.json()).code, 'DEVNET_GUARDRAIL_VIOLATION');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

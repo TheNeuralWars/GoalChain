@@ -1610,18 +1610,23 @@ exports.app.post("/api/devnet/session/revoke", publicWriteLimiter.middleware, (r
 exports.app.get("/api/devnet/session/:sessionId", (req, res) => {
     try {
         const rawSessionId = req.params.sessionId;
-        if (!(0, devnetRelayer_1.isValidSessionIdFormat)(rawSessionId)) {
-            return res.status(400).json({
-                ok: false,
-                code: "INVALID_SESSION_ID",
-                error: "sessionId must match sess_<32-hex>.",
-                hudBadge: sdk_1.DEVNET_SANDBOX_HUD_BADGE,
-            });
-        }
-        const result = exports.devnetSessionRelayer.getSessionStatus(rawSessionId);
+        const queryCluster = req.query.cluster !== undefined ? String(req.query.cluster) : undefined;
+        const queryRpcUrl = req.query.rpcUrl !== undefined ? String(req.query.rpcUrl) : undefined;
+        const result = exports.devnetSessionRelayer.getSessionStatus(rawSessionId, {
+            ...(queryCluster !== undefined ? { cluster: queryCluster } : {}),
+            ...(queryRpcUrl !== undefined ? { rpcUrl: queryRpcUrl } : {}),
+        });
         return res.status(result.statusCode).json(result);
     }
     catch (err) {
+        if (err instanceof sdk_1.DevnetGuardrailError) {
+            return res.status(403).json({
+                ok: false,
+                code: err.code,
+                error: err.message,
+                hudBadge: sdk_1.DEVNET_SANDBOX_HUD_BADGE,
+            });
+        }
         console.error("[DevnetRelayer] Unexpected /session/:sessionId error:", err);
         return res.status(500).json({
             ok: false,

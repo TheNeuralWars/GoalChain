@@ -461,7 +461,7 @@ export function buildCanonicalActionEnvelopeMessage(envelope) {
         `manager=${envelope.manager}`,
         `sessionKey=${envelope.sessionKey}`,
         `actionBit=${envelope.actionBit}`,
-        `nonce=${String(envelope.nonce)}`,
+        `nonce=${typeof envelope.nonce === 'number' ? 'n' : 's'}:${String(envelope.nonce)}`,
         `issuedAt=${envelope.issuedAt}`,
         `payloadHash=${envelope.payloadHash}`,
     ].join('\n');
@@ -642,6 +642,13 @@ export function createSessionGrant(input) {
  * Returns a new frozen signed `SessionGrant`.
  */
 export async function signSessionGrant(grant, signer) {
+    if (!grant || typeof grant !== 'object' || Array.isArray(grant)) {
+        throw new SessionKeyError('INVALID_GRANT', 'Session grant must be an object.');
+    }
+    assertDevnetCluster(grant.cluster);
+    if (grant.rpcUrl !== undefined) {
+        validateDevnetRpcUrl(grant.rpcUrl);
+    }
     const check = validateSessionGrant(grant, { nowSec: grant.issuedAt });
     if (!check.valid) {
         throw new SessionKeyError('INVALID_GRANT', check.error ?? `Cannot sign invalid grant (${check.reason}).`);
@@ -662,6 +669,15 @@ export async function signSessionGrant(grant, signer) {
  */
 export async function verifySessionGrantSignature(grant, verifier) {
     if (!grant || typeof grant !== 'object' || typeof grant.signature !== 'string') {
+        return false;
+    }
+    try {
+        assertDevnetCluster(grant.cluster);
+        if (grant.rpcUrl !== undefined) {
+            validateDevnetRpcUrl(grant.rpcUrl);
+        }
+    }
+    catch {
         return false;
     }
     if (grant.signatureScheme !== verifier.scheme) {
@@ -753,6 +769,10 @@ export function canExecuteAction(grant, actionBit, nowSec = Math.floor(Date.now(
 export function revokeSessionGrant(grant, reason = 'user_revoked', nowSec = Math.floor(Date.now() / 1000)) {
     if (!grant || typeof grant !== 'object') {
         throw new SessionKeyError('INVALID_GRANT', 'Cannot revoke a non-object session grant.');
+    }
+    assertDevnetCluster(grant.cluster);
+    if (grant.rpcUrl !== undefined) {
+        validateDevnetRpcUrl(grant.rpcUrl);
     }
     const safeReason = typeof reason === 'string' && reason.trim().length > 0
         ? reason.trim().slice(0, 128)
@@ -932,6 +952,13 @@ export function validateSessionGrant(grant, options = {}) {
 // ─── Action Envelopes (Ephemeral Session Signing & Verification) ─────────────
 export function createActionEnvelope(input) {
     const { grant, actionBit, nonce, payload, hmacSecret } = input;
+    if (!grant || typeof grant !== 'object') {
+        throw new SessionKeyError('INVALID_GRANT', 'Action envelope requires a valid session grant object.');
+    }
+    assertDevnetCluster(grant.cluster);
+    if (grant.rpcUrl !== undefined) {
+        validateDevnetRpcUrl(grant.rpcUrl);
+    }
     const issuedAt = normalizeUnixSeconds(input.issuedAt === undefined ? Math.floor(Date.now() / 1000) : input.issuedAt, 'issuedAt');
     if (grant && typeof grant === 'object' && typeof grant.issuedAt === 'number' && issuedAt < grant.issuedAt) {
         throw new SessionKeyError('INVALID_TIMESTAMP', 'Action envelope issuedAt cannot precede session grant issuedAt.');
@@ -967,6 +994,10 @@ export function createActionEnvelope(input) {
     return Object.freeze(base);
 }
 export async function signActionEnvelope(envelope, signer) {
+    if (!envelope || typeof envelope !== 'object') {
+        throw new SessionKeyError('INVALID_GRANT', 'Action envelope must be an object.');
+    }
+    assertDevnetCluster(envelope.cluster);
     assertValidSingleActionBit(envelope.actionBit);
     validateNonceFormat(envelope.nonce);
     const canonical = buildCanonicalActionEnvelopeMessage(envelope);
@@ -981,7 +1012,21 @@ export async function signActionEnvelope(envelope, signer) {
     throw new SessionKeyError('INVALID_SIGNER', 'Unsupported action envelope signature scheme.');
 }
 export async function verifyActionEnvelope(envelope, grant, verifier, nowSec = Math.floor(Date.now() / 1000)) {
-    if (!envelope || typeof envelope !== 'object' || typeof envelope.signature !== 'string') {
+    if (!envelope ||
+        typeof envelope !== 'object' ||
+        !grant ||
+        typeof grant !== 'object' ||
+        typeof envelope.signature !== 'string') {
+        return false;
+    }
+    try {
+        assertDevnetCluster(envelope.cluster);
+        assertDevnetCluster(grant.cluster);
+        if (grant.rpcUrl !== undefined) {
+            validateDevnetRpcUrl(grant.rpcUrl);
+        }
+    }
+    catch {
         return false;
     }
     if (envelope.version !== SESSION_GRANT_VERSION ||
@@ -1046,6 +1091,13 @@ export function validateNonceFormat(nonce) {
         return trimmed;
     }
     throw new SessionKeyError('INVALID_NONCE', 'Session nonce must be a positive integer or ASCII string.');
+}
+const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
+function parseCanonicalPositiveIntString(value) {
+    if (!CANONICAL_POSITIVE_INT_RE.test(value))
+        return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
 }
 /**
  * Bounded-memory anti-replay nonce tracker supporting:
@@ -1114,6 +1166,15 @@ export class SessionNonceTracker {
                     seenCount,
                 };
             }
+            if (bucket?.seenStringNonces.has(String(validNonce))) {
+                return {
+                    accepted: false,
+                    reason: 'nonce_replay',
+                    error: `Rejected replayed nonce ${validNonce} (already consumed as string "${validNonce}").`,
+                    highestNumericNonce: highest,
+                    seenCount,
+                };
+            }
             return {
                 accepted: true,
                 reason: 'accepted',
@@ -1126,6 +1187,16 @@ export class SessionNonceTracker {
                 accepted: false,
                 reason: 'nonce_replay',
                 error: `Rejected replayed nonce "${validNonce}".`,
+                highestNumericNonce: highest,
+                seenCount,
+            };
+        }
+        const numericAlias = parseCanonicalPositiveIntString(validNonce);
+        if (numericAlias !== null && numericAlias <= highest) {
+            return {
+                accepted: false,
+                reason: numericAlias === highest ? 'nonce_replay' : 'nonce_not_monotonic',
+                error: `Rejected non-monotonic or replayed numeric-string nonce "${validNonce}" (last accepted: ${highest}).`,
                 highestNumericNonce: highest,
                 seenCount,
             };
@@ -1201,6 +1272,15 @@ export class SessionNonceTracker {
                     seenCount: bucket.totalConsumed,
                 };
             }
+            if (bucket.seenStringNonces.has(String(validNonce))) {
+                return {
+                    accepted: false,
+                    reason: 'nonce_replay',
+                    error: `Rejected replayed nonce ${validNonce} (already consumed as string "${validNonce}").`,
+                    highestNumericNonce: bucket.highestNumericNonce,
+                    seenCount: bucket.totalConsumed,
+                };
+            }
             bucket.highestNumericNonce = validNonce;
             bucket.totalConsumed += 1;
             return {
@@ -1215,6 +1295,16 @@ export class SessionNonceTracker {
                 accepted: false,
                 reason: 'nonce_replay',
                 error: `Rejected replayed nonce "${validNonce}".`,
+                highestNumericNonce: bucket.highestNumericNonce,
+                seenCount: bucket.totalConsumed,
+            };
+        }
+        const numericAlias = parseCanonicalPositiveIntString(validNonce);
+        if (numericAlias !== null && numericAlias <= bucket.highestNumericNonce) {
+            return {
+                accepted: false,
+                reason: numericAlias === bucket.highestNumericNonce ? 'nonce_replay' : 'nonce_not_monotonic',
+                error: `Rejected non-monotonic or replayed numeric-string nonce "${validNonce}" (last accepted: ${bucket.highestNumericNonce}).`,
                 highestNumericNonce: bucket.highestNumericNonce,
                 seenCount: bucket.totalConsumed,
             };

@@ -2003,18 +2003,22 @@ app.post("/api/devnet/session/revoke", publicWriteLimiter.middleware, (req, res)
 app.get("/api/devnet/session/:sessionId", (req, res) => {
   try {
     const rawSessionId = req.params.sessionId;
-    if (!isValidSessionIdFormat(rawSessionId)) {
-      return res.status(400).json({
+    const queryCluster = req.query.cluster !== undefined ? String(req.query.cluster) : undefined;
+    const queryRpcUrl = req.query.rpcUrl !== undefined ? String(req.query.rpcUrl) : undefined;
+    const result = devnetSessionRelayer.getSessionStatus(rawSessionId, {
+      ...(queryCluster !== undefined ? { cluster: queryCluster } : {}),
+      ...(queryRpcUrl !== undefined ? { rpcUrl: queryRpcUrl } : {}),
+    });
+    return res.status(result.statusCode).json(result);
+  } catch (err: any) {
+    if (err instanceof DevnetGuardrailError) {
+      return res.status(403).json({
         ok: false,
-        code: "INVALID_SESSION_ID",
-        error: "sessionId must match sess_<32-hex>.",
+        code: err.code,
+        error: err.message,
         hudBadge: DEVNET_SANDBOX_HUD_BADGE,
       });
     }
-
-    const result = devnetSessionRelayer.getSessionStatus(rawSessionId);
-    return res.status(result.statusCode).json(result);
-  } catch (err: any) {
     console.error("[DevnetRelayer] Unexpected /session/:sessionId error:", err);
     return res.status(500).json({
       ok: false,

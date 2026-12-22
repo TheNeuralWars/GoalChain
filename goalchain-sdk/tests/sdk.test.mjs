@@ -1445,3 +1445,98 @@ test('Peer-review hardening (SDK): non-integer/negative/NaN/Infinity mask & TTL,
   assert.equal(await verifySessionGrantSignature({ ...grant, signature: flipped }, { scheme: 'hmac-sha256', secret: hmacSecret }), false);
   assert.equal(validateSessionGrant({ ...grant, signature: 'abc' }, { nowSec, hmacSecret }).reason, 'invalid_signature');
 });
+
+test('Cross-account hardening (SDK): exact issuedAt/expiresAt boundaries, cross-type nonce replay defense, and fail-closed mainnet rejection across all entrypoints', async () => {
+  const managerKp = Keypair.generate();
+  const sessionKp = Keypair.generate();
+  const issuedAt = 1_800_000_000;
+  const ttlSeconds = 60;
+  const expiresAt = issuedAt + ttlSeconds;
+  const hmacSecret = 'cross-account-boundary-secret';
+
+  const grant = await signSessionGrant(
+    createSessionGrant({
+      manager: managerKp.publicKey,
+      sessionKey: sessionKp.publicKey,
+      actionMask: ALLOWED_GAMEPLAY_MASK,
+      ttlSeconds,
+      issuedAt,
+    }),
+    { scheme: 'ed25519', secretKey: managerKp.secretKey },
+  );
+
+  // 1. Exact boundary semantics: nowSec === issuedAt is valid; nowSec === expiresAt - 1 is valid; nowSec === expiresAt is expired/rejected
+  assert.equal(isSessionExpired(grant, issuedAt), false);
+  assert.equal(getSessionRemainingTtlSeconds(grant, issuedAt), ttlSeconds);
+  assert.equal(canExecuteAction(grant, SESSION_ACTION_BITS.FEED_POTION, issuedAt), true);
+  assert.equal(validateSessionGrant(grant, { nowSec: issuedAt }).valid, true);
+  assert.equal(isSessionExpired(grant, expiresAt - 1), false);
+  assert.equal(getSessionRemainingTtlSeconds(grant, expiresAt - 1), 1);
+
+  assert.equal(isSessionExpired(grant, expiresAt), true);
+  assert.equal(getSessionRemainingTtlSeconds(grant, expiresAt), 0);
+  assert.equal(canExecuteAction(grant, SESSION_ACTION_BITS.FEED_POTION, expiresAt), false);
+  assert.equal(validateSessionGrant(grant, { nowSec: expiresAt }).reason, 'expired');
+  assert.throws(
+    () => createActionEnvelope({ grant, actionBit: SESSION_ACTION_BITS.FEED_POTION, nonce: 1, issuedAt: expiresAt }),
+    (err) => err instanceof SessionKeyError && err.code === 'SESSION_EXPIRED',
+  );
+
+  // 2. Cross-type numeric vs string nonce domain separation & anti-replay
+  const envAtStart = createActionEnvelope({
+    grant,
+    actionBit: SESSION_ACTION_BITS.FEED_POTION,
+    nonce: 1,
+    issuedAt,
+  });
+  const signedNum = await signActionEnvelope(envAtStart, { scheme: 'ed25519', secretKey: sessionKp.secretKey });
+  assert.equal(await verifyActionEnvelope(signedNum, grant, { scheme: 'ed25519' }, issuedAt), true);
+  assert.equal(await verifyActionEnvelope(signedNum, grant, { scheme: 'ed25519' }, expiresAt), false);
+  assert.equal(
+    await verifyActionEnvelope({ ...signedNum, nonce: '1' }, grant, { scheme: 'ed25519' }, issuedAt),
+    false,
+    'signature over numeric nonce 1 must never verify for string nonce "1"',
+  );
+
+  const tracker = new SessionNonceTracker();
+  assert.equal(tracker.consume(grant.sessionId, 1).accepted, true);
+  assert.equal(tracker.peek(grant.sessionId, '1').reason, 'nonce_replay');
+  assert.equal(tracker.consume(grant.sessionId, '1').reason, 'nonce_replay');
+  assert.equal(tracker.consume(grant.sessionId, 5).accepted, true);
+  assert.equal(tracker.consume(grant.sessionId, '3').reason, 'nonce_not_monotonic');
+  assert.equal(tracker.consume(grant.sessionId, '9').accepted, true);
+  assert.equal(tracker.peek(grant.sessionId, 9).reason, 'nonce_replay');
+  assert.equal(tracker.consume(grant.sessionId, 9).reason, 'nonce_replay');
+
+  // 3. Fail-closed assertDevnetCluster / validateDevnetRpcUrl across every public entrypoint
+  const customMainnetUrl = 'https://my-node.quiknode.pro/secret-token/';
+  const forgedMainnetGrant = { ...grant, cluster: 'mainnet-beta' };
+  const forgedMainnetRpcGrant = { ...grant, rpcUrl: customMainnetUrl };
+  const forgedMainnetEnv = { ...signedNum, cluster: 'mainnet-beta' };
+
+  await assert.rejects(
+    () => signSessionGrant(forgedMainnetGrant, { scheme: 'hmac-sha256', secret: hmacSecret }),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => signSessionGrant(forgedMainnetRpcGrant, { scheme: 'hmac-sha256', secret: hmacSecret }),
+    DevnetGuardrailError,
+  );
+  assert.equal(await verifySessionGrantSignature(forgedMainnetGrant, { scheme: 'ed25519' }), false);
+  assert.equal(await verifySessionGrantSignature(forgedMainnetRpcGrant, { scheme: 'ed25519' }), false);
+  assert.throws(() => revokeSessionGrant(forgedMainnetGrant), DevnetGuardrailError);
+  assert.throws(() => revokeSessionGrant(forgedMainnetRpcGrant), DevnetGuardrailError);
+  assert.throws(
+    () => createActionEnvelope({ grant: forgedMainnetGrant, actionBit: SESSION_ACTION_BITS.FEED_POTION, nonce: 2, issuedAt }),
+    DevnetGuardrailError,
+  );
+  assert.throws(
+    () => createActionEnvelope({ grant: forgedMainnetRpcGrant, actionBit: SESSION_ACTION_BITS.FEED_POTION, nonce: 2, issuedAt }),
+    DevnetGuardrailError,
+  );
+  await assert.rejects(
+    () => signActionEnvelope(forgedMainnetEnv, { scheme: 'ed25519', secretKey: sessionKp.secretKey }),
+    DevnetGuardrailError,
+  );
+  assert.equal(await verifyActionEnvelope(forgedMainnetEnv, forgedMainnetGrant, { scheme: 'ed25519' }, issuedAt), false);
+});

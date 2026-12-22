@@ -758,7 +758,7 @@ export function buildCanonicalActionEnvelopeMessage(
     `manager=${envelope.manager}`,
     `sessionKey=${envelope.sessionKey}`,
     `actionBit=${envelope.actionBit}`,
-    `nonce=${String(envelope.nonce)}`,
+    `nonce=${typeof envelope.nonce === 'number' ? 'n' : 's'}:${String(envelope.nonce)}`,
     `issuedAt=${envelope.issuedAt}`,
     `payloadHash=${envelope.payloadHash}`,
   ].join('\n');
@@ -994,6 +994,13 @@ export async function signSessionGrant(
   grant: SessionGrant,
   signer: SessionSigner,
 ): Promise<SessionGrant> {
+  if (!grant || typeof grant !== 'object' || Array.isArray(grant)) {
+    throw new SessionKeyError('INVALID_GRANT', 'Session grant must be an object.');
+  }
+  assertDevnetCluster(grant.cluster);
+  if (grant.rpcUrl !== undefined) {
+    validateDevnetRpcUrl(grant.rpcUrl);
+  }
   const check = validateSessionGrant(grant, { nowSec: grant.issuedAt });
   if (!check.valid) {
     throw new SessionKeyError('INVALID_GRANT', check.error ?? `Cannot sign invalid grant (${check.reason}).`);
@@ -1018,6 +1025,14 @@ export async function verifySessionGrantSignature(
   verifier: SessionVerifier,
 ): Promise<boolean> {
   if (!grant || typeof grant !== 'object' || typeof grant.signature !== 'string') {
+    return false;
+  }
+  try {
+    assertDevnetCluster(grant.cluster);
+    if (grant.rpcUrl !== undefined) {
+      validateDevnetRpcUrl(grant.rpcUrl);
+    }
+  } catch {
     return false;
   }
   if (grant.signatureScheme !== verifier.scheme) {
@@ -1123,6 +1138,10 @@ export function revokeSessionGrant(
 ): SessionGrant {
   if (!grant || typeof grant !== 'object') {
     throw new SessionKeyError('INVALID_GRANT', 'Cannot revoke a non-object session grant.');
+  }
+  assertDevnetCluster(grant.cluster);
+  if (grant.rpcUrl !== undefined) {
+    validateDevnetRpcUrl(grant.rpcUrl);
   }
   const safeReason =
     typeof reason === 'string' && reason.trim().length > 0
@@ -1339,6 +1358,13 @@ export function validateSessionGrant(
 
 export function createActionEnvelope(input: CreateActionEnvelopeInput): SessionActionEnvelope {
   const { grant, actionBit, nonce, payload, hmacSecret } = input;
+  if (!grant || typeof grant !== 'object') {
+    throw new SessionKeyError('INVALID_GRANT', 'Action envelope requires a valid session grant object.');
+  }
+  assertDevnetCluster(grant.cluster);
+  if (grant.rpcUrl !== undefined) {
+    validateDevnetRpcUrl(grant.rpcUrl);
+  }
   const issuedAt = normalizeUnixSeconds(
     input.issuedAt === undefined ? Math.floor(Date.now() / 1000) : input.issuedAt,
     'issuedAt',
@@ -1396,6 +1422,10 @@ export async function signActionEnvelope(
   envelope: SessionActionEnvelope,
   signer: SessionSigner,
 ): Promise<SessionActionEnvelope> {
+  if (!envelope || typeof envelope !== 'object') {
+    throw new SessionKeyError('INVALID_GRANT', 'Action envelope must be an object.');
+  }
+  assertDevnetCluster(envelope.cluster);
   assertValidSingleActionBit(envelope.actionBit);
   validateNonceFormat(envelope.nonce);
   const canonical = buildCanonicalActionEnvelopeMessage(envelope);
@@ -1416,7 +1446,22 @@ export async function verifyActionEnvelope(
   verifier: SessionVerifier,
   nowSec: number = Math.floor(Date.now() / 1000),
 ): Promise<boolean> {
-  if (!envelope || typeof envelope !== 'object' || typeof envelope.signature !== 'string') {
+  if (
+    !envelope ||
+    typeof envelope !== 'object' ||
+    !grant ||
+    typeof grant !== 'object' ||
+    typeof envelope.signature !== 'string'
+  ) {
+    return false;
+  }
+  try {
+    assertDevnetCluster(envelope.cluster);
+    assertDevnetCluster(grant.cluster);
+    if (grant.rpcUrl !== undefined) {
+      validateDevnetRpcUrl(grant.rpcUrl);
+    }
+  } catch {
     return false;
   }
   if (
@@ -1504,6 +1549,14 @@ export interface SessionNonceTrackerOptions {
   maxStringNoncesPerSession?: number;
 }
 
+const CANONICAL_POSITIVE_INT_RE = /^[1-9]\d*$/;
+
+function parseCanonicalPositiveIntString(value: string): number | null {
+  if (!CANONICAL_POSITIVE_INT_RE.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && String(parsed) === value ? parsed : null;
+}
+
 /**
  * Bounded-memory anti-replay nonce tracker supporting:
  *  - Strictly monotonic positive integer nonces (`nonce > highestNumericNonce`),
@@ -1575,6 +1628,15 @@ export class SessionNonceTracker {
           seenCount,
         };
       }
+      if (bucket?.seenStringNonces.has(String(validNonce))) {
+        return {
+          accepted: false,
+          reason: 'nonce_replay',
+          error: `Rejected replayed nonce ${validNonce} (already consumed as string "${validNonce}").`,
+          highestNumericNonce: highest,
+          seenCount,
+        };
+      }
       return {
         accepted: true,
         reason: 'accepted',
@@ -1588,6 +1650,17 @@ export class SessionNonceTracker {
         accepted: false,
         reason: 'nonce_replay',
         error: `Rejected replayed nonce "${validNonce}".`,
+        highestNumericNonce: highest,
+        seenCount,
+      };
+    }
+
+    const numericAlias = parseCanonicalPositiveIntString(validNonce);
+    if (numericAlias !== null && numericAlias <= highest) {
+      return {
+        accepted: false,
+        reason: numericAlias === highest ? 'nonce_replay' : 'nonce_not_monotonic',
+        error: `Rejected non-monotonic or replayed numeric-string nonce "${validNonce}" (last accepted: ${highest}).`,
         highestNumericNonce: highest,
         seenCount,
       };
@@ -1666,6 +1739,15 @@ export class SessionNonceTracker {
           seenCount: bucket.totalConsumed,
         };
       }
+      if (bucket.seenStringNonces.has(String(validNonce))) {
+        return {
+          accepted: false,
+          reason: 'nonce_replay',
+          error: `Rejected replayed nonce ${validNonce} (already consumed as string "${validNonce}").`,
+          highestNumericNonce: bucket.highestNumericNonce,
+          seenCount: bucket.totalConsumed,
+        };
+      }
       bucket.highestNumericNonce = validNonce;
       bucket.totalConsumed += 1;
       return {
@@ -1681,6 +1763,17 @@ export class SessionNonceTracker {
         accepted: false,
         reason: 'nonce_replay',
         error: `Rejected replayed nonce "${validNonce}".`,
+        highestNumericNonce: bucket.highestNumericNonce,
+        seenCount: bucket.totalConsumed,
+      };
+    }
+
+    const numericAlias = parseCanonicalPositiveIntString(validNonce);
+    if (numericAlias !== null && numericAlias <= bucket.highestNumericNonce) {
+      return {
+        accepted: false,
+        reason: numericAlias === bucket.highestNumericNonce ? 'nonce_replay' : 'nonce_not_monotonic',
+        error: `Rejected non-monotonic or replayed numeric-string nonce "${validNonce}" (last accepted: ${bucket.highestNumericNonce}).`,
         highestNumericNonce: bucket.highestNumericNonce,
         seenCount: bucket.totalConsumed,
       };
