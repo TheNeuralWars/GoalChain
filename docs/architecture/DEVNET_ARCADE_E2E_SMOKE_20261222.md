@@ -88,3 +88,11 @@ All 6 verification suites were executed offline and passed 100% green:
 | `node --test goalchain_webapp/tests/webapp.test.mjs` | **PASS** | **12/12** tests pass, **0** fail |
 | `node goalchain_webapp/scripts/check_webapp_a11y_i18n_e2e.mjs --strict` | **PASS** | **0** block, **0** warn (4 locale files / 1414 keys / 22 interpolated; 9 HTML / 120 asset refs; 56 TSX / 18 imgs / 174 buttons / 10 `_blank`) |
 | **Combined `node:test` Total** | **PASS** | **62/62** unit & integration tests pass, **0** fail |
+
+---
+
+## 5. Cross-Account Peer-Review Hardening Note (2026-12-22)
+- **Status:** `REVIEW: approved` — adversarial cross-account peer review & hardening pass completed on `scripts/goalchain_arcade_e2e_smoke.mjs` and `tests/test_goalchain_arcade_e2e.mjs` (zero spend, zero mainnet, zero external calls).
+- **Replay & Binding Hardening:** Check 4 now enforces forged `matchId` (Devnet fixture PDA + Ed25519 envelope), `seed`, non-scoring `actor`/`team`, `timestamp` shift/swap, and conflicting `tick` tamper rejection.
+- **Session & Devnet Guardrails:** Check 2 explicitly tests `ttlSeconds=59`/`86401`/`NaN` and `actionMask=-1`/`NaN`/`0` (plus `60s` min boundary); Check 1 blocks `api.mainnet-beta.solana.com`, custom mainnet RPCs (Helius/QuickNode/Alchemy/Ankr/proxy), and mainnet genesis hashes.
+- **Fail-Closed Network Trap & Verification:** `withOfflineFetchGuard` locks `globalThis.fetch` non-writable, fails checks immediately even on caught `fetch()` calls, and restores the descriptor cleanly — 100% green: smoke **7/7** (229 assertions, digest `dfba101639e882468f09158dfeaafbac2e1a296c3d02dcfa61b6da072ab0d682`), E2E **14/14**, SDK **22/22**, API **17/17**, Webapp **12/12** (**65/65** total).

@@ -286,7 +286,7 @@ export async function loadCompiledStack(rootDir = DEFAULT_ROOT) {
   const replayProof = await import(pathToFileURL(replayProofPath).href);
 
   const sdkRequire = createRequire(path.join(resolvedRoot, 'goalchain-sdk', 'package.json'));
-  const { Keypair } = sdkRequire('@solana/web3.js');
+  const { Keypair, PublicKey } = sdkRequire('@solana/web3.js');
 
   const apiRequire = createRequire(path.join(apiDir, 'package.json'));
   const devnetRelayerMod = apiRequire('./dist/services/devnetRelayer.js');
@@ -305,6 +305,7 @@ export async function loadCompiledStack(rootDir = DEFAULT_ROOT) {
   return {
     rootDir: resolvedRoot,
     Keypair,
+    PublicKey,
     networkGuard,
     sessionKey,
     replayProof,
@@ -328,17 +329,50 @@ export async function loadCompiledStack(rootDir = DEFAULT_ROOT) {
 // ============================================================================
 // Check 1: Devnet Cluster & RPC Guardrail
 // ============================================================================
+const DISALLOWED_CLUSTERS = Object.freeze([
+  'mainnet-beta',
+  'mainnet',
+  'MAINNET',
+  ' mainnet-beta ',
+  'testnet',
+  'prod',
+]);
+
+const BLOCKED_MAINNET_RPC_URLS = Object.freeze([
+  'https://api.mainnet-beta.solana.com',
+  'https://api.mainnet-beta.solana.com.',
+  'https://mainnet.helius-rpc.com/?api-key=demo',
+  'https://rpc.helius.xyz/?api-key=demo',
+  'https://my-app.solana-mainnet.quiknode.pro/token/',
+  'https://solana-mainnet.g.alchemy.com/v2/demo',
+  'https://rpc.ankr.com/solana',
+  'https://custom-rpc.example.com/solana-mainnet',
+  'https://custom-rpc.example.com/?cluster=mainnet-beta',
+  'https://custom-rpc.example.com/%6d%61%69%6e%6e%65%74',
+]);
+
+const BLOCKED_UNSAFE_RPC_URLS = Object.freeze([
+  'http://api.devnet.solana.com',
+  'https://user:pass@api.devnet.solana.com',
+]);
+
 export async function checkDevnetClusterGuardrail(ctx) {
   const a = createAssertionCounter();
-  const { assertDevnetCluster, validateDevnetRpcUrl, isMainnetEndpoint, DevnetGuardrailError } =
-    ctx.networkGuard;
+  const {
+    assertDevnetCluster,
+    validateDevnetRpcUrl,
+    isMainnetEndpoint,
+    assertSandboxGenesisHash,
+    SOLANA_GENESIS_HASHES,
+    DevnetGuardrailError,
+  } = ctx.networkGuard;
 
   a.check(() => assert.equal(assertDevnetCluster('devnet'), 'devnet'));
   a.check(() => assert.equal(assertDevnetCluster('localnet'), 'localnet'));
   a.check(() => assert.equal(assertDevnetCluster(undefined), 'devnet'));
   a.check(() => assert.equal(assertDevnetCluster('  DEVNET '), 'devnet'));
 
-  for (const disallowed of ['mainnet-beta', 'mainnet', 'MAINNET', 'testnet']) {
+  for (const disallowed of DISALLOWED_CLUSTERS) {
     a.check(() =>
       assert.throws(
         () => assertDevnetCluster(disallowed),
@@ -347,6 +381,13 @@ export async function checkDevnetClusterGuardrail(ctx) {
       ),
     );
   }
+  a.check(() =>
+    assert.throws(
+      () => assertDevnetCluster(123),
+      (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+      'expected non-string cluster to throw DevnetGuardrailError',
+    ),
+  );
 
   a.check(() =>
     assert.equal(
@@ -356,33 +397,78 @@ export async function checkDevnetClusterGuardrail(ctx) {
   );
   a.check(() =>
     assert.equal(
+      validateDevnetRpcUrl('https://devnet.helius-rpc.com/?api-key=demo'),
+      'https://devnet.helius-rpc.com/?api-key=demo',
+    ),
+  );
+  a.check(() =>
+    assert.equal(
       validateDevnetRpcUrl('http://127.0.0.1:8899'),
       'http://127.0.0.1:8899',
     ),
   );
-  a.check(() =>
-    assert.throws(
-      () => validateDevnetRpcUrl('https://api.mainnet-beta.solana.com'),
-      DevnetGuardrailError,
-    ),
-  );
-  a.check(() =>
-    assert.throws(
-      () => validateDevnetRpcUrl('https://mainnet.helius-rpc.com/?api-key=demo'),
-      DevnetGuardrailError,
-    ),
-  );
-  a.check(() => assert.equal(isMainnetEndpoint('https://api.mainnet-beta.solana.com'), true));
+
+  // Strict Devnet-only check: block official mainnet-beta + custom mainnet RPC URLs
+  for (const mainnetRpcUrl of BLOCKED_MAINNET_RPC_URLS) {
+    a.check(() =>
+      assert.throws(
+        () => validateDevnetRpcUrl(mainnetRpcUrl),
+        (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+        `expected mainnet RPC URL "${mainnetRpcUrl}" to throw DevnetGuardrailError`,
+      ),
+    );
+    a.check(() =>
+      assert.equal(
+        isMainnetEndpoint(mainnetRpcUrl),
+        true,
+        `expected isMainnetEndpoint("${mainnetRpcUrl}") === true`,
+      ),
+    );
+  }
+
+  // Block insecure non-loopback HTTP & embedded-credential RPC URLs
+  for (const unsafeRpcUrl of BLOCKED_UNSAFE_RPC_URLS) {
+    a.check(() =>
+      assert.throws(
+        () => validateDevnetRpcUrl(unsafeRpcUrl),
+        (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+        `expected unsafe RPC URL "${unsafeRpcUrl}" to throw DevnetGuardrailError`,
+      ),
+    );
+  }
+
   a.check(() => assert.equal(isMainnetEndpoint('https://api.devnet.solana.com'), false));
+  a.check(() => assert.equal(isMainnetEndpoint('https://devnet.helius-rpc.com/?api-key=demo'), false));
+
+  // Genesis-hash defense-in-depth: neutral custom RPC proxying mainnet-beta must still be blocked
+  a.check(() =>
+    assert.equal(
+      assertSandboxGenesisHash(SOLANA_GENESIS_HASHES.devnet, 'https://api.devnet.solana.com'),
+      'devnet',
+    ),
+  );
+  a.check(() =>
+    assert.throws(
+      () =>
+        assertSandboxGenesisHash(
+          SOLANA_GENESIS_HASHES.mainnetBeta,
+          'https://rpc.neutral-custom.example',
+        ),
+      (err) => err instanceof DevnetGuardrailError && err.code === 'DEVNET_GUARDRAIL_VIOLATION',
+      'expected mainnet-beta genesis hash on neutral custom RPC to throw DevnetGuardrailError',
+    ),
+  );
 
   return {
     assertions: a.getCount(),
     warnings: [],
     details: {
       acceptedClusters: ['devnet', 'localnet'],
-      blockedClusters: ['mainnet-beta', 'mainnet', 'MAINNET', 'testnet'],
+      blockedClusters: [...DISALLOWED_CLUSTERS],
       devnetRpcVerified: 'https://api.devnet.solana.com',
       localnetRpcVerified: 'http://127.0.0.1:8899',
+      blockedRpcUrls: [...BLOCKED_MAINNET_RPC_URLS],
+      genesisMainnetBlocked: true,
     },
   };
 }
@@ -399,6 +485,8 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
     MAX_SESSION_TTL_SECONDS,
     DEVNET_SANDBOX_HUD_BADGE,
     SessionKeyError,
+    assertValidGameplayMask,
+    assertValidSessionTtl,
     createSessionGrant,
     deriveSessionGrantPda,
     signSessionGrant,
@@ -461,8 +549,38 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
   }
   a.check(() => assert.equal(canExecuteAction(signedGrant, 1 << 4, FIXED_NOW_SEC), false));
 
-  // Reject privileged bit 1 << 4, combined privileged mask, and zero mask
-  for (const badMask of [1 << 4, ALLOWED_GAMEPLAY_MASK | (1 << 4), 0, -1]) {
+  // Exact lower boundary TTL (60s) with single gameplay bit (0b0001) must succeed
+  const minBoundaryGrant = createSessionGrant({
+    manager: managerKp.publicKey,
+    sessionKey: sessionKp.publicKey,
+    actionMask: SESSION_ACTION_BITS.FEED_POTION,
+    ttlSeconds: MIN_SESSION_TTL_SECONDS,
+    cluster: 'devnet',
+    rpcUrl: 'https://api.devnet.solana.com',
+    issuedAt: FIXED_NOW_SEC,
+  });
+  a.check(() => assert.equal(minBoundaryGrant.ttlSeconds, 60));
+  a.check(() => assert.equal(minBoundaryGrant.expiresAt, FIXED_NOW_SEC + 60));
+  a.check(() => assert.equal(minBoundaryGrant.actionMask, 1));
+
+  // Reject actionMask boundary/malformed values: 0, -1, NaN, Infinity, non-integer, and privileged bits
+  const badActionMasks = [
+    { label: '0', value: 0 },
+    { label: '-1', value: -1 },
+    { label: 'NaN', value: Number.NaN },
+    { label: 'Infinity', value: Number.POSITIVE_INFINITY },
+    { label: '1.5', value: 1.5 },
+    { label: '16', value: 1 << 4 },
+    { label: '31', value: ALLOWED_GAMEPLAY_MASK | (1 << 4) },
+  ];
+  for (const { label, value: badMask } of badActionMasks) {
+    a.check(() =>
+      assert.throws(
+        () => assertValidGameplayMask(badMask),
+        (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
+        `expected assertValidGameplayMask(${label}) to reject`,
+      ),
+    );
     a.check(() =>
       assert.throws(
         () =>
@@ -474,13 +592,30 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
             issuedAt: FIXED_NOW_SEC,
           }),
         (err) => err instanceof SessionKeyError && err.code === 'INVALID_ACTION_MASK',
-        `expected actionMask ${badMask} to be rejected`,
+        `expected createSessionGrant actionMask=${label} to be rejected`,
       ),
     );
   }
 
-  // Reject TTL > 86400 and TTL < 60
-  for (const badTtl of [86_401, 172_800, 59, 0]) {
+  // Reject TTL boundary/malformed values: 59, 86401, 0, -1, NaN, Infinity, non-integer, 172800
+  const badTtls = [
+    { label: '59', value: 59 },
+    { label: '86401', value: 86_401 },
+    { label: '0', value: 0 },
+    { label: '-1', value: -1 },
+    { label: 'NaN', value: Number.NaN },
+    { label: 'Infinity', value: Number.POSITIVE_INFINITY },
+    { label: '60.5', value: 60.5 },
+    { label: '172800', value: 172_800 },
+  ];
+  for (const { label, value: badTtl } of badTtls) {
+    a.check(() =>
+      assert.throws(
+        () => assertValidSessionTtl(badTtl),
+        (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
+        `expected assertValidSessionTtl(${label}) to reject`,
+      ),
+    );
     a.check(() =>
       assert.throws(
         () =>
@@ -492,12 +627,25 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
             issuedAt: FIXED_NOW_SEC,
           }),
         (err) => err instanceof SessionKeyError && err.code === 'INVALID_TTL',
-        `expected ttlSeconds ${badTtl} to be rejected`,
+        `expected createSessionGrant ttlSeconds=${label} to be rejected`,
       ),
     );
   }
 
-  // Reject mainnet-beta grant
+  // Defense-in-depth: validateSessionGrant rejects forged/deserialized boundary violations
+  for (const forged of [
+    { ...signedGrant, ttlSeconds: 59, expiresAt: FIXED_NOW_SEC + 59 },
+    { ...signedGrant, ttlSeconds: 86_401, expiresAt: FIXED_NOW_SEC + 86_401 },
+    { ...signedGrant, actionMask: 0 },
+    { ...signedGrant, actionMask: -1 },
+    { ...signedGrant, actionMask: Number.NaN },
+  ]) {
+    a.check(() =>
+      assert.equal(validateSessionGrant(forged, { nowSec: FIXED_NOW_SEC }).valid, false),
+    );
+  }
+
+  // Reject mainnet-beta cluster and mainnet/custom-mainnet rpcUrl on grant creation
   a.check(() =>
     assert.throws(
       () =>
@@ -512,6 +660,26 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
       DevnetGuardrailError,
     ),
   );
+  for (const badRpcUrl of [
+    'https://api.mainnet-beta.solana.com',
+    'https://solana-mainnet.g.alchemy.com/v2/demo',
+  ]) {
+    a.check(() =>
+      assert.throws(
+        () =>
+          createSessionGrant({
+            manager: managerKp.publicKey,
+            sessionKey: sessionKp.publicKey,
+            actionMask: 0b1111,
+            ttlSeconds: 3_600,
+            cluster: 'devnet',
+            rpcUrl: badRpcUrl,
+            issuedAt: FIXED_NOW_SEC,
+          }),
+        DevnetGuardrailError,
+      ),
+    );
+  }
 
   // Expiry boundary enforcement
   a.check(() => assert.equal(isSessionExpired(signedGrant, FIXED_NOW_SEC + 86_400), true));
@@ -527,7 +695,10 @@ export async function checkEphemeralSessionGrantAndBitmask(ctx) {
       pda: signedGrant.pda,
       actionMask: `0b${signedGrant.actionMask.toString(2)}`,
       ttlSeconds: signedGrant.ttlSeconds,
+      boundaryMinTtlVerified: minBoundaryGrant.ttlSeconds,
       allowedActions: [...signedGrant.allowedActions],
+      rejectedActionMasks: badActionMasks.map((m) => m.label),
+      rejectedTtls: badTtls.map((t) => t.label),
     },
   };
 }
@@ -550,6 +721,16 @@ export async function checkDevnetRelayerLifecycle(ctx) {
   a.check(() =>
     assert.throws(
       () => new DevnetSessionRelayer({ cluster: 'mainnet-beta' }),
+      (err) => err?.name === 'DevnetGuardrailError' && err?.code === 'DEVNET_GUARDRAIL_VIOLATION',
+    ),
+  );
+  a.check(() =>
+    assert.throws(
+      () =>
+        new DevnetSessionRelayer({
+          cluster: 'devnet',
+          rpcUrl: 'https://solana-mainnet.g.alchemy.com/v2/demo',
+        }),
       (err) => err?.name === 'DevnetGuardrailError' && err?.code === 'DEVNET_GUARDRAIL_VIOLATION',
     ),
   );
@@ -739,7 +920,11 @@ export async function checkDevnetRelayerLifecycle(ctx) {
 // ============================================================================
 // Check 4: Deterministic Matchday Replay Proof & Single-Byte Tamper Detection
 // ============================================================================
+const CANONICAL_MATCH_ID = 'devnet-match-20261222-01';
+const FORGED_MATCH_ID = 'devnet-match-20261222-99';
+
 const CANONICAL_MATCH_FIXTURE = Object.freeze({
+  matchId: CANONICAL_MATCH_ID,
   seed: 20261222,
   config: Object.freeze({
     matchDuration: 45,
@@ -764,6 +949,14 @@ export async function checkMatchdayReplayProof(ctx) {
     isValidReplayRoot,
     REPLAY_PROOF_DOMAIN,
   } = ctx.replayProof;
+  const {
+    SESSION_ACTION_BITS,
+    createSessionGrant,
+    createActionEnvelope,
+    signActionEnvelope,
+    verifyActionEnvelope,
+    hashSessionPayloadSync,
+  } = ctx.sessionKey;
 
   const commitA = await createReplayProofCommitment(CANONICAL_MATCH_FIXTURE);
   const commitB = await createReplayProofCommitment(CANONICAL_MATCH_FIXTURE);
@@ -825,12 +1018,174 @@ export async function checkMatchdayReplayProof(ctx) {
   a.check(() => assert.equal(forgedScoreVerify.valid, false));
   a.check(() => assert.equal(forgedScoreVerify.reason, 'score_mismatch'));
 
+  // Forged seed swap: same events/config/root with swapped deterministic RNG seed
+  const forgedSeedVerify = await verifyReplayProof({
+    seed: CANONICAL_MATCH_FIXTURE.seed + 1,
+    config: CANONICAL_MATCH_FIXTURE.config,
+    events: CANONICAL_MATCH_FIXTURE.events,
+    expectedRoot: commitA.replayRoot,
+    expectedScore: { home: 2, away: 1 },
+  });
+  a.check(() => assert.equal(forgedSeedVerify.valid, false));
+  a.check(() => assert.equal(forgedSeedVerify.reason, 'root_mismatch'));
+  a.check(() => assert.notEqual(forgedSeedVerify.computedRoot, commitA.replayRoot));
+
+  // Forged actor swap: swap team/playerId on a non-scoring event (score stays 2-1)
+  const actorSwappedEvents = CANONICAL_MATCH_FIXTURE.events.map((ev, idx) =>
+    idx === 0 ? { ...ev, team: 'away', playerId: 'away_10' } : ev,
+  );
+  const forgedActorVerify = await verifyReplayProof({
+    seed: CANONICAL_MATCH_FIXTURE.seed,
+    config: CANONICAL_MATCH_FIXTURE.config,
+    events: actorSwappedEvents,
+    expectedRoot: commitA.replayRoot,
+    expectedScore: { home: 2, away: 1 },
+  });
+  a.check(() => assert.equal(forgedActorVerify.valid, false));
+  a.check(() => assert.equal(forgedActorVerify.reason, 'root_mismatch'));
+  a.check(() => assert.deepEqual(forgedActorVerify.derivedScore, { home: 2, away: 1 }));
+  a.check(() => assert.notEqual(forgedActorVerify.computedRoot, commitA.replayRoot));
+
+  // Forged timestamp shift (+1s on GOAL event) & cross-event timestamp swap
+  const timestampShiftedEvents = CANONICAL_MATCH_FIXTURE.events.map((ev, idx) =>
+    idx === 1 ? { ...ev, second: ev.second + 1 } : ev,
+  );
+  const forgedTimestampVerify = await verifyReplayProof({
+    seed: CANONICAL_MATCH_FIXTURE.seed,
+    config: CANONICAL_MATCH_FIXTURE.config,
+    events: timestampShiftedEvents,
+    expectedRoot: commitA.replayRoot,
+    expectedScore: { home: 2, away: 1 },
+  });
+  a.check(() => assert.equal(forgedTimestampVerify.valid, false));
+  a.check(() => assert.equal(forgedTimestampVerify.reason, 'root_mismatch'));
+  a.check(() => assert.notEqual(forgedTimestampVerify.computedRoot, commitA.replayRoot));
+
+  const timestampSwappedEvents = CANONICAL_MATCH_FIXTURE.events.map((ev, idx, arr) => {
+    if (idx === 0) return { ...ev, minute: arr[1].minute, second: arr[1].second };
+    if (idx === 1) return { ...ev, minute: arr[0].minute, second: arr[0].second };
+    return ev;
+  });
+  const swappedTimestampVerify = await verifyReplayProof({
+    seed: CANONICAL_MATCH_FIXTURE.seed,
+    config: CANONICAL_MATCH_FIXTURE.config,
+    events: timestampSwappedEvents,
+    expectedRoot: commitA.replayRoot,
+    expectedScore: { home: 2, away: 1 },
+  });
+  a.check(() => assert.equal(swappedTimestampVerify.valid, false));
+  a.check(() => assert.equal(swappedTimestampVerify.reason, 'root_mismatch'));
+
+  // Forged explicit tick conflicting with minute*60+second must be rejected as invalid_input
+  const conflictingTickEvents = CANONICAL_MATCH_FIXTURE.events.map((ev, idx) =>
+    idx === 0 ? { ...ev, tick: ev.minute * 60 + ev.second + 1 } : ev,
+  );
+  const conflictingTickVerify = await verifyReplayProof({
+    seed: CANONICAL_MATCH_FIXTURE.seed,
+    config: CANONICAL_MATCH_FIXTURE.config,
+    events: conflictingTickEvents,
+    expectedRoot: commitA.replayRoot,
+  });
+  a.check(() => assert.equal(conflictingTickVerify.valid, false));
+  a.check(() => assert.equal(conflictingTickVerify.reason, 'invalid_input'));
+
+  // Forged matchId swap & cross-field binding: Devnet fixture PDA + Ed25519 signed proof envelope
+  const matchManagerKp = deterministicKeypair(ctx.Keypair, 'check4-match-manager');
+  const matchSessionKp = deterministicKeypair(ctx.Keypair, 'check4-match-session');
+  const matchGrant = createSessionGrant({
+    manager: matchManagerKp.publicKey,
+    sessionKey: matchSessionKp.publicKey,
+    actionMask: SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE,
+    ttlSeconds: 3_600,
+    cluster: 'devnet',
+    rpcUrl: 'https://api.devnet.solana.com',
+    issuedAt: FIXED_NOW_SEC,
+  });
+  const programPk = new ctx.PublicKey(matchGrant.programId);
+  const [fixturePda] = ctx.PublicKey.findProgramAddressSync(
+    [Buffer.from('fixture'), Buffer.from(CANONICAL_MATCH_ID)],
+    programPk,
+  );
+  const [forgedFixturePda] = ctx.PublicKey.findProgramAddressSync(
+    [Buffer.from('fixture'), Buffer.from(FORGED_MATCH_ID)],
+    programPk,
+  );
+  a.check(() => assert.notEqual(fixturePda.toBase58(), forgedFixturePda.toBase58()));
+
+  const canonicalBindingPayload = {
+    matchId: CANONICAL_MATCH_ID,
+    fixturePda: fixturePda.toBase58(),
+    seed: CANONICAL_MATCH_FIXTURE.seed,
+    replayRoot: commitA.replayRoot,
+    actor: 'home_9',
+    timestamp: FIXED_NOW_SEC,
+  };
+  const signedBinding = await signActionEnvelope(
+    createActionEnvelope({
+      grant: matchGrant,
+      actionBit: SESSION_ACTION_BITS.PICK_SANDBOX_FIXTURE,
+      nonce: 1,
+      payload: canonicalBindingPayload,
+      issuedAt: FIXED_NOW_SEC,
+    }),
+    { scheme: 'ed25519', secretKey: matchSessionKp.secretKey },
+  );
+  const verifier = { scheme: 'ed25519', publicKey: matchSessionKp.publicKey };
+
+  await a.checkAsync(async () =>
+    assert.equal(await verifyActionEnvelope(signedBinding, matchGrant, verifier, FIXED_NOW_SEC), true),
+  );
+
+  // Swapping matchId, seed, actor, or timestamp against the signed binding must fail verification
+  const forgedBindingPayloads = [
+    { label: 'matchId', payload: { ...canonicalBindingPayload, matchId: FORGED_MATCH_ID, fixturePda: forgedFixturePda.toBase58() } },
+    { label: 'seed', payload: { ...canonicalBindingPayload, seed: CANONICAL_MATCH_FIXTURE.seed + 1 } },
+    { label: 'actor', payload: { ...canonicalBindingPayload, actor: 'away_9' } },
+    { label: 'timestamp', payload: { ...canonicalBindingPayload, timestamp: FIXED_NOW_SEC + 1 } },
+  ];
+  for (const { label, payload } of forgedBindingPayloads) {
+    const forgedHash = hashSessionPayloadSync(payload);
+    a.check(() =>
+      assert.notEqual(
+        forgedHash,
+        signedBinding.payloadHash,
+        `forged ${label} swap must alter payloadHash`,
+      ),
+    );
+    await a.checkAsync(async () =>
+      assert.equal(
+        await verifyActionEnvelope(
+          { ...signedBinding, payloadHash: forgedHash },
+          matchGrant,
+          verifier,
+          FIXED_NOW_SEC,
+        ),
+        false,
+        `forged ${label} swap must fail signed match-binding verification`,
+      ),
+    );
+  }
+  await a.checkAsync(async () =>
+    assert.equal(
+      await verifyActionEnvelope(
+        { ...signedBinding, issuedAt: FIXED_NOW_SEC + 1 },
+        matchGrant,
+        verifier,
+        FIXED_NOW_SEC + 1,
+      ),
+      false,
+      'forged envelope issuedAt timestamp swap must fail verification',
+    ),
+  );
+
   ctx.sharedReplayRoot = commitA.replayRoot;
 
   return {
     assertions: a.getCount(),
     warnings: [],
     details: {
+      matchId: CANONICAL_MATCH_ID,
+      fixturePda: fixturePda.toBase58(),
       seed: commitA.seed,
       eventCount: commitA.eventCount,
       replayRoot: commitA.replayRoot,
@@ -838,6 +1193,12 @@ export async function checkMatchdayReplayProof(ctx) {
       eventTamperReason: tamperedEventVerify.reason,
       rootTamperReason: tamperedRootVerify.reason,
       scoreTamperReason: forgedScoreVerify.reason,
+      seedTamperReason: forgedSeedVerify.reason,
+      actorTamperReason: forgedActorVerify.reason,
+      timestampTamperReason: forgedTimestampVerify.reason,
+      timestampSwapReason: swappedTimestampVerify.reason,
+      tickConflictReason: conflictingTickVerify.reason,
+      matchIdSwapRejected: true,
     },
   };
 }
@@ -1227,6 +1588,67 @@ const CHECK_DEFINITIONS = Object.freeze([
   },
 ]);
 
+export class OfflineNetworkGuardError extends Error {
+  constructor(url) {
+    super(`Offline E2E smoke harness blocked unexpected external network call to "${url}"`);
+    this.name = 'OfflineNetworkGuardError';
+    this.code = 'OFFLINE_NETWORK_CALL_BLOCKED';
+    this.url = url;
+  }
+}
+
+function extractFetchTargetUrl(input) {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.href;
+  if (input && typeof input === 'object' && typeof input.url === 'string') return input.url;
+  return String(input);
+}
+
+/**
+ * Installs a tamper-resistant, fail-closed `globalThis.fetch` trap for the duration of `fn`
+ * and always restores the exact original property descriptor in `finally`.
+ * Throws `OfflineNetworkGuardError` synchronously on any accidental network attempt so both
+ * awaited and fire-and-forget fetch calls fail immediately.
+ */
+export async function withOfflineFetchGuard(fn) {
+  const hadOwnFetch = Object.prototype.hasOwnProperty.call(globalThis, 'fetch');
+  const originalDescriptor = hadOwnFetch
+    ? Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+    : undefined;
+  const blockedUrls = [];
+
+  const blockedFetch = function blockedOfflineFetch(input) {
+    const targetUrl = extractFetchTargetUrl(input);
+    blockedUrls.push(targetUrl);
+    throw new OfflineNetworkGuardError(targetUrl);
+  };
+
+  Object.defineProperty(globalThis, 'fetch', {
+    value: blockedFetch,
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+
+  try {
+    const result = await fn({
+      getAttemptCount: () => blockedUrls.length,
+      getBlockedUrls: () => [...blockedUrls],
+    });
+    return {
+      result,
+      externalFetchCallsAttempted: blockedUrls.length,
+      blockedUrls: [...blockedUrls],
+    };
+  } finally {
+    if (hadOwnFetch && originalDescriptor) {
+      Object.defineProperty(globalThis, 'fetch', originalDescriptor);
+    } else {
+      delete globalThis.fetch;
+    }
+  }
+}
+
 /**
  * Executes all 7 deterministic offline E2E Devnet checks under fail-closed
  * fetch isolation and returns a structured report with a deterministic SHA-256 digest.
@@ -1235,25 +1657,30 @@ export async function runArcadeE2ESmoke(options = {}) {
   const startMs = performance.now();
   const rootDir = path.resolve(options.rootDir ?? DEFAULT_ROOT);
   const strict = Boolean(options.strict);
+  const checkOverrides =
+    options.checkOverrides && typeof options.checkOverrides === 'object'
+      ? options.checkOverrides
+      : null;
 
-  const originalFetch = globalThis.fetch;
-  let externalFetchCallsAttempted = 0;
-
-  globalThis.fetch = async (url) => {
-    externalFetchCallsAttempted += 1;
-    throw new Error(
-      `Offline E2E smoke harness blocked unexpected external network call to "${String(url)}"`,
-    );
-  };
-
-  try {
+  const guarded = await withOfflineFetchGuard(async (guard) => {
     const ctx = await loadCompiledStack(rootDir);
     const checks = [];
 
     for (const def of CHECK_DEFINITIONS) {
       const checkStart = performance.now();
+      const beforeFetchCount = guard.getAttemptCount();
+      const runner =
+        checkOverrides && typeof checkOverrides[def.id] === 'function'
+          ? checkOverrides[def.id]
+          : def.run;
+
       try {
-        const res = await def.run(ctx);
+        const res = await runner(ctx);
+        const afterFetchCount = guard.getAttemptCount();
+        if (afterFetchCount > beforeFetchCount) {
+          const leakedUrls = guard.getBlockedUrls().slice(beforeFetchCount);
+          throw new OfflineNetworkGuardError(leakedUrls.join(', '));
+        }
         const durationMs = Number((performance.now() - checkStart).toFixed(2));
         checks.push({
           index: def.index,
@@ -1282,60 +1709,62 @@ export async function runArcadeE2ESmoke(options = {}) {
       }
     }
 
-    const passedChecks = checks.filter((c) => c.status === 'PASS').length;
-    const failedChecks = checks.filter((c) => c.status === 'FAIL').length;
-    const warnings = checks.reduce((sum, c) => sum + c.warnings.length, 0);
-    const totalAssertions = checks.reduce((sum, c) => sum + c.assertions, 0);
+    return checks;
+  });
 
-    const status =
-      failedChecks === 0 &&
-      passedChecks === CHECK_DEFINITIONS.length &&
-      externalFetchCallsAttempted === 0 &&
-      (!strict || warnings === 0)
-        ? 'PASS'
-        : 'FAIL';
+  const { result: checks, externalFetchCallsAttempted, blockedUrls } = guarded;
+  const passedChecks = checks.filter((c) => c.status === 'PASS').length;
+  const failedChecks = checks.filter((c) => c.status === 'FAIL').length;
+  const warnings = checks.reduce((sum, c) => sum + c.warnings.length, 0);
+  const totalAssertions = checks.reduce((sum, c) => sum + c.assertions, 0);
 
-    const deterministicPayload = checks.map((c) => ({
-      index: c.index,
-      id: c.id,
-      status: c.status,
-      assertions: c.assertions,
-      warnings: c.warnings,
-      details: c.details,
-      error: c.error,
-    }));
-    const digest = crypto
-      .createHash('sha256')
-      .update(JSON.stringify(deterministicPayload))
-      .digest('hex');
+  const status =
+    failedChecks === 0 &&
+    passedChecks === CHECK_DEFINITIONS.length &&
+    externalFetchCallsAttempted === 0 &&
+    (!strict || warnings === 0)
+      ? 'PASS'
+      : 'FAIL';
 
-    return {
-      harness: HARNESS_NAME,
-      version: HARNESS_VERSION,
-      mode: 'offline-devnet-sandbox-only',
-      strict,
-      root: rootDir,
-      timestamp: new Date().toISOString(),
-      hudBadge: EXPECTED_HUD_BADGE,
-      digest,
-      networkIsolation: {
-        offlineSafe: externalFetchCallsAttempted === 0,
-        externalFetchCallsAttempted,
-      },
-      summary: {
-        status,
-        totalChecks: CHECK_DEFINITIONS.length,
-        passedChecks,
-        failedChecks,
-        warnings,
-        totalAssertions,
-        durationMs: Number((performance.now() - startMs).toFixed(2)),
-      },
-      checks,
-    };
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const deterministicPayload = checks.map((c) => ({
+    index: c.index,
+    id: c.id,
+    status: c.status,
+    assertions: c.assertions,
+    warnings: c.warnings,
+    details: c.details,
+    error: c.error,
+  }));
+  const digest = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(deterministicPayload))
+    .digest('hex');
+
+  return {
+    harness: HARNESS_NAME,
+    version: HARNESS_VERSION,
+    mode: 'offline-devnet-sandbox-only',
+    strict,
+    root: rootDir,
+    timestamp: new Date().toISOString(),
+    hudBadge: EXPECTED_HUD_BADGE,
+    digest,
+    networkIsolation: {
+      offlineSafe: externalFetchCallsAttempted === 0,
+      externalFetchCallsAttempted,
+      blockedUrls,
+    },
+    summary: {
+      status,
+      totalChecks: CHECK_DEFINITIONS.length,
+      passedChecks,
+      failedChecks,
+      warnings,
+      totalAssertions,
+      durationMs: Number((performance.now() - startMs).toFixed(2)),
+    },
+    checks,
+  };
 }
 
 export function formatReport(report) {

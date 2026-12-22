@@ -23,6 +23,8 @@ import {
   checkHonestHudAndEphemeralSession,
   checkBrandWallBookGuard,
   runArcadeE2ESmoke,
+  withOfflineFetchGuard,
+  OfflineNetworkGuardError,
   parseCliArgs,
   CliUsageError,
 } from '../scripts/goalchain_arcade_e2e_smoke.mjs';
@@ -282,4 +284,158 @@ test('CLI rejects invalid arguments cleanly with exit code 2', () => {
   });
   assert.equal(proc.status, 2);
   assert.match(proc.stderr, /Unknown CLI argument/);
+});
+
+test('Regression: Replay-proof tamper checks reject forged matchId, seed, actor, and timestamp swaps', async () => {
+  const ctx = await loadCompiledStack(REPO_ROOT);
+  const res = await checkMatchdayReplayProof(ctx);
+  assert.equal(res.details.matchIdSwapRejected, true);
+  assert.equal(res.details.seedTamperReason, 'root_mismatch');
+  assert.equal(res.details.actorTamperReason, 'root_mismatch');
+  assert.equal(res.details.timestampTamperReason, 'root_mismatch');
+  assert.equal(res.details.timestampSwapReason, 'root_mismatch');
+  assert.equal(res.details.tickConflictReason, 'invalid_input');
+
+  // Negative contracts: weakening replay (seed/actor/timestamp) or matchId-binding verification must fail Check 4
+  for (const bypass of [
+    (inp) => inp.seed !== 20261222,
+    (inp) => inp.events?.[0]?.playerId === 'away_10',
+    (inp) => inp.events?.[1]?.second === 41,
+  ]) {
+    const brokenReplayCtx = {
+      ...ctx,
+      replayProof: {
+        ...ctx.replayProof,
+        verifyReplayProof: async (input) =>
+          bypass(input)
+            ? { valid: true, reason: 'verified', computedRoot: input.expectedRoot, derivedScore: { home: 2, away: 1 } }
+            : ctx.replayProof.verifyReplayProof(input),
+      },
+    };
+    await assert.rejects(() => checkMatchdayReplayProof(brokenReplayCtx));
+  }
+
+  const bypassMatchIdEnvelopeCtx = {
+    ...ctx,
+    sessionKey: {
+      ...ctx.sessionKey,
+      verifyActionEnvelope: async () => true,
+    },
+  };
+  await assert.rejects(() => checkMatchdayReplayProof(bypassMatchIdEnvelopeCtx));
+});
+
+test('Regression: Session bitmask/TTL boundaries (59, 86401, -1, NaN, 0) and custom mainnet RPC URLs are blocked', async () => {
+  const ctx = await loadCompiledStack(REPO_ROOT);
+
+  const sessRes = await checkEphemeralSessionGrantAndBitmask(ctx);
+  assert.equal(sessRes.details.boundaryMinTtlVerified, 60);
+  assert.equal(sessRes.details.ttlSeconds, 86_400);
+  for (const expectedMask of ['0', '-1', 'NaN']) {
+    assert.ok(sessRes.details.rejectedActionMasks.includes(expectedMask));
+  }
+  for (const expectedTtl of ['59', '86401', 'NaN']) {
+    assert.ok(sessRes.details.rejectedTtls.includes(expectedTtl));
+  }
+
+  // Negative contract: permitting ttlSeconds=59, 86401, or actionMask=-1/NaN/0 must fail Check 2
+  for (const bypass of [
+    (inp) => inp.ttlSeconds === 59,
+    (inp) => inp.ttlSeconds === 86_401,
+    (inp) => inp.actionMask === -1,
+    (inp) => Number.isNaN(inp.actionMask),
+    (inp) => inp.actionMask === 0,
+  ]) {
+    const brokenSessionCtx = {
+      ...ctx,
+      sessionKey: {
+        ...ctx.sessionKey,
+        createSessionGrant: (inp) =>
+          bypass(inp) ? { sessionId: 'sess_bypass' } : ctx.sessionKey.createSessionGrant(inp),
+      },
+    };
+    await assert.rejects(() => checkEphemeralSessionGrantAndBitmask(brokenSessionCtx));
+  }
+
+  const netRes = await checkDevnetClusterGuardrail(ctx);
+  assert.equal(netRes.details.genesisMainnetBlocked, true);
+  assert.ok(netRes.details.blockedRpcUrls.includes('https://api.mainnet-beta.solana.com'));
+  assert.ok(netRes.details.blockedRpcUrls.includes('https://solana-mainnet.g.alchemy.com/v2/demo'));
+  assert.ok(netRes.details.blockedRpcUrls.includes('https://my-app.solana-mainnet.quiknode.pro/token/'));
+  assert.ok(netRes.details.blockedRpcUrls.includes('https://custom-rpc.example.com/?cluster=mainnet-beta'));
+
+  // Negative contract: permitting a custom mainnet RPC URL must fail Check 1
+  const brokenRpcCtx = {
+    ...ctx,
+    networkGuard: {
+      ...ctx.networkGuard,
+      validateDevnetRpcUrl: (url) =>
+        url === 'https://solana-mainnet.g.alchemy.com/v2/demo'
+          ? url
+          : ctx.networkGuard.validateDevnetRpcUrl(url),
+    },
+  };
+  await assert.rejects(() => checkDevnetClusterGuardrail(brokenRpcCtx));
+});
+
+test('Regression: Fail-closed globalThis.fetch guard immediately fails smoke on unexpected network calls (even if caught) and restores fetch', async () => {
+  const originalFetch = globalThis.fetch;
+
+  // Guard blocks direct fetch, rejects mutation/bypass of globalThis.fetch, and restores original
+  await withOfflineFetchGuard(async () => {
+    assert.throws(
+      () => globalThis.fetch('https://api.mainnet-beta.solana.com'),
+      (err) =>
+        err instanceof OfflineNetworkGuardError &&
+        err.code === 'OFFLINE_NETWORK_CALL_BLOCKED' &&
+        err.url === 'https://api.mainnet-beta.solana.com',
+    );
+    assert.throws(() => {
+      globalThis.fetch = async () => ({ ok: true });
+    }, TypeError);
+  });
+  assert.equal(globalThis.fetch, originalFetch);
+
+  // Direct fetch attempt inside a smoke check fails the harness immediately
+  const directReport = await runArcadeE2ESmoke({
+    rootDir: REPO_ROOT,
+    strict: true,
+    checkOverrides: {
+      brand_wall_literary_book_guard: async () => {
+        await globalThis.fetch('https://api.mainnet-beta.solana.com');
+        return { assertions: 1, warnings: [], details: {} };
+      },
+    },
+  });
+  assert.equal(directReport.summary.status, 'FAIL');
+  assert.equal(directReport.summary.failedChecks, 1);
+  assert.equal(directReport.networkIsolation.offlineSafe, false);
+  assert.equal(directReport.networkIsolation.externalFetchCallsAttempted, 1);
+  assert.deepEqual(directReport.networkIsolation.blockedUrls, ['https://api.mainnet-beta.solana.com']);
+  assert.equal(directReport.checks[6].status, 'FAIL');
+  assert.equal(globalThis.fetch, originalFetch);
+
+  // Even a swallowed try/catch around globalThis.fetch still fails the check & overall report
+  const swallowedReport = await runArcadeE2ESmoke({
+    rootDir: REPO_ROOT,
+    strict: true,
+    checkOverrides: {
+      brand_wall_literary_book_guard: async () => {
+        try {
+          await globalThis.fetch(new URL('https://mainnet.helius-rpc.com/?api-key=leak'));
+        } catch {
+          // Intentionally swallow to prove harness fails closed regardless
+        }
+        return { assertions: 1, warnings: [], details: {} };
+      },
+    },
+  });
+  assert.equal(swallowedReport.summary.status, 'FAIL');
+  assert.equal(swallowedReport.summary.failedChecks, 1);
+  assert.equal(swallowedReport.networkIsolation.offlineSafe, false);
+  assert.equal(swallowedReport.networkIsolation.externalFetchCallsAttempted, 1);
+  assert.deepEqual(swallowedReport.networkIsolation.blockedUrls, ['https://mainnet.helius-rpc.com/?api-key=leak']);
+  assert.equal(swallowedReport.checks[6].status, 'FAIL');
+  assert.match(swallowedReport.checks[6].error, /blocked unexpected external network call/i);
+  assert.equal(globalThis.fetch, originalFetch);
 });
