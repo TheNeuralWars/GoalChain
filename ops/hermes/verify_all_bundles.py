@@ -186,8 +186,8 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-goalworld-site-20261222",
         "merge_order": 1,
         "domain": "literary",
-        "verified_head_sha": "28472ee8",
-        "label": "GoalWorld Site, Living Canon v7.1 & Bilingual EN/ES SEO Parity",
+        "verified_head_sha": "ae3e6339",
+        "label": "GoalWorld Site, Living Canon v7.1, Bilingual EN/ES SEO & Press-Kit/Kit 10366763 Parity",
         "checks": (
             _check_spec(
                 "site-build",
@@ -227,7 +227,7 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
             ),
             _check_spec(
                 "tests-site-unit",
-                "Run GoalWorld Site & Bilingual SEO/hreflang/JSON-LD unit tests (210 tests)",
+                "Run GoalWorld Site, Bilingual SEO/hreflang/JSON-LD & Press-Kit/Kit 10366763 unit tests (218 tests)",
                 "unit_tests",
                 (
                     "python3",
@@ -264,12 +264,12 @@ CANONICAL_VERIFICATION_MATRIX: Tuple[Dict[str, Any], ...] = (
         "branch": "feat/agy-bundle-film-pipeline-20261222",
         "merge_order": 2,
         "domain": "film",
-        "verified_head_sha": "9d3209e8",
-        "label": "The Neural Wars Film Pipeline, Continuity QC & Hardened Pre-QC Director-Pack",
+        "verified_head_sha": "da351103",
+        "label": "The Neural Wars Film Pipeline, Continuity QC, Hardened Pre-QC Director-Pack & Canon/Disclosure Integrity",
         "checks": (
             _check_spec(
                 "tests-film-pipeline",
-                "Run Neural Wars Film Pipeline unit tests (117 tests)",
+                "Run Neural Wars Film Pipeline unit tests (125 tests)",
                 "unit_tests",
                 (
                     "python3",

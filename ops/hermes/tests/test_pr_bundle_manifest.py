@@ -89,15 +89,15 @@ class TestPrBundleManifest(unittest.TestCase):
         self.assertEqual(payload["summary"]["total_prs"], 4)
         self.assertEqual(payload["summary"]["consolidated_bundles"], 3)
         self.assertEqual(payload["summary"]["standalone_ops"], 1)
-        self.assertEqual(payload["summary"]["total_automated_tests"], 495)
+        self.assertEqual(payload["summary"]["total_automated_tests"], 515)
 
         # Every gate from peer_qa_relay.CONSOLIDATED_BUNDLE_GATES must be wired into both JSON & Markdown.
         pr_by_id = {pr["bundle_id"]: pr for pr in prs}
-        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "28472ee8")
-        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "9d3209e8")
+        self.assertEqual(pr_by_id["goalworld-site"]["head_sha"], "ae3e6339")
+        self.assertEqual(pr_by_id["film-pipeline"]["head_sha"], "da351103")
         self.assertEqual(pr_by_id["goalchain-devnet"]["head_sha"], "4d08f325")
         self.assertIsNone(pr_by_id["peer-qa-relay"]["head_sha"])
-        for sha in ("28472ee8", "9d3209e8", "4d08f325"):
+        for sha in ("ae3e6339", "da351103", "4d08f325"):
             self.assertIn(sha, markdown)
         self.assertIn("verify_all_bundles.py", markdown)
         for bid, gate_cfg in peer_qa_relay.CONSOLIDATED_BUNDLE_GATES.items():

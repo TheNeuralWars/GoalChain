@@ -18,6 +18,7 @@ HERMES_DIR = REPO_ROOT / "ops" / "hermes"
 if str(HERMES_DIR) not in sys.path:
     sys.path.insert(0, str(HERMES_DIR))
 
+import pr_bundle_manifest  # noqa: E402
 import verify_all_bundles  # noqa: E402
 
 CLI_SCRIPT = HERMES_DIR / "verify_all_bundles.py"
@@ -52,8 +53,8 @@ class TestVerifyAllBundles(unittest.TestCase):
         self.assertEqual([b["merge_order"] for b in bundles], [1, 2, 3, 4])
 
         by_branch = {b["branch"]: b for b in bundles}
-        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "28472ee8")
-        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "9d3209e8")
+        self.assertEqual(by_branch["feat/agy-bundle-goalworld-site-20261222"]["verified_head_sha"], "ae3e6339")
+        self.assertEqual(by_branch["feat/agy-bundle-film-pipeline-20261222"]["verified_head_sha"], "da351103")
         self.assertEqual(by_branch["feat/agy-bundle-goalchain-devnet-20261222"]["verified_head_sha"], "4d08f325")
         self.assertIsNone(by_branch["feat/agy-peer-qa-relay-20261222"]["verified_head_sha"])
 
@@ -652,6 +653,57 @@ class TestVerifyAllBundles(unittest.TestCase):
                     )
                     self.assertEqual(proc.returncode, 2, msg=f"{label}: stderr={proc.stderr}")
                     self.assertIn("symlink", proc.stderr.lower())
+
+    def test_cross_consistency_bundle_branches_and_pinned_shas_match_pr_bundle_manifest_one_to_one(self) -> None:
+        """Every bundle branch name, order, and pinned head SHA in verify_all_bundles.py must match pr_bundle_manifest.py 1:1."""
+        canon_path = REPO_ROOT / "canon" / "v7.1" / "canon_facts.json"
+        manifest, _ = pr_bundle_manifest.generate_pr_bundle_manifest(
+            canon_path=canon_path,
+            strict=True,
+        )
+        self.assertEqual(manifest["verification"]["status"], "PASS")
+        manifest_prs = manifest["payload"]["prs"]
+
+        runner_matrix = verify_all_bundles.validate_verification_matrix(
+            verify_all_bundles.CANONICAL_VERIFICATION_MATRIX,
+            require_canonical_four=True,
+        )
+        dry_run_result, exit_code = verify_all_bundles.run_verification(dry_run=True, strict=True)
+        self.assertEqual(exit_code, 0)
+        dry_run_bundles = dry_run_result["bundles"]
+
+        # Exact 1:1 count and branch order across CANONICAL_BRANCH_ORDER, matrix, dry-run output, and manifest.
+        manifest_branches = [pr["branch"] for pr in manifest_prs]
+        matrix_branches = [b["branch"] for b in runner_matrix]
+        dry_run_branches = [b["branch"] for b in dry_run_bundles]
+        self.assertEqual(matrix_branches, manifest_branches)
+        self.assertEqual(dry_run_branches, manifest_branches)
+        self.assertEqual(list(verify_all_bundles.CANONICAL_BRANCH_ORDER), manifest_branches)
+        self.assertEqual(manifest["payload"]["merge_order"], manifest_branches)
+
+        # Exact 1:1 mapping of branch -> (bundle_id, merge_order, domain, pinned head SHA).
+        manifest_by_branch = {
+            pr["branch"]: (pr["bundle_id"], pr["merge_order"], pr["domain"], pr["head_sha"])
+            for pr in manifest_prs
+        }
+        matrix_by_branch = {
+            b["branch"]: (b["bundle_id"], b["merge_order"], b["domain"], b["verified_head_sha"])
+            for b in runner_matrix
+        }
+        dry_run_by_branch = {
+            b["branch"]: (b["bundle_id"], b["merge_order"], b["domain"], b["verified_head_sha"])
+            for b in dry_run_bundles
+        }
+        self.assertEqual(matrix_by_branch, manifest_by_branch)
+        self.assertEqual(dry_run_by_branch, manifest_by_branch)
+
+        # Explicitly verify every pinned head SHA map 1:1 against _PR_SUPPLEMENTAL_SPECS as well.
+        specs_sha_by_id = {
+            bid: spec.get("head_sha")
+            for bid, spec in pr_bundle_manifest._PR_SUPPLEMENTAL_SPECS.items()
+        }
+        matrix_sha_by_id = {b["bundle_id"]: b["verified_head_sha"] for b in runner_matrix}
+        self.assertEqual(matrix_sha_by_id, specs_sha_by_id)
 
 
 if __name__ == "__main__":
