@@ -1,0 +1,455 @@
+/* GoalWorld — Print-Ready Press & Dossier Stylesheet (Canon v7.1)
+   Loaded with media="print" from layout.html so screen bundles stay lean while
+   /press, /dossier, /book, /es/book, and /reader print as high-contrast,
+   ink-friendly black-on-white editorial dossiers. */
+
+@page {
+  size: auto;
+  margin: 16mm 14mm 18mm 14mm;
+}
+
+@page :first {
+  margin-top: 12mm;
+}
+
+@media print {
+  :root {
+    color-scheme: light !important;
+    --bg: #ffffff;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --ink: #000000;
+    --muted: #222222;
+    --faint: #444444;
+    --line: #b8b8b8;
+    --green: #000000;
+    --cyan: #111111;
+    --purple: #111111;
+    --purple-text: #111111;
+    --amber: #000000;
+    --r-bg: #ffffff;
+    --r-ink: #000000;
+    --r-muted: #222222;
+    --r-accent: #000000;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif !important;
+    font-size: 10.5pt !important;
+    line-height: 1.48 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: economy;
+    print-color-adjust: economy;
+  }
+
+  *,
+  *::before,
+  *::after {
+    background: transparent !important;
+    color: #000000 !important;
+    text-shadow: none !important;
+    box-shadow: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .grad-text {
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    -webkit-text-fill-color: #000000 !important;
+    color: #000000 !important;
+  }
+
+  /* ---- Hide interactive / non-print chrome cleanly ---- */
+  .skip-link,
+  .site-header,
+  .nav,
+  .nav-toggle,
+  .site-footer,
+  .sticky-cta,
+  .lang-switch,
+  .breadcrumb,
+  .hero-bg,
+  .reading-progress,
+  .reader-toolbar,
+  .dossier-bar,
+  .dossier-tablist,
+  .canon-explorer-controls,
+  .canon-quotes-selector-row,
+  .canon-quote-actions,
+  .canon-quote-status,
+  .quote-studio-toggle,
+  .quote-card-actions,
+  .copy-btn,
+  .quote-export-btn,
+  .expand-btn,
+  .btn-row,
+  .launch-roadmap-cta-actions,
+  .waitlist-section,
+  .waitlist-card,
+  .waitlist-form,
+  .gw-toast,
+  .lore-drawer,
+  [data-lore-drawer],
+  [role="dialog"],
+  [aria-modal="true"],
+  .modal,
+  form,
+  input,
+  textarea,
+  select,
+  button,
+  video,
+  audio {
+    display: none !important;
+  }
+
+  /* ---- Print-only Canon v7.1 masthead & colophon ---- */
+  .print-only,
+  .print-masthead,
+  .print-colophon {
+    display: block !important;
+  }
+
+  .print-masthead {
+    border-bottom: 1.5pt solid #000000 !important;
+    padding: 0 0 7pt !important;
+    margin: 0 0 12pt !important;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif !important;
+    font-size: 8.5pt !important;
+    line-height: 1.38 !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-masthead-title {
+    font-weight: 700 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin: 0 0 2pt !important;
+  }
+
+  .print-masthead-meta {
+    margin: 0 !important;
+    color: #222222 !important;
+  }
+
+  .print-colophon {
+    border-top: 1pt solid #666666 !important;
+    padding: 7pt 0 0 !important;
+    margin: 16pt 0 0 !important;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif !important;
+    font-size: 8pt !important;
+    line-height: 1.38 !important;
+    color: #222222 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-colophon p {
+    margin: 0 0 3pt !important;
+  }
+
+  .print-colophon p:last-child {
+    margin-bottom: 0 !important;
+  }
+
+  /* ---- Expand tabbed / collapsed editorial content for full printouts ---- */
+  [data-dossier-tabs] [role="tabpanel"][hidden],
+  .expand-panel,
+  #sample-more {
+    display: block !important;
+    max-height: none !important;
+    overflow: visible !important;
+    grid-template-rows: 1fr !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+
+  .expand-panel > div {
+    overflow: visible !important;
+  }
+
+  /* ---- Full-width paper layout & rhythm ---- */
+  main,
+  .wrap {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .section,
+  .section-tight,
+  .hero,
+  .book-hero,
+  .reader-hero,
+  .band {
+    padding: 0.65rem 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    border-bottom: 0.5pt solid #d0d0d0 !important;
+  }
+
+  .section:last-of-type {
+    border-bottom: 0 !important;
+  }
+
+  /* ---- Typography, orphans, widows & headings ---- */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif !important;
+    color: #000000 !important;
+    break-after: avoid;
+    page-break-after: avoid;
+    letter-spacing: -0.01em !important;
+  }
+
+  h1 {
+    font-size: 20pt !important;
+    margin: 0 0 6pt !important;
+  }
+
+  h2 {
+    font-size: 14pt !important;
+    margin: 10pt 0 5pt !important;
+  }
+
+  h3 {
+    font-size: 11.5pt !important;
+    margin: 6pt 0 4pt !important;
+  }
+
+  p,
+  li,
+  dd,
+  blockquote {
+    orphans: 3;
+    widows: 3;
+  }
+
+  .lead {
+    font-size: 11pt !important;
+    max-width: none !important;
+  }
+
+  .kicker,
+  .eyebrow,
+  .video-tag {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 7.5pt !important;
+    letter-spacing: 0.08em !important;
+    text-transform: uppercase !important;
+    margin-bottom: 3pt !important;
+  }
+
+  .kicker::before {
+    display: none !important;
+  }
+
+  /* ---- Grids & page-break discipline on cards, quotes & fact tables ---- */
+  .grid,
+  .grid-2,
+  .grid-3,
+  .dossier-grid,
+  .quote-grid,
+  .launch-roadmap-list,
+  .trust-grid,
+  .brand-sep-grid,
+  .sample-meta-bar,
+  .chapter-structure {
+    display: block !important;
+    gap: 0 !important;
+  }
+
+  .card,
+  .trust-card,
+  .dossier-card,
+  .explorer-card,
+  .copy-box,
+  .facts-table,
+  .facts-row,
+  .dossier-specs,
+  .dossier-spec-row,
+  .quote-card,
+  .canon-quote-stage,
+  .launch-milestone,
+  .launch-roadmap-cta,
+  .post-sample-cta,
+  .callout,
+  .pull,
+  blockquote,
+  .sample-stat,
+  .chapter-structure-step,
+  .disclosure-list li,
+  .dl,
+  .faq-item,
+  figure,
+  table,
+  tr,
+  pre {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .card,
+  .trust-card,
+  .dossier-card,
+  .copy-box,
+  .quote-card,
+  .canon-quote-stage,
+  .launch-milestone,
+  .callout,
+  .faq-item,
+  .dl {
+    border: 0.75pt solid #888888 !important;
+    border-radius: 3pt !important;
+    padding: 8pt 10pt !important;
+    margin: 0 0 8pt !important;
+  }
+
+  .dossier-card {
+    display: grid !important;
+    grid-template-columns: 88pt minmax(0, 1fr) !important;
+    gap: 10pt !important;
+  }
+
+  .dossier-card.is-location {
+    grid-template-columns: 1fr !important;
+  }
+
+  .dossier-portrait {
+    max-width: 88pt !important;
+    border: 0.5pt solid #888888 !important;
+  }
+
+  .dossier-card.is-location .dossier-portrait {
+    max-width: 240pt !important;
+  }
+
+  .dossier-portrait .ai-pill,
+  .card-img .ai-pill {
+    position: static !important;
+    display: inline-block !important;
+    margin-top: 3pt !important;
+    padding: 1pt 4pt !important;
+    border: 0.5pt solid #000000 !important;
+    font-size: 6.5pt !important;
+    font-weight: 700 !important;
+  }
+
+  .facts-table {
+    display: block !important;
+  }
+
+  .facts-row,
+  .dossier-spec-row {
+    display: grid !important;
+    grid-template-columns: 110pt minmax(0, 1fr) !important;
+    gap: 6pt !important;
+    padding: 3pt 0 !important;
+    border-bottom: 0.5pt solid #cccccc !important;
+  }
+
+  .facts-row:last-child,
+  .dossier-spec-row:last-child {
+    border-bottom: 0 !important;
+  }
+
+  .facts-row dt,
+  .dossier-spec-row dt {
+    font-weight: 700 !important;
+    font-size: 8pt !important;
+  }
+
+  .facts-row dd,
+  .dossier-spec-row dd {
+    margin: 0 !important;
+    font-size: 9.5pt !important;
+  }
+
+  .reader-surface,
+  .reader-surface[data-theme="obsidian"],
+  .reader-surface[data-theme="terminal"],
+  .reader-surface[data-theme="sepia"] {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: 0 !important;
+    padding: 0 !important;
+  }
+
+  blockquote,
+  .pull {
+    border-left: 2pt solid #000000 !important;
+    padding-left: 10pt !important;
+    margin: 6pt 0 !important;
+  }
+
+  .disclosure-badge,
+  .launch-status-badge,
+  .canon-quote-context {
+    display: inline-block !important;
+    border: 0.5pt solid #000000 !important;
+    padding: 1pt 4pt !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+  }
+
+  img {
+    max-width: 100% !important;
+    height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .video-card img {
+    max-height: 220pt !important;
+    width: auto !important;
+  }
+
+  /* ---- Readable URL expansion without leaking hash or script junk ---- */
+  a {
+    color: #000000 !important;
+    text-decoration: underline !important;
+  }
+
+  main a[href^="https://"]:not(.no-print-url)::after,
+  main a[href^="http://"]:not(.no-print-url)::after {
+    content: " (" attr(href) ")";
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 7.5pt;
+    color: #333333 !important;
+    word-break: break-all;
+  }
+
+  main a[href^="/press-pack-"]:not(.no-print-url)::after,
+  main a[href="/assets/press-metadata.json"]:not(.no-print-url)::after,
+  main a[href="/assets/img/press/press-kit.zip"]:not(.no-print-url)::after {
+    content: " (https://goalworld.fun" attr(href) ")";
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 7.5pt;
+    color: #333333 !important;
+    word-break: break-all;
+  }
+
+  a[href^="#"]::after,
+  a[href^="javascript:"]::after,
+  a[href^="data:"]::after,
+  a[href^="mailto:"]::after,
+  a.no-print-url::after {
+    content: none !important;
+  }
+}

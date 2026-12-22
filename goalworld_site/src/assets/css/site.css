@@ -94,6 +94,11 @@ a { color: inherit; }
   border: 0;
 }
 
+/* Print-only masthead & colophon (revealed exclusively by print-dossier.css) */
+.print-only {
+  display: none;
+}
+
 :focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 3px;

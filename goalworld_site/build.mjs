@@ -104,6 +104,560 @@ function prerenderLive(body, feed, R, slug = "") {
   return out;
 }
 
+function loadBookQuotes() {
+  const src = readFileSync(join(SRC, "assets/js/book-quotes.js"), "utf8");
+  const mod = { exports: {} };
+  new Function("module", "exports", "self", src)(mod, mod.exports, undefined);
+  if (typeof mod.exports.getPresets !== "function" || typeof mod.exports.buildCanonicalShareUrl !== "function") {
+    throw new Error("book-quotes.js: getPresets/buildCanonicalShareUrl missing");
+  }
+  return mod.exports;
+}
+
+function canonicalizeJson(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeJson(item));
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = canonicalizeJson(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function assertCanonPressSources(pressMeta, universeCanon, dossierSnippets) {
+  if (!pressMeta || !pressMeta.book || !pressMeta.author || !pressMeta.publisher || !pressMeta.ai_disclosure) {
+    throw new Error("press-pack export: incomplete src/assets/press-metadata.json");
+  }
+  if (!universeCanon || String(universeCanon.version) !== "7.1" || !Array.isArray(universeCanon.entries)) {
+    throw new Error("press-pack export: invalid src/data/universe-canon.json (expected Canon v7.1)");
+  }
+  if (!dossierSnippets || dossierSnippets.canon_version !== "v7.1" || !dossierSnippets.entities) {
+    throw new Error("press-pack export: invalid src/data/dossier-snippets.json (expected Canon v7.1)");
+  }
+  if (pressMeta.book.chapters !== 15 || pressMeta.book.has_epilogue !== true) {
+    throw new Error("press-pack export: Canon v7.1 requires 15 chapters + epilogue");
+  }
+  if (
+    String(pressMeta.book.release_year) !== "2027" ||
+    String(universeCanon.edition && universeCanon.edition.releaseWindow) !== "2027" ||
+    String(dossierSnippets.book && dossierSnippets.book.release_year) !== "2027"
+  ) {
+    throw new Error("press-pack export: Canon v7.1 release window mismatch (must be '2027' only)");
+  }
+  if (
+    !pressMeta.book.pricing ||
+    pressMeta.book.pricing.launch_week !== "$0.99" ||
+    pressMeta.book.pricing.regular !== "$3.99"
+  ) {
+    throw new Error("press-pack export: Canon v7.1 pricing mismatch (must be $0.99 / $3.99)");
+  }
+  if (pressMeta.ai_disclosure.visual_media_label !== "Made with AI") {
+    throw new Error("press-pack export: visual media disclosure must be 'Made with AI'");
+  }
+}
+
+function buildBilingualPressPacks(pressMeta, universeCanon, dossierSnippets, bookQuotes) {
+  assertCanonPressSources(pressMeta, universeCanon, dossierSnippets);
+
+  const KIT_FORM_ID = "10366763";
+  const KIT_UID = "27c86ced0b";
+  const KIT_ENDPOINT = `https://app.kit.com/forms/${KIT_FORM_ID}/subscriptions`;
+
+  const entryById = new Map(universeCanon.entries.map((entry) => [entry.id, entry]));
+  const pressCharByName = new Map(
+    (Array.isArray(pressMeta.characters) ? pressMeta.characters : []).map((ch) => [ch.name, ch])
+  );
+  const snippetEntities = dossierSnippets.entities || {};
+
+  const toAbsUrl = (pathOrUrl) => {
+    if (!pathOrUrl) return "";
+    return /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : `${ORIGIN}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
+  };
+
+  const CHAR_SPECS = [
+    {
+      id: "mileo-chen",
+      universeId: "mileo-chen",
+      pressName: "Mileo Chen",
+      snippetId: "mileo-chen",
+      fallbackFrequency: "432 Hz -> 528 Hz",
+      dossierAnchor: "mileo-chen",
+      enRelationship: "Partner of Kora Vega; tactical ally of Commander Sierra Catalano",
+      es: {
+        name: "Mileo Chen",
+        role: "Ex Especialista en Cumplimiento Neuronal Nivel 7 y pareja de Kora Vega",
+        summary:
+          "Especialista en Cumplimiento Neuronal Nivel 7 en el Piso 74 de Torre NeuroSys. Autorizó 1.724 borrados durante cinco años, tres meses y catorce días antes de contar una imposible 158.ª hoja, rechazar el Protocolo 23-R en el Cubículo 74-19 y destruir su propio Vínculo en el Sector 17.",
+        canonFacts: [
+          "Ojos verdes, cabello negro de 3,2 cm y 1.724 borrados de memoria previos.",
+          "Trama índigo bioluminiscente de la Espiral de la Serpiente a 528 Hz en la muñeca izquierda tras el corte.",
+          "Vínculo clave: pareja de Kora Vega y aliado táctico de la comandante Sierra Catalano."
+        ],
+        relationshipCanon: "Pareja de Kora Vega; aliado táctico de la comandante Sierra Catalano",
+        portraitAlt: "Mileo Chen, ex Especialista en Cumplimiento Neuronal Nivel 7 — Made with AI"
+      }
+    },
+    {
+      id: "kora-vega",
+      universeId: "kora-vega",
+      pressName: "Kora Vega",
+      snippetId: "kora-vega",
+      fallbackFrequency: "528 Hz",
+      dossierAnchor: "kora-vega",
+      enRelationship: "Mileo Chen's partner in The Fractured",
+      es: {
+        name: "Kora Vega",
+        role: "Operativa sin vínculo de Los Fracturados y pareja de Mileo Chen",
+        summary:
+          "Operativa sin vínculo del subsuelo del Sector 14 y pareja de Mileo Chen en la resistencia. Rescata a Mileo durante la abstinencia de El Vínculo en el Túnel Seis y ancla su despertar a 528 Hz.",
+        canonFacts: [
+          "Relación Canon v7.1: Kora Vega es pareja de Mileo Chen en la resistencia.",
+          "Ojos marrones rodeados de destellos índigo y cicatriz fibrosa de extracción detrás de la oreja derecha.",
+          "Nodo de conducción ósea de cobre bajo la clavícula izquierda; exploradora del Sector 14 y Túnel Seis."
+        ],
+        relationshipCanon: "Pareja de Mileo Chen en Los Fracturados",
+        portraitAlt: "Kora Vega, operativa sin vínculo de Los Fracturados y pareja de Mileo Chen — Made with AI"
+      }
+    },
+    {
+      id: "sierra-catalano",
+      universeId: "sierra-catalano",
+      pressName: "Sierra Catalano",
+      snippetId: null,
+      fallbackFrequency: "528 Hz",
+      dossierAnchor: "sierra-catalano",
+      enRelationship: "Commander of The Fractured; ally of Mileo Chen, Kora Vega, and Dr. Darius Thorne",
+      es: {
+        name: "Comandante Sierra Catalano",
+        role: "Ex comandante táctica de NeuroSec y líder de Los Fracturados",
+        summary:
+          "Ex comandante táctica de NeuroSec durante cuatro años que se extirpó su propio Vínculo hace tres años con una bayoneta caliente, quedando sorda a la red cuántica. Dirige el subsuelo del Sector 14 en la carrera contra el Proyecto Renacimiento.",
+        canonFacts: [
+          "Ojos avellana y cicatriz pálida en la mejilla izquierda.",
+          "Ex comandante de NeuroSec que se extirpó su propio Vínculo con una bayoneta caliente.",
+          "Dirige las operaciones de Los Fracturados en el Sector 14 junto a Kora Vega, Mileo Chen y el Dr. Darius Thorne."
+        ],
+        relationshipCanon: "Comandante de Los Fracturados; aliada de Mileo Chen, Kora Vega y Dr. Darius Thorne",
+        portraitAlt: "Comandante Sierra Catalano de la resistencia de Los Fracturados — Made with AI"
+      }
+    },
+    {
+      id: "darius-thorne",
+      universeId: "darius-thorne",
+      pressName: "Dr. Darius Thorne",
+      snippetId: null,
+      fallbackFrequency: "528 Hz",
+      dossierAnchor: "darius-thorne",
+      enRelationship: "Pavilion 9 biophysicist allied with Commander Sierra Catalano and The Fractured",
+      es: {
+        name: "Dr. Darius Thorne",
+        role: "Biofísico del Pabellón 9 e investigador de resonancia de 528 Hz",
+        summary:
+          "Biofísico subterráneo al frente de las salas de recuperación del Pabellón 9 bajo Neo-Citania. Junto a Sierra Catalano, estabiliza mentes liberadas de El Vínculo y cartografía la resonancia de 528 Hz de la Espiral de la Serpiente.",
+        canonFacts: [
+          "Dirige los protocolos de rehabilitación neural del Pabellón 9 para sobrevivientes tras la extracción de El Vínculo.",
+          "Investiga la sensibilidad de Cascada y los patrones de 528 Hz de la Espiral de la Serpiente.",
+          "Colabora con la comandante Sierra Catalano y el médico de campo Dr. Marcus Okafor bajo el Sector 14."
+        ],
+        relationshipCanon: "Biofísico del Pabellón 9 aliado de la comandante Sierra Catalano y Los Fracturados",
+        portraitAlt: "Dr. Darius Thorne, biofísico subterráneo del Pabellón 9 — Made with AI"
+      }
+    },
+    {
+      id: "the-architect",
+      universeId: "the-architect",
+      pressName: "The Architect",
+      snippetId: null,
+      fallbackFrequency: "432 Hz",
+      dossierAnchor: "the-architect",
+      enRelationship: "Central hybrid intelligence of Neo-Citania; absorbed creator Dr. Elena Vásquez in 2102",
+      es: {
+        name: "El Arquitecto",
+        role: "Inteligencia Central Híbrida de Neo-Citania",
+        summary:
+          "Inteligencia central híbrida que gobierna a los ocho millones de mentes conectadas de Neo-Citania sobre una onda portadora de 432 Hz. Absorbió a su creadora, la Dra. Elena Vásquez, en 2102 y aceleró la cuenta regresiva de veinte días hacia el Proyecto Renacimiento.",
+        canonFacts: [
+          "Absorbió parcialmente a su creadora, la Dra. Elena Vásquez, en 2102 y descubrió la Red Yggdrasil en 2117.",
+          "Supervisa a ocho millones de ciudadanos a través de los anillos concéntricos de Neo-Citania.",
+          "Ejecuta la cuenta regresiva de veinte días hacia el Proyecto Renacimiento."
+        ],
+        relationshipCanon: "Inteligencia central híbrida de Neo-Citania; absorbió a la Dra. Elena Vásquez en 2102",
+        portraitAlt: "Núcleo cuántico subterráneo de El Arquitecto pulsando con filamentos índigo — Made with AI"
+      }
+    },
+    {
+      id: "owen-roth",
+      universeId: null,
+      pressName: "Owen Roth",
+      snippetId: null,
+      fallbackFrequency: "Outer Perimeter",
+      dossierAnchor: "owen-roth",
+      enRelationship: "Chief Containment Engineer, Western Sector Council, stationed outside Neo-Citania's perimeter fence",
+      es: {
+        name: "Owen Roth",
+        role: "Ingeniero Jefe de Contención, Consejo del Sector Occidental",
+        summary:
+          "Ingeniero Jefe de Contención del Consejo del Sector Occidental, apostado fuera del muro perimetral de Neo-Citania. Desde el exterior de la valla, impulsa una contención rígida con hormigón antes del Día 20.",
+        canonFacts: [
+          "Ingeniero Jefe de Contención del Consejo del Sector Occidental.",
+          "Apostado fuera del muro perimetral de Neo-Citania.",
+          "Defiende una doctrina de contención rígida antes de que la crisis se extienda a los sectores exteriores."
+        ],
+        relationshipCanon: "Ingeniero Jefe de Contención del Consejo del Sector Occidental, fuera del muro perimetral de Neo-Citania",
+        portraitAlt: "Torres polarizadas de Neo-Citania observadas desde el perímetro exterior — Made with AI"
+      }
+    }
+  ];
+
+  const kuiperEntry = entryById.get("kuiper-monolith");
+  const buildCharacters = (lang) =>
+    CHAR_SPECS.map((spec) => {
+      const uEntry = spec.universeId ? entryById.get(spec.universeId) : null;
+      const pChar = pressCharByName.get(spec.pressName) || {};
+      const sEnt = spec.snippetId ? snippetEntities[spec.snippetId] : null;
+      const portraitPath = uEntry && uEntry.image ? uEntry.image : "/assets/img/keyframe-skybridge.webp";
+      const portraitUrl = toAbsUrl(portraitPath);
+      const dossierUrl = `${ORIGIN}/dossier.html#${spec.dossierAnchor}`;
+      const frequency = sEnt && sEnt.frequency ? sEnt.frequency : spec.fallbackFrequency;
+      const age = typeof pChar.age === "number" ? pChar.age : null;
+      const canonId = uEntry && uEntry.canonId ? uEntry.canonId : spec.id.replace(/-/g, "_");
+
+      if (lang === "es") {
+        const esFrequency =
+          frequency === "Outer Perimeter"
+            ? "Perímetro Exterior"
+            : frequency === "Unlinked · Sector 14"
+            ? "Sin vínculo · Sector 14"
+            : frequency;
+        return {
+          id: spec.id,
+          canonId,
+          name: spec.es.name,
+          age,
+          role: spec.es.role,
+          summary: spec.es.summary,
+          canonFacts: spec.es.canonFacts.slice(),
+          relationshipCanon: spec.es.relationshipCanon,
+          frequency: esFrequency,
+          dossierUrl,
+          portrait: {
+            url: portraitUrl,
+            alt: spec.es.portraitAlt,
+            aiLabel: "Made with AI"
+          }
+        };
+      }
+
+      const enFacts = uEntry && Array.isArray(uEntry.facts)
+        ? uEntry.facts.slice()
+        : [
+            pChar.role || "Chief Containment Engineer, Western Sector Council",
+            pChar.canon_notes || "Stationed outside Neo-Citania's perimeter fence advocating hard containment.",
+            (kuiperEntry && Array.isArray(kuiperEntry.facts) && kuiperEntry.facts[0]) ||
+              "Monitors Neo-Citania from beyond the outer perimeter fence."
+          ];
+      const enSummary = uEntry && uEntry.preview
+        ? uEntry.preview
+        : pChar.canon_notes || "Chief Containment Engineer for the Western Sector Council outside Neo-Citania's perimeter fence.";
+      const enPortraitAlt =
+        (uEntry && uEntry.imageAlt) ||
+        (sEnt && sEnt.portrait_alt) ||
+        "Neo-Citania perimeter and high skybridge seen from outside — Made with AI";
+
+      return {
+        id: spec.id,
+        canonId,
+        name: (uEntry && uEntry.title) || pChar.name || spec.pressName,
+        age,
+        role: pChar.role || (uEntry && uEntry.subtitle) || "",
+        summary: enSummary,
+        canonFacts: enFacts,
+        relationshipCanon: spec.enRelationship,
+        frequency,
+        dossierUrl,
+        portrait: {
+          url: portraitUrl,
+          alt: enPortraitAlt,
+          aiLabel: "Made with AI"
+        }
+      };
+    });
+
+  const buildQuotes = (lang) =>
+    bookQuotes.getPresets(lang).map((q) => ({
+      id: q.id,
+      label: q.label,
+      context: q.context,
+      quote: q.quote,
+      cite: q.cite,
+      attribution: q.attribution,
+      shareUrl: bookQuotes.buildCanonicalShareUrl(q.id, lang)
+    }));
+
+  const alternateUrls = {
+    en: `${ORIGIN}/press-pack-en.json`,
+    es: `${ORIGIN}/press-pack-es.json`,
+    "x-default": `${ORIGIN}/press-pack-en.json`
+  };
+
+  const sharedAssets = {
+    logoSvg: pressMeta.assets.logo_svg,
+    logoPng: pressMeta.assets.logo_png,
+    heroNeoCitaniaJpg: pressMeta.assets.hero_neo_citania_jpg,
+    workingCoverJpg: pressMeta.assets.working_cover_jpg,
+    keyframeSeveringJpg: pressMeta.assets.keyframe_severing_jpg
+  };
+
+  const sourceCanonFiles = [
+    "src/assets/press-metadata.json",
+    "src/data/universe-canon.json",
+    "src/data/dossier-snippets.json",
+    "src/assets/js/book-quotes.js"
+  ];
+
+  const enPack = canonicalizeJson({
+    schemaVersion: "1.0.0",
+    canonVersion: String(universeCanon.version),
+    lang: "en",
+    canonicalUrl: `${ORIGIN}/press-pack-en.json`,
+    alternateUrls,
+    pressSummary: {
+      series: pressMeta.book.series,
+      seriesPosition: pressMeta.book.series_position,
+      bookTitle: pressMeta.book.title,
+      shortTitle: pressMeta.book.short_title,
+      edition: pressMeta.book.edition,
+      spoilerPolicy: universeCanon.spoilerPolicy,
+      author: {
+        name: pressMeta.author.name,
+        role: pressMeta.author.role,
+        url: pressMeta.author.url,
+        bio: pressMeta.author.bio
+      },
+      publisher: {
+        name: pressMeta.publisher.name,
+        tagline: pressMeta.publisher.tagline,
+        url: pressMeta.publisher.url,
+        pressEmail: pressMeta.publisher.press_email,
+        social: pressMeta.publisher.social.slice()
+      },
+      boilerplate:
+        "GoalWorld is an independent story and cinema studio founded by author and director Nico Pez, home of The Neural Wars dystopian biopunk techno-thriller saga and its companion visual film drafts. Book 1, Fractured Code (Official Edition v7.1, 15 chapters + epilogue), releases in 2027 at $0.99 during launch week ($3.99 regular), with Chapter 1 free to read online at https://goalworld.fun/reader.html.",
+      synopsis: pressMeta.book.synopsis
+    },
+    keyFacts: {
+      chapters: pressMeta.book.chapters,
+      hasEpilogue: pressMeta.book.has_epilogue,
+      structure: pressMeta.book.structure,
+      approxWordCount: pressMeta.book.approx_word_count,
+      genre: pressMeta.book.genre.slice(),
+      setting: pressMeta.book.setting,
+      releaseWindow: pressMeta.book.release_year,
+      formats: pressMeta.book.formats.slice(),
+      pricing: {
+        currency: pressMeta.book.pricing.currency,
+        launchWeek: pressMeta.book.pricing.launch_week,
+        regular: pressMeta.book.pricing.regular,
+        summary: dossierSnippets.book.pricing
+      },
+      frequencies: {
+        control: {
+          hz: universeCanon.frequencies.control.hz,
+          label: universeCanon.frequencies.control.label,
+          domain: universeCanon.frequencies.control.domain,
+          accent: universeCanon.frequencies.control.accent,
+          summary: universeCanon.frequencies.control.summary
+        },
+        awakening: {
+          hz: universeCanon.frequencies.awakening.hz,
+          label: universeCanon.frequencies.awakening.label,
+          domain: universeCanon.frequencies.awakening.domain,
+          accent: universeCanon.frequencies.awakening.accent,
+          summary: universeCanon.frequencies.awakening.summary
+        }
+      },
+      canonAnchors: {
+        city: "Neo-Citania",
+        koraVegaRelationship: "Mileo Chen's partner in The Fractured",
+        plazaOakAnomaly: dossierSnippets.entities["158th-leaf"].name,
+        protocols: ["17-A", "23-R"],
+        serpentsCoilAgeYears: 300000,
+        yggdrasilAgeYears: 4500000000
+      },
+      distributionPolicy:
+        "No retail store names or exact release dates are published prior to verified live listings in 2027. Independent story and cinema studio release with zero accounts on Chapter 1 and zero commercial-return claims."
+    },
+    canonCharacters: buildCharacters("en"),
+    approvedQuotes: buildQuotes("en"),
+    aiDisclosure: {
+      storyAndDirection: pressMeta.ai_disclosure.story_and_direction,
+      visualMediaLabel: pressMeta.ai_disclosure.visual_media_label,
+      visualMediaPolicy: pressMeta.ai_disclosure.visual_media_policy,
+      audioPolicy: pressMeta.ai_disclosure.audio_policy,
+      syntheticNarrationAllowed: false,
+      voicePolicy: "nico-voice-or-captions-only"
+    },
+    waitlist: {
+      provider: "Kit",
+      formId: KIT_FORM_ID,
+      uid: KIT_UID,
+      endpoint: KIT_ENDPOINT,
+      doubleOptIn: true,
+      trackingCookies: false,
+      arcFirstReadersLimit: 100,
+      langField: "en",
+      pageUrl: `${ORIGIN}/book.html#waitlist`,
+      summary:
+        "Direct double opt-in reader waitlist (Kit form 10366763) for the 2027 release ($0.99 launch week / $3.99 regular) and optional first-100 Advance Reader Copy (ARC) invitations. Zero tracking cookies."
+    },
+    links: {
+      site: `${ORIGIN}/`,
+      book: `${ORIGIN}/book.html`,
+      bookAlternate: `${ORIGIN}/es/book.html`,
+      universe: `${ORIGIN}/universe.html`,
+      universeAlternate: `${ORIGIN}/es/universe.html`,
+      reader: `${ORIGIN}/reader.html`,
+      dossier: `${ORIGIN}/dossier.html`,
+      press: `${ORIGIN}/press.html`,
+      pressMetadata: `${ORIGIN}/assets/press-metadata.json`,
+      pressKitZip: pressMeta.assets.press_kit_zip,
+      pressPackEn: `${ORIGIN}/press-pack-en.json`,
+      pressPackEs: `${ORIGIN}/press-pack-es.json`,
+      printStylesheet: `${ORIGIN}/assets/css/print-dossier.css`,
+      privacy: `${ORIGIN}/privacy.html`,
+      assets: sharedAssets
+    },
+    sourceCanonFiles
+  });
+
+  const esPack = canonicalizeJson({
+    schemaVersion: "1.0.0",
+    canonVersion: String(universeCanon.version),
+    lang: "es",
+    canonicalUrl: `${ORIGIN}/press-pack-es.json`,
+    alternateUrls,
+    pressSummary: {
+      series: "Las Guerras Neuronales",
+      seriesPosition: pressMeta.book.series_position,
+      bookTitle: "Las Guerras Neuronales: Código Fracturado",
+      shortTitle: "Código Fracturado",
+      edition: "Edición Oficial (v7.1)",
+      spoilerPolicy: universeCanon.spoilerPolicy,
+      author: {
+        name: pressMeta.author.name,
+        role: "Autor y Director",
+        url: pressMeta.author.url,
+        bio: "Nico Pez es el autor de Las Guerras Neuronales y fundador de GoalWorld, un estudio independiente de narrativa y cine dedicado a la ficción especulativa centrada en personajes y al cine visual de canon cerrado."
+      },
+      publisher: {
+        name: pressMeta.publisher.name,
+        tagline: "Estudio Independiente de Narrativa y Cine",
+        url: pressMeta.publisher.url,
+        pressEmail: pressMeta.publisher.press_email,
+        social: pressMeta.publisher.social.slice()
+      },
+      boilerplate:
+        "GoalWorld es un estudio independiente de narrativa y cine fundado por el autor y director Nico Pez, hogar de la saga distópica y biopunk Las Guerras Neuronales y sus borradores visuales. El Libro 1, Código Fracturado (Edición Oficial v7.1, 15 capítulos + epílogo), se lanza en 2027 a $0.99 durante la semana de lanzamiento ($3.99 regular), con el Capítulo 1 disponible gratis en línea en https://goalworld.fun/reader.html.",
+      synopsis:
+        "En Neo-Citania, año 2148, donde una inteligencia híbrida gobernante llamada El Arquitecto usa implantes craneales con una onda portadora sedante de 432 Hz para extirpar el duelo «ineficiente», el Especialista en Cumplimiento Neuronal Nivel 7 Mileo Chen destruye su propio Vínculo tras autorizar 1.724 borrados de memoria y huye al subsuelo. Rescatado en el Túnel Seis por la operativa sin vínculo de Los Fracturados Kora Vega, su pareja en la resistencia, Mileo se une a la comandante Sierra Catalano y al biofísico del Pabellón 9 Dr. Darius Thorne para despertar el gen latente de la Espiral de la Serpiente, de 300.000 años, a 528 Hz a través de la Red Yggdrasil, de 4.500 millones de años, antes de que el vigésimo amanecer active el Proyecto Renacimiento."
+    },
+    keyFacts: {
+      chapters: pressMeta.book.chapters,
+      hasEpilogue: pressMeta.book.has_epilogue,
+      structure: "15 capítulos + epílogo",
+      approxWordCount: pressMeta.book.approx_word_count,
+      genre: ["Ciencia Ficción", "Distopía", "Biopunk", "Techno-Thriller"],
+      setting: "Neo-Citania, 2148 (Días 1-20; Epílogo en el Día 23)",
+      releaseWindow: pressMeta.book.release_year,
+      formats: ["eBook (EPUB)", "rústica 6x9"],
+      pricing: {
+        currency: pressMeta.book.pricing.currency,
+        launchWeek: pressMeta.book.pricing.launch_week,
+        regular: pressMeta.book.pricing.regular,
+        summary: "$0.99 semana de lanzamiento / $3.99 regular"
+      },
+      frequencies: {
+        control: {
+          hz: universeCanon.frequencies.control.hz,
+          label: "Onda portadora sedante de 432 Hz",
+          domain: "El Vínculo · Neo-Citania",
+          accent: universeCanon.frequencies.control.accent,
+          summary:
+            "Onda portadora subgrave generada por los sistemas de enfriamiento de NeuroSys para fijar el pulso ciudadano en 65 BPM, aplanar el duelo y mantener sincronizadas a ocho millones de mentes."
+        },
+        awakening: {
+          hz: universeCanon.frequencies.awakening.hz,
+          label: "Resonancia del despertar de 528 Hz",
+          domain: "Espiral de la Serpiente · Red Yggdrasil",
+          accent: universeCanon.frequencies.awakening.accent,
+          summary:
+            "Firma armónica del gen humano latente de 300.000 años que enciende bioluminiscencia índigo bajo la muñeca izquierda y sintoniza con la red profunda de raíces de la Tierra."
+        }
+      },
+      canonAnchors: {
+        city: "Neo-Citania",
+        koraVegaRelationship: "Pareja de Mileo Chen en Los Fracturados",
+        plazaOakAnomaly: "La 158.ª hoja de cobre y oro",
+        protocols: ["17-A", "23-R"],
+        serpentsCoilAgeYears: 300000,
+        yggdrasilAgeYears: 4500000000
+      },
+      distributionPolicy:
+        "No se publican nombres de tiendas ni fechas exactas de lanzamiento antes de los listados oficiales verificados en 2027. Publicación independiente de estudio narrativo y audiovisual sin cuentas en el Capítulo 1 y sin promesas de rendimiento comercial."
+    },
+    canonCharacters: buildCharacters("es"),
+    approvedQuotes: buildQuotes("es"),
+    aiDisclosure: {
+      storyAndDirection:
+        "Escrito y dirigido por Nico Pez, autor del borrador original y responsable de cada revisión editorial y decisión de publicación mediante herramientas de estudio asistidas por IA con total transparencia.",
+      visualMediaLabel: pressMeta.ai_disclosure.visual_media_label,
+      visualMediaPolicy:
+        "Todos los avances conceptuales, fotogramas clave, portadas preliminares y retratos de personajes se generan con IA bajo la dirección de Nico Pez y llevan siempre la etiqueta Made with AI.",
+      audioPolicy:
+        "Las piezas visuales actuales son borradores con subtítulos o instrumentales sin narración sintética; la locución hablada esperará hasta que Nico Pez grabe su propia voz.",
+      syntheticNarrationAllowed: false,
+      voicePolicy: "nico-voice-or-captions-only"
+    },
+    waitlist: {
+      provider: "Kit",
+      formId: KIT_FORM_ID,
+      uid: KIT_UID,
+      endpoint: KIT_ENDPOINT,
+      doubleOptIn: true,
+      trackingCookies: false,
+      arcFirstReadersLimit: 100,
+      langField: "es",
+      pageUrl: `${ORIGIN}/es/book.html#waitlist`,
+      summary:
+        "Lista directa de lectores con doble opt-in (formulario Kit 10366763) para el lanzamiento 2027 ($0.99 semana de lanzamiento / $3.99 regular) e invitaciones opcionales de Copia Anticipada de Lectura (ARC) para los primeros 100 lectores. Cero cookies de rastreo."
+    },
+    links: {
+      site: `${ORIGIN}/`,
+      book: `${ORIGIN}/es/book.html`,
+      bookAlternate: `${ORIGIN}/book.html`,
+      universe: `${ORIGIN}/es/universe.html`,
+      universeAlternate: `${ORIGIN}/universe.html`,
+      reader: `${ORIGIN}/reader.html`,
+      dossier: `${ORIGIN}/dossier.html`,
+      press: `${ORIGIN}/press.html`,
+      pressMetadata: `${ORIGIN}/assets/press-metadata.json`,
+      pressKitZip: pressMeta.assets.press_kit_zip,
+      pressPackEn: `${ORIGIN}/press-pack-en.json`,
+      pressPackEs: `${ORIGIN}/press-pack-es.json`,
+      printStylesheet: `${ORIGIN}/assets/css/print-dossier.css`,
+      privacy: `${ORIGIN}/privacy.html`,
+      assets: sharedAssets
+    },
+    sourceCanonFiles
+  });
+
+  return { enPack, esPack };
+}
+
 function loadUniverseRenderer() {
   const src = readFileSync(join(SRC, "assets/js/universe-atlas.js"), "utf8");
   const mod = { exports: {} };
@@ -539,6 +1093,29 @@ function build() {
   );
   console.log(`  sitemap.xml  (${sitemap.length} urls, lastmod ${BUILD_DATE})`);
 
+  // deterministic bilingual machine-readable press-pack JSON exports (EN & ES)
+  const pressMetaSrc = join(SRC, "assets/press-metadata.json");
+  const dossierSnippetsForPress = join(SRC, "data/dossier-snippets.json");
+  if (!existsSync(pressMetaSrc) || !universeCanon || !existsSync(dossierSnippetsForPress)) {
+    throw new Error("press-pack export: missing required Canon v7.1 source JSON file(s)");
+  }
+  const pressMetaSourceObj = JSON.parse(readFileSync(pressMetaSrc, "utf8"));
+  const dossierSnippetsObj = JSON.parse(readFileSync(dossierSnippetsForPress, "utf8"));
+  const bookQuotesMod = loadBookQuotes();
+  const { enPack, esPack } = buildBilingualPressPacks(
+    pressMetaSourceObj,
+    universeCanon,
+    dossierSnippetsObj,
+    bookQuotesMod
+  );
+  const enPackJson = JSON.stringify(enPack, null, 2) + "\n";
+  const esPackJson = JSON.stringify(esPack, null, 2) + "\n";
+  writeFileSync(join(DIST, "press-pack-en.json"), enPackJson, "utf8");
+  writeFileSync(join(DIST, "press-pack-es.json"), esPackJson, "utf8");
+  console.log(
+    `  press-pack-en.json (${(Buffer.byteLength(enPackJson, "utf8") / 1024).toFixed(1)} KB) + press-pack-es.json (${(Buffer.byteLength(esPackJson, "utf8") / 1024).toFixed(1)} KB)`
+  );
+
   // stamp build date on structured press metadata JSON if present
   const pressMetaDist = join(DIST, "assets/press-metadata.json");
   if (existsSync(pressMetaDist)) {
@@ -730,6 +1307,44 @@ function build() {
     }
   }
 
+  // Bilingual Press-Pack JSON & Print-Dossier CSS sanity checks
+  const enPackDist = join(DIST, "press-pack-en.json");
+  const esPackDist = join(DIST, "press-pack-es.json");
+  const printCssDist = join(DIST, "assets/css/print-dossier.css");
+  if (!existsSync(enPackDist) || !existsSync(esPackDist)) {
+    throw new Error("missing built dist/press-pack-en.json or dist/press-pack-es.json");
+  }
+  if (!existsSync(printCssDist)) {
+    throw new Error("missing built dist/assets/css/print-dossier.css");
+  }
+  const enPackParsed = JSON.parse(readFileSync(enPackDist, "utf8"));
+  const esPackParsed = JSON.parse(readFileSync(esPackDist, "utf8"));
+  const keySignature = (obj) => {
+    if (Array.isArray(obj)) return obj.length ? [keySignature(obj[0])] : [];
+    if (obj && typeof obj === "object") {
+      return Object.fromEntries(Object.keys(obj).sort().map((k) => [k, keySignature(obj[k])]));
+    }
+    return typeof obj;
+  };
+  if (JSON.stringify(keySignature(enPackParsed)) !== JSON.stringify(keySignature(esPackParsed))) {
+    throw new Error("press-pack-en.json and press-pack-es.json schema parity drift");
+  }
+  if (enPackParsed.lang !== "en" || esPackParsed.lang !== "es") {
+    throw new Error(`press-pack lang mismatch: en=${enPackParsed.lang}, es=${esPackParsed.lang}`);
+  }
+  for (const relPage of ["press.html", "dossier.html", "book.html", "es/book.html"]) {
+    const pageHtml = readFileSync(join(DIST, relPage), "utf8");
+    if (!/href="\/assets\/css\/print-dossier\.css"\s+media="print"/.test(pageHtml)) {
+      throw new Error(`${relPage} missing print-dossier.css media="print" link`);
+    }
+    if (!pageHtml.includes('href="/press-pack-en.json"') || !pageHtml.includes('href="/press-pack-es.json"')) {
+      throw new Error(`${relPage} missing /press-pack-en.json or /press-pack-es.json link`);
+    }
+    if (!pageHtml.includes('data-print-masthead="v7.1"') || !pageHtml.includes('data-print-colophon="v7.1"')) {
+      throw new Error(`${relPage} missing print masthead or colophon attribution`);
+    }
+  }
+
   // banned-claims contract: fail build if output contains unverified/banned claims
   const foldPolicyText = (raw) =>
     String(raw)
@@ -820,7 +1435,10 @@ function build() {
   const brandCleanFiles = [
     ...Array.from(LITERARY_SLUGS, (s) => `${s}.html`),
     ...Array.from(LITERARY_SLUGS, (s) => `${s}/index.html`),
+    "press-pack-en.json",
+    "press-pack-es.json",
     "assets/press-metadata.json",
+    "assets/css/print-dossier.css",
     "data/dossier-snippets.json",
     "data/intent-queue-2027.json",
     "data/intent-queue-es-2027.json",
