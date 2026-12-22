@@ -10,6 +10,7 @@ export * from './replayProof.js';
 export * from './sessionKey.js';
 export * from './leaderboardVerifier.js';
 export * from './seasonSnapshot.js';
+export * from './questDagVerifier.js';
 export declare const SEEDS: {
     CONFIG: string;
     STAKE: string;

@@ -6,7 +6,7 @@ export const PROGRAM_ID = new PublicKey("FbDhM4itBS2Cco7c7PbNvC98Fx7Y5HxqXS1JuXd
 export { idl };
 export type { GoalchainProgram } from './goalchain_program.js';
 
-// Retry, guardrail, environment, Proof-of-Matchday, Devnet session key, leaderboard verifier, and season snapshot utilities
+// Retry, guardrail, environment, Proof-of-Matchday, Devnet session key, leaderboard verifier, season snapshot, and quest DAG utilities
 export * from './utils/retry.js';
 export * from './networkGuard.js';
 export * from './goalchain_program_environment.js';
@@ -14,6 +14,7 @@ export * from './replayProof.js';
 export * from './sessionKey.js';
 export * from './leaderboardVerifier.js';
 export * from './seasonSnapshot.js';
+export * from './questDagVerifier.js';
 
 export const SEEDS = {
     CONFIG: "config",
