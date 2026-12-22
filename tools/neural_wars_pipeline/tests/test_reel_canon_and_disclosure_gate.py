@@ -1125,5 +1125,63 @@ class TestReelCanonAndDisclosureGate(unittest.TestCase):
         self.assertIn("INVALID_CARD_SHA256", {v.code for v in validate_director_pack_gate(bad_card_sha)})
 
 
+
+
+class TestPeerReviewHardeningEdgeCases(unittest.TestCase):
+    """Cross-account peer-review regression tests (tnw reviewing goalworld da351103)."""
+
+    def test_01_fold_canon_confusables_and_genuine_disclosure(self) -> None:
+        # Cyrillic homoglyphs + zero-width joiners fold to canonical ASCII for detection
+        folded = preqc.fold_canon_confusables("M​аde wіth АI")
+        self.assertIn("Made with AI", folded)
+        self.assertTrue(preqc.has_genuine_made_with_ai_disclosure("Made with AI — Fractured Code"))
+        self.assertFalse(preqc.has_genuine_made_with_ai_disclosure("No AI used here"))
+        self.assertFalse(preqc.has_genuine_made_with_ai_disclosure(""))
+
+    def test_02_strict_json_rejects_non_finite_numbers(self) -> None:
+        for bad_json in ('{"score": NaN}', '{"score": Infinity}', '{"score": -Infinity}'):
+            with self.subTest(bad_json=bad_json):
+                with self.assertRaises(ValueError):
+                    canon_lint._loads_strict_json(bad_json)
+                with self.assertRaises(ValueError):
+                    preqc._parse_json_strict(bad_json, "probe.json")
+
+    def test_03_find_non_finite_paths_detects_nested_nan_and_inf(self) -> None:
+        payload = {"ok": 1.0, "nested": [{"x": float("nan")}, {"y": float("inf")}]}
+        paths = preqc._find_non_finite_paths(payload)
+        self.assertEqual(len(paths), 2)
+        self.assertTrue(any("nested[0].x" in p for p in paths))
+        self.assertTrue(any("nested[1].y" in p for p in paths))
+        self.assertEqual([], preqc._find_non_finite_paths({"ok": 42, "items": [1.5, 2.0]}))
+
+    def test_04_canonical_id_key_collapses_zwsp_and_case_evasion(self) -> None:
+        k1 = preqc._canonical_id_key("FC-S01-SH01")
+        k2 = preqc._canonical_id_key(" fc-s01​-sh01 ")
+        self.assertEqual(k1, k2)
+
+    def test_05_validate_relative_asset_ref_blocks_traversal_and_symlinks(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="preqc_rel_ref_") as tmp:
+            root = Path(tmp)
+            safe_dir = root / "renders"
+            safe_dir.mkdir()
+            good_file = safe_dir / "shot.mp4"
+            good_file.write_bytes(b"ok")
+            outside = Path(tmp).parent / "outside_probe_nonexistent.mp4"
+            sym = safe_dir / "evil_link.mp4"
+            sym.symlink_to(outside)
+
+            ok, resolved, reason = preqc._validate_relative_asset_ref(root, "renders/shot.mp4", label="asset")
+            self.assertTrue(ok)
+            self.assertEqual(resolved, good_file.resolve())
+            self.assertIsNone(reason)
+
+            for bad_ref in ("../etc/passwd", "/etc/passwd", "file:///etc/passwd", "renders/evil_link.mp4", ""):
+                with self.subTest(bad_ref=bad_ref):
+                    ok_b, _, reason_b = preqc._validate_relative_asset_ref(root, bad_ref, label="asset")
+                    self.assertFalse(ok_b)
+                    self.assertIsNotNone(reason_b)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -240,37 +240,136 @@ def _is_ignored(
 
 
 # ---------------------------------------------------------------------------
-# Unicode / accent folding with exact offset mapping
+# Unicode / accent / zero-width / fullwidth / homoglyph folding with exact map
 # ---------------------------------------------------------------------------
 
+_ZERO_WIDTH_CHARS = frozenset({
+    "\u00ad", "\u034f", "\u061c", "\u180e",
+    "\u200b", "\u200c", "\u200d", "\u200e", "\u200f",
+    "\u202a", "\u202b", "\u202c", "\u202d", "\u202e",
+    "\u2060", "\u2061", "\u2062", "\u2063", "\u2064",
+    "\u2066", "\u2067", "\u2068", "\u2069", "\ufeff",
+})
+_UNICODE_DASHES = frozenset({
+    "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015",
+    "\u2212", "\ufe58", "\ufe63", "\uff0d",
+})
+_UNICODE_SPACES = frozenset({
+    "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004",
+    "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a",
+    "\u202f", "\u205f", "\u3000",
+})
+_HOMOGLYPH_MAP: dict[str, str] = {
+    # Cyrillic Latin-confusables
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J", "\u04ae": "Y",
+    "\u04c0": "I",
+    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04cf": "l", "\u0501": "d",
+    # Greek Latin-confusables
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
+    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+}
+
+
+def _is_invisible_format_char(ch: str) -> bool:
+    if ch in _ZERO_WIDTH_CHARS:
+        return True
+    cp = ord(ch)
+    if 0xFE00 <= cp <= 0xFE0F:  # Variation selectors
+        return True
+    return unicodedata.category(ch) == "Cf"
+
+
 def _fold_accents_with_map(text: str) -> tuple[str, list[int]]:
-    """Normalize accents, Unicode dashes, NBSP, and smart quotes while mapping back to original offsets."""
+    """Fold accents, zero-width/Cf chars, fullwidth/NFKC, dashes/spaces, smart quotes, and homoglyphs."""
     folded_chars: list[str] = []
     index_map: list[int] = []
     for orig_idx, ch in enumerate(text):
-        if ch in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"):
+        if _is_invisible_format_char(ch):
+            continue
+        if ch in _UNICODE_DASHES:
             folded_chars.append("-")
             index_map.append(orig_idx)
             continue
-        if ch in ("\u00a0", "\u202f", "\u2009"):
+        if ch in _UNICODE_SPACES:
             folded_chars.append(" ")
             index_map.append(orig_idx)
             continue
-        if ch in ("\u2018", "\u2019"):
+        if ch in ("\u2018", "\u2019", "\u02bc", "\u2032", "\uff07"):
             folded_chars.append("'")
+            index_map.append(orig_idx)
+            continue
+        if ch in ("\u201c", "\u201d", "\u2033", "\uff02"):
+            folded_chars.append('"')
             index_map.append(orig_idx)
             continue
         if ord(ch) < 128:
             folded_chars.append(ch)
             index_map.append(orig_idx)
             continue
-        decomp = unicodedata.normalize("NFD", ch)
-        for dch in decomp:
-            if unicodedata.category(dch) != "Mn":
-                folded_chars.append(dch)
+        # NFKC folds fullwidth ASCII/digits/punctuation & ligatures, then NFD strips combining marks
+        # before homoglyph mapping so accented Cyrillic/Greek confusables (e.g. ё, ά) also fold.
+        compat = unicodedata.normalize("NFKC", ch)
+        for cch in compat:
+            if _is_invisible_format_char(cch):
+                continue
+            if cch in _UNICODE_DASHES:
+                folded_chars.append("-")
+                index_map.append(orig_idx)
+                continue
+            if cch in _UNICODE_SPACES:
+                folded_chars.append(" ")
+                index_map.append(orig_idx)
+                continue
+            if cch in ("\u2018", "\u2019", "\u02bc", "\u2032"):
+                folded_chars.append("'")
+                index_map.append(orig_idx)
+                continue
+            if cch in ("\u201c", "\u201d", "\u2033"):
+                folded_chars.append('"')
+                index_map.append(orig_idx)
+                continue
+            decomp = unicodedata.normalize("NFD", cch)
+            for dch in decomp:
+                if unicodedata.category(dch) == "Mn" or _is_invisible_format_char(dch):
+                    continue
+                hm = _HOMOGLYPH_MAP.get(dch)
+                folded_chars.append(hm if hm is not None else dch)
                 index_map.append(orig_idx)
     index_map.append(len(text))
     return "".join(folded_chars), index_map
+
+
+def _normalize_for_genuine_disclosure(text: str) -> str:
+    """Normalize whitespace/NFC only (NO zero-width stripping or homoglyph folding).
+
+    Prevents Cyrillic/Greek/fullwidth/zero-width spoofed 'Made with AI' strings from
+    satisfying the mandatory positive AI disclosure gate.
+    """
+    nfc = unicodedata.normalize("NFC", text)
+    chars: list[str] = []
+    for ch in nfc:
+        if ch in _UNICODE_SPACES:
+            chars.append(" ")
+        elif ch in _UNICODE_DASHES:
+            chars.append("-")
+        else:
+            chars.append(ch)
+    return "".join(chars)
+
+
+def _reject_non_finite_json(token: str) -> Any:
+    raise json.JSONDecodeError(f"Non-finite JSON constant {token!r} is forbidden", token, 0)
+
+
+def _loads_strict_json(text: str) -> Any:
+    return json.loads(text, parse_constant=_reject_non_finite_json)
 
 
 def _orig_span(index_map: Sequence[int], start: int, end: int) -> tuple[int, int]:
@@ -454,10 +553,10 @@ PRINT_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 5. AI disclosure check
+# 5. AI disclosure check (strict ASCII matching on raw NFC+whitespace text to block homoglyph/ZWSP spoofing)
 AI_DISCLOSURE_RE = re.compile(
     r"\b(?:made\s+with\s+ai|ai-generated|generated\s+with\s+ai|created\s+with\s+ai)\b",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 
 # 6. Canon chapter count sanity check (v7.1 = 15 chapters + epilogue)
@@ -586,7 +685,7 @@ def load_world_tokens(tokens_path: Path | None = None) -> dict[str, Any]:
         if not tokens_path.is_file():
             raise FileNotFoundError(f"WORLD_TOKENS file not found: {tokens_path}")
         try:
-            data = json.loads(tokens_path.read_text(encoding="utf-8"))
+            data = _loads_strict_json(tokens_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(f"Failed to parse WORLD_TOKENS JSON ({tokens_path}): {exc}") from exc
         if (
@@ -1040,11 +1139,11 @@ def _check_book_public_rules(
                 )
             )
 
-    # Optional AI disclosure check
+    # Optional AI disclosure check (must be genuine Latin ASCII, never homoglyph/ZWSP spoofed)
     if require_ai_disclosure and not _is_ignored(
         "CANON-AI-DISCLOSURE", 1, file_ignores, line_ignores
     ):
-        if not AI_DISCLOSURE_RE.search(folded):
+        if not AI_DISCLOSURE_RE.search(_normalize_for_genuine_disclosure(text)):
             findings.append(
                 Finding(
                     file=file_label,
@@ -1174,7 +1273,7 @@ def _check_film_prompt_rules(
 
     if path.suffix.lower() == ".json":
         try:
-            payload = json.loads(text)
+            payload = _loads_strict_json(text)
         except json.JSONDecodeError as exc:
             err_line = max(1, exc.lineno)
             err_col = max(1, exc.colno)
@@ -1412,7 +1511,7 @@ def lint_text(
     if profile in ("book-public", "all"):
         if effective_path.suffix.lower() == ".json":
             try:
-                json.loads(text)
+                _loads_strict_json(text)
             except json.JSONDecodeError as exc:
                 err_line = max(1, exc.lineno)
                 err_col = max(1, exc.colno)
@@ -1559,7 +1658,7 @@ def format_json_report(
         "status": "fail" if failed else "pass",
         "findings": [f.to_dict() for f in findings],
     }
-    return json.dumps(payload, indent=2, ensure_ascii=False)
+    return json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
 def format_sarif_report(
@@ -1619,7 +1718,7 @@ def format_sarif_report(
             }
         ],
     }
-    return json.dumps(sarif, indent=2, ensure_ascii=False)
+    return json.dumps(sarif, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
 # ---------------------------------------------------------------------------

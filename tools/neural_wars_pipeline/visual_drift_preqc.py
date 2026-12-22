@@ -52,6 +52,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import unquote
 
 import numpy as np
 
@@ -165,29 +166,62 @@ CANON_CHAPTER_METADATA: tuple[tuple[int, str, str], ...] = (
 
 # Kora Vega relation drift detection (Canon v7.1: partner, NEVER sister/sibling)
 _ZERO_WIDTH_RE = re.compile(
-    r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]"
+    r"[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f]"
 )
+_UNICODE_DASHES_RE = re.compile(r"[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
+_UNICODE_SPACES_RE = re.compile(
+    r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+)
+_HOMOGLYPH_TRANS = str.maketrans({
+    # Cyrillic Latin-confusables
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0425": "X", "\u0406": "I", "\u0405": "S", "\u0408": "J", "\u04ae": "Y",
+    "\u04c0": "I",
+    "\u0430": "a", "\u0435": "e", "\u043a": "k", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+    "\u0455": "s", "\u0458": "j", "\u04af": "y", "\u04cf": "l", "\u0501": "d",
+    # Greek Latin-confusables
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
+    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+})
+_SISTER_TERM_CANON_RE = re.compile(
+    r"\b(?:sisters?|siblings?|stepsister|step-sister|half-sister|"
+    r"hermanas?|hermanastra|hermanita)\b",
+    re.IGNORECASE,
+)
+_KORA_CTX_CANON_RE = re.compile(r"\bkora(?:[\s\-]+vega)?(?:'s)?\b", re.IGNORECASE)
 _KORA_NEGATION_RE = re.compile(
-    r"\b(?:not|never|no|not\s+mileo['\u2019]?s|nunca)\s+(?:a\s+|his\s+|mileo['\u2019]?s\s+)?(?:sister|sibling|hermana)\b",
+    r"\b(?:not|never|no\s+es|no\s+son|nunca|neither|nor|rather\s+than|instead\s+of|no)\s+"
+    r"(?:a\s+|his\s+|her\s+|their\s+|mileo(?:\s+chen)?'s\s+|kora(?:\s+vega)?'s\s+|su\s+|la\s+)?"
+    r"(?:younger\s+|older\s+|little\s+|twin\s+|half-|step-)?"
+    r"(?:sisters?|siblings?|hermanas?|hermanastra|hermanita|brother|hermano)\b",
     re.IGNORECASE,
 )
 _KORA_SISTER_RE = re.compile(
-    r"(?:\bKora(?:\s+Vega)?\b.{0,80}\b(?:sister|sibling|hermana)\b"
-    r"|\b(?:sister|sibling|hermana)\b.{0,80}\bKora(?:\s+Vega)?\b"
-    r"|\bKora\s+Chen\b)",
+    r"(?:\bkora(?:[\s\-]+vega)?'s\s+(?:older\s+|younger\s+|little\s+)?brother\s+mileo\b"
+    r"|\bmileo(?:\s+chen)?\s+is\s+kora(?:[\s\-]+vega)?'s\s+brother\b"
+    r"|\bhermano\s+de\s+kora(?:\s+vega)?(?:\s*,?\s*mileo)?\b"
+    r"|\bkora(?:[\s\-]+vega)?\s+y\s+su\s+hermano\s+mileo\b"
+    r"|\bkora[\s\-_]+chen\b)",
     re.IGNORECASE,
 )
 _WRONG_CHAPTER_COUNT_RE = re.compile(
-    r"\b(?!15\b)(\d{1,2})\s+chapters\b",
+    r"\b(?!15\b)(\d{1,2})\s+(?:chapters|capitulos)\b",
     re.IGNORECASE,
 )
 _OUT_OF_RANGE_CHAPTER_RE = re.compile(
-    r"\b(?:Chapter|Cap\.?)\s*(1[6-9]|[2-9]\d)\b(?!\s*[-–—:]?\s*Epilogue)",
+    r"\b(?:Chapter|Capitulo|Cap\.?)\s*(1[6-9]|[2-9]\d)\b(?!\s*[-–—:]?\s*Epilogue)",
     re.IGNORECASE,
 )
 _CHAPTER_NUM_RE = re.compile(r"(?:Cap\.?|Chapter|FC-)\s*0*(\d{1,2})\b", re.IGNORECASE)
 _SHOT_ID_RE = re.compile(r"^(FC-S\d{2}[A-Z]?)-(\d{2}[A-Z]?)$", re.IGNORECASE)
 _HEX_RE = re.compile(r"^#?([0-9A-Fa-f]{6})$")
+_GENUINE_MADE_WITH_AI_RE = re.compile(r"\bmade\s+with\s+ai\b", re.IGNORECASE | re.ASCII)
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]{1,}:")
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +233,165 @@ def normalize_canon_text(text: str) -> str:
     if not text:
         return ""
     return _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFC", str(text)))
+
+
+def fold_canon_confusables(text: str) -> str:
+    """Fold zero-width/Cf chars, NFKC fullwidth, dashes/spaces, smart quotes, accents, and homoglyphs."""
+    if not text:
+        return ""
+    s = _ZERO_WIDTH_RE.sub("", str(text))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
+    s = unicodedata.normalize("NFKC", s)
+    s = _UNICODE_DASHES_RE.sub("-", s)
+    s = _UNICODE_SPACES_RE.sub(" ", s)
+    s = s.replace("\u2018", "'").replace("\u2019", "'").replace("\u02bc", "'").replace("\u2032", "'")
+    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2033", '"')
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn" and unicodedata.category(ch) != "Cf")
+    s = s.translate(_HOMOGLYPH_TRANS)
+    return s
+
+
+def has_genuine_made_with_ai_disclosure(text: Any) -> bool:
+    """Return True only for genuine Latin ASCII 'Made with AI' text (blocks homoglyph/ZWSP spoofing)."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    nfc = unicodedata.normalize("NFC", text)
+    # Normalize standard horizontal/Unicode spaces only; preserve zero-width chars & non-Latin scripts
+    # so spoofed strings like 'M\u200bade with AI' or Cyrillic 'M\u0430de with \u0410I' FAIL closed.
+    spaced = _UNICODE_SPACES_RE.sub(" ", nfc)
+    return bool(_GENUINE_MADE_WITH_AI_RE.search(spaced))
+
+
+def _reject_non_finite_json(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON number constant {token!r} is forbidden")
+
+
+def _parse_json_strict(raw_text: str, label: str) -> Any:
+    """Parse JSON strictly, rejecting NaN / Infinity / -Infinity constants."""
+    try:
+        return json.loads(raw_text, parse_constant=_reject_non_finite_json)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"Invalid JSON ({label}): {exc}") from exc
+
+
+def _is_finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _find_non_finite_paths(obj: Any, path: str = "$") -> list[str]:
+    """Recursively locate any non-finite float (NaN / Inf / -Inf) in a JSON-like payload."""
+    bad: list[str] = []
+    if isinstance(obj, float) and not math.isfinite(obj):
+        bad.append(path)
+    elif isinstance(obj, Mapping):
+        for k, v in obj.items():
+            bad.extend(_find_non_finite_paths(v, f"{path}.{k}"))
+    elif isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):
+        for idx, item in enumerate(obj):
+            bad.extend(_find_non_finite_paths(item, f"{path}[{idx}]"))
+    return bad
+
+
+def _canonical_id_key(raw: str) -> str:
+    """Canonical uppercase key for duplicate ID checks (defeats case/space/ZWSP/homoglyph evasion)."""
+    return fold_canon_confusables(raw).strip().upper()
+
+
+def _validate_relative_asset_ref(
+    film_dir: Path,
+    raw_ref: Any,
+    *,
+    label: str,
+) -> tuple[bool, Path | None, str | None]:
+    """Validate a manifest relative asset path under film_dir without following symlinks or escapes.
+
+    Returns (exists_safe_regular_file, resolved_path_or_none, unsafe_reason_or_none).
+    A benign missing relative path returns (False, None, None).
+    Path traversal, absolute paths, URI schemes, control chars, or symlink escapes return
+    (False, None, <reason>).
+    """
+    if not isinstance(raw_ref, str):
+        return False, None, f"{label} must be a relative string path (got {type(raw_ref).__name__})"
+    raw = raw_ref.strip()
+    if not raw:
+        return False, None, f"{label} is empty"
+
+    decoded = raw
+    for _ in range(5):
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+
+    if (
+        "\x00" in raw
+        or "\x00" in decoded
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw)
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded)
+    ):
+        return False, None, f"{label} contains unsafe control/NUL characters: {raw!r}"
+
+    if _URI_SCHEME_RE.match(raw) or _URI_SCHEME_RE.match(decoded):
+        return False, None, f"{label} uses forbidden URI scheme: {raw!r}"
+
+    if (
+        raw.startswith(("/", "\\", "~"))
+        or decoded.startswith(("/", "\\", "~"))
+        or re.match(r"^[A-Za-z]:", raw)
+        or re.match(r"^[A-Za-z]:", decoded)
+    ):
+        return False, None, f"{label} uses forbidden absolute path: {raw!r}"
+
+    raw_segs = re.split(r"[/\\]+", raw)
+    dec_segs = re.split(r"[/\\]+", decoded)
+    if ".." in raw_segs or ".." in dec_segs:
+        return False, None, f"{label} uses forbidden path traversal ('..'): {raw!r}"
+
+    rel_parts = [p for p in raw_segs if p and p != "."]
+    if not rel_parts:
+        return False, None, f"{label} resolves to directory root: {raw!r}"
+
+    root_resolved = film_dir.resolve()
+    cur = film_dir
+    for part in rel_parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            return False, None, f"{label} traverses symlink directory: {raw!r}"
+        if not cur.exists():
+            return False, None, None
+        if not cur.is_dir():
+            return False, None, f"{label} has non-directory ancestor: {raw!r}"
+
+    target = cur / rel_parts[-1]
+    if target.is_symlink():
+        return False, None, f"{label} is a symlink (forbidden): {raw!r}"
+    if not target.exists():
+        return False, None, None
+    try:
+        fd = _open_nofollow(target, os.O_RDONLY, label)
+    except ValueError as exc:
+        return False, None, str(exc)
+    except OSError:
+        return False, None, None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return False, None, f"{label} is not a regular file: {raw!r}"
+    finally:
+        os.close(fd)
+
+    try:
+        resolved = target.resolve(strict=True)
+    except OSError:
+        return False, None, None
+    if not resolved.is_relative_to(root_resolved):
+        return False, None, f"{label} escapes film_dir root: {raw!r}"
+    return True, resolved, None
 
 
 def _bounded_timeout(timeout_s: float) -> float:
@@ -509,8 +702,8 @@ def load_world_tokens(
     except OSError as exc:
         raise ValueError(f"Invalid WORLD_TOKENS.json ({path}): {exc}") from exc
     try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+        data = _parse_json_strict(raw_text, str(path))
+    except ValueError as exc:
         raise ValueError(f"Invalid WORLD_TOKENS.json ({path}): {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"WORLD_TOKENS.json must be a JSON object: {path}")
@@ -569,7 +762,7 @@ def build_palette_model(
     used_fallback_palette = False
 
     def _ingest_palette(source_palette: Mapping[str, Any], *, record_invalid: bool) -> None:
-        for bucket, hex_list in source_palette.items():
+        for bucket, hex_list in sorted(source_palette.items(), key=lambda kv: str(kv[0])):
             bname = str(bucket)
             if not isinstance(hex_list, Sequence) or isinstance(hex_list, (str, bytes)):
                 if record_invalid and hex_list is not None:
@@ -1560,33 +1753,77 @@ def _resolve_location_id(
 
 
 def _check_kora_partner_in_text(text: str, source_label: str) -> list[dict[str, Any]]:
-    """Detect forbidden Kora Vega sister/sibling/Kora Chen canon drift."""
+    """Detect forbidden Kora Vega sister/sibling/Kora Chen canon drift (Unicode/homoglyph-hardened)."""
     violations: list[dict[str, Any]] = []
     if not text:
         return violations
-    normalized = normalize_canon_text(text)
-    for line_no, line in enumerate(normalized.splitlines(), start=1):
-        if _KORA_SISTER_RE.search(line) and not _KORA_NEGATION_RE.search(line):
-            violations.append({
-                "code": "CANON_KORA_RELATION_DRIFT",
-                "severity": "error",
-                "source": source_label,
-                "line": line_no,
-                "message": (
-                    "Kora Vega canon violation: must be Mileo Chen's partner "
-                    "(never sister/sibling/hermana or Kora Chen)."
-                ),
-                "excerpt": line.strip()[:140],
-            })
+    folded = fold_canon_confusables(text)
+    seen_lines: set[int] = set()
+
+    for m in _SISTER_TERM_CANON_RE.finditer(folded):
+        start, end = m.span()
+        ctx_start = max(0, start - 120)
+        ctx_end = min(len(folded), end + 120)
+        rel_start = start - ctx_start
+        before = folded[ctx_start:start]
+        after = folded[end:ctx_end]
+        if "\n\n" in before:
+            before = before.split("\n\n")[-1]
+        if "\n\n" in after:
+            after = after.split("\n\n")[0]
+        local_ctx = before + folded[start:end] + after
+        if not _KORA_CTX_CANON_RE.search(local_ctx):
+            continue
+        neg_window = folded[max(0, start - 55) : min(len(folded), end + 5)]
+        if _KORA_NEGATION_RE.search(neg_window):
+            continue
+        line_no = folded.count("\n", 0, start) + 1
+        if line_no in seen_lines:
+            continue
+        seen_lines.add(line_no)
+        line_text = folded.splitlines()[line_no - 1] if folded.splitlines() else folded
+        violations.append({
+            "code": "CANON_KORA_RELATION_DRIFT",
+            "severity": "error",
+            "source": source_label,
+            "line": line_no,
+            "message": (
+                "Kora Vega canon violation: must be Mileo Chen's partner "
+                "(never sister/sibling/hermana or Kora Chen)."
+            ),
+            "excerpt": line_text.strip()[:140],
+        })
+
+    for m in _KORA_SISTER_RE.finditer(folded):
+        start, end = m.span()
+        neg_window = folded[max(0, start - 45) : min(len(folded), end + 5)]
+        if _KORA_NEGATION_RE.search(neg_window):
+            continue
+        line_no = folded.count("\n", 0, start) + 1
+        if line_no in seen_lines:
+            continue
+        seen_lines.add(line_no)
+        line_text = folded.splitlines()[line_no - 1] if folded.splitlines() else folded
+        violations.append({
+            "code": "CANON_KORA_RELATION_DRIFT",
+            "severity": "error",
+            "source": source_label,
+            "line": line_no,
+            "message": (
+                "Kora Vega canon violation: must be Mileo Chen's partner "
+                "(never sister/sibling/hermana or Kora Chen)."
+            ),
+            "excerpt": line_text.strip()[:140],
+        })
     return violations
 
 
 def _check_chapter_count_in_text(text: str, source_label: str) -> list[dict[str, Any]]:
-    """Detect wrong Book 1 chapter counts (Canon v7.1: 15 chapters + epilogue)."""
+    """Detect wrong Book 1 chapter counts (Canon v7.1: 15 chapters + epilogue; confusable-hardened)."""
     violations: list[dict[str, Any]] = []
     if not text:
         return violations
-    normalized = normalize_canon_text(text)
+    normalized = fold_canon_confusables(text)
     for m in _WRONG_CHAPTER_COUNT_RE.finditer(normalized):
         violations.append({
             "code": "CANON_CHAPTER_COUNT_MISMATCH",
@@ -1621,57 +1858,77 @@ def _inspect_book_chapters(book_dir: Path | None) -> dict[str, Any]:
         "edition_dir": None,
         "valid_15_plus_epilogue": True,
     }
-    if book_dir is None or not book_dir.is_dir():
+    if book_dir is None or book_dir.is_symlink() or not book_dir.is_dir():
         return info
 
+    book_root_resolved = book_dir.resolve()
     for sub in ("EDICION_2026", "MANUSCRIPT", "ENGLISH_EDITION_2026"):
         cand = book_dir / sub
-        if cand.is_dir():
-            ch_nums: set[int] = set()
-            has_epilogue = False
-            has_prologue = False
-            for p in sorted(cand.iterdir()):
-                if not p.is_file() or p.suffix.lower() != ".md":
+        if cand.is_symlink() or not cand.is_dir():
+            continue
+        try:
+            if not cand.resolve(strict=True).is_relative_to(book_root_resolved):
+                continue
+        except OSError:
+            continue
+        ch_nums: set[int] = set()
+        has_epilogue = False
+        has_prologue = False
+        for p in sorted(cand.iterdir()):
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() != ".md":
+                continue
+            try:
+                if not p.resolve(strict=True).is_relative_to(book_root_resolved):
                     continue
-                name = p.name
-                if re.match(r"^FC-00-Prologue", name, re.IGNORECASE):
-                    has_prologue = True
-                elif re.match(r"^FC-16-Epilogue", name, re.IGNORECASE):
-                    has_epilogue = True
-                else:
-                    m = re.match(r"^FC-(\d{2})-Chapter", name, re.IGNORECASE)
-                    if m:
-                        ch_nums.add(int(m.group(1)))
-            if ch_nums or has_epilogue:
-                sorted_chs = sorted(ch_nums)
-                expected = list(range(1, CANON_BOOK_CHAPTER_COUNT + 1))
-                info.update({
-                    "checked_on_disk": True,
-                    "edition_dir": cand.as_posix(),
-                    "chapters_found": sorted_chs,
-                    "epilogue_found": has_epilogue,
-                    "prologue_found": has_prologue,
-                    "valid_15_plus_epilogue": (sorted_chs == expected and has_epilogue),
-                })
-                return info
+            except OSError:
+                continue
+            name = p.name
+            if re.match(r"^FC-00-Prologue", name, re.IGNORECASE):
+                has_prologue = True
+            elif re.match(r"^FC-16-Epilogue", name, re.IGNORECASE):
+                has_epilogue = True
+            else:
+                m = re.match(r"^FC-(\d{2})-Chapter", name, re.IGNORECASE)
+                if m:
+                    ch_nums.add(int(m.group(1)))
+        if ch_nums or has_epilogue:
+            sorted_chs = sorted(ch_nums)
+            expected = list(range(1, CANON_BOOK_CHAPTER_COUNT + 1))
+            info.update({
+                "checked_on_disk": True,
+                "edition_dir": cand.as_posix(),
+                "chapters_found": sorted_chs,
+                "epilogue_found": has_epilogue,
+                "prologue_found": has_prologue,
+                "valid_15_plus_epilogue": (sorted_chs == expected and has_epilogue),
+            })
+            return info
     return info
 
 
 def _load_scene_storyboards(film_dir: Path) -> dict[str, dict[str, Any]]:
-    """Load FILM/scenes/FC-S*.json storyboards keyed by uppercase scene_id."""
+    """Load FILM/scenes/FC-S*.json storyboards keyed by uppercase scene_id (refuses symlinks)."""
     scenes_dir = film_dir / "scenes"
     loaded: dict[str, dict[str, Any]] = {}
+    if scenes_dir.is_symlink():
+        raise ValueError(f"Refusing symlink for scenes directory: {scenes_dir}")
     if not scenes_dir.is_dir():
         return loaded
 
+    film_root_resolved = film_dir.resolve()
     for sf in sorted(scenes_dir.glob("FC-S*.json")):
+        if sf.is_symlink():
+            continue
         try:
-            data = json.loads(sf.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            if not sf.resolve(strict=True).is_relative_to(film_root_resolved):
+                continue
+            raw_txt = _read_text_nofollow(sf, f"scene storyboard {sf.name}")
+            data = _parse_json_strict(raw_txt, sf.name)
+        except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
             continue
-        sid = str(data.get("scene_id") or "").upper()
+        sid = str(data.get("scene_id") or "").strip(" \t\r\n").upper()
         if not sid:
             continue
         data["_source_file"] = sf.name
@@ -1680,20 +1937,37 @@ def _load_scene_storyboards(film_dir: Path) -> dict[str, dict[str, Any]]:
 
 
 def _index_rendered_shots(film_dir: Path) -> dict[str, dict[str, dict[str, Any]]]:
-    """Index FILM/renders/FC-S*/ shot media files by scene_id -> shot_id."""
+    """Index FILM/renders/FC-S*/ shot media files by scene_id -> shot_id (refuses symlinks)."""
     renders_dir = film_dir / "renders"
     index: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    if renders_dir.is_symlink():
+        raise ValueError(f"Refusing symlink for renders directory: {renders_dir}")
     if not renders_dir.is_dir():
         return index
 
+    film_root_resolved = film_dir.resolve()
     for scene_dir in sorted(renders_dir.iterdir()):
-        if not scene_dir.is_dir() or scene_dir.name.startswith(BACKUP_DIR_PREFIXES):
+        if (
+            scene_dir.is_symlink()
+            or not scene_dir.is_dir()
+            or scene_dir.name.startswith(BACKUP_DIR_PREFIXES)
+        ):
+            continue
+        try:
+            if not scene_dir.resolve(strict=True).is_relative_to(film_root_resolved):
+                continue
+        except OSError:
             continue
         scene_id = scene_dir.name.upper()
         if not re.match(r"^FC-S\d{2}[A-Z]?$", scene_id):
             continue
         for fpath in sorted(scene_dir.iterdir()):
-            if not fpath.is_file():
+            if fpath.is_symlink() or not fpath.is_file():
+                continue
+            try:
+                if not fpath.resolve(strict=True).is_relative_to(film_root_resolved):
+                    continue
+            except OSError:
                 continue
             ext = fpath.suffix.lower()
             if ext not in MEDIA_EXTENSIONS:
@@ -1737,8 +2011,8 @@ def build_lineage_graph(
     except OSError as exc:
         raise ValueError(f"Invalid reel recipes JSON ({rec_path}): {exc}") from exc
     try:
-        recipes_doc = json.loads(rec_raw)
-    except json.JSONDecodeError as exc:
+        recipes_doc = _parse_json_strict(rec_raw, str(rec_path))
+    except ValueError as exc:
         raise ValueError(f"Invalid reel recipes JSON ({rec_path}): {exc}") from exc
     if not isinstance(recipes_doc, dict) or not isinstance(recipes_doc.get("recipes"), list):
         raise ValueError(f"Reel recipes JSON must contain a 'recipes' list: {rec_path}")
@@ -1746,15 +2020,17 @@ def build_lineage_graph(
     effective_book_dir = book_dir
     if effective_book_dir is None:
         sibling = film_dir.parent / "BOOK_01_FRACTURED_CODE"
-        if sibling.is_dir():
+        if sibling.is_dir() and not sibling.is_symlink():
             effective_book_dir = sibling
 
     ledger_path = film_dir / "ledger.json"
     ledger_scenes: dict[str, Any] = {}
-    if ledger_path.is_file():
+    if ledger_path.is_file() and not ledger_path.is_symlink():
         try:
-            ledger_scenes = (json.loads(ledger_path.read_text(encoding="utf-8")).get("scenes") or {})
-        except (OSError, json.JSONDecodeError):
+            ledger_doc = _parse_json_strict(_read_text_nofollow(ledger_path, "ledger.json"), "ledger.json")
+            if isinstance(ledger_doc, dict) and isinstance(ledger_doc.get("scenes"), dict):
+                ledger_scenes = ledger_doc["scenes"]
+        except (OSError, ValueError):
             ledger_scenes = {}
 
     storyboards = _load_scene_storyboards(film_dir)
@@ -1763,12 +2039,12 @@ def build_lineage_graph(
 
     characters_raw: dict[str, dict[str, Any]] = {
         str(k): dict(v)
-        for k, v in _safe_mapping(world_tokens.get("characters")).items()
+        for k, v in sorted(_safe_mapping(world_tokens.get("characters")).items(), key=lambda kv: str(kv[0]))
         if isinstance(v, Mapping)
     }
     locations_raw: dict[str, dict[str, Any]] = {
         str(k): dict(v)
-        for k, v in _safe_mapping(world_tokens.get("locations")).items()
+        for k, v in sorted(_safe_mapping(world_tokens.get("locations")).items(), key=lambda kv: str(kv[0]))
         if isinstance(v, Mapping)
     }
 
@@ -1839,13 +2115,40 @@ def build_lineage_graph(
         "scenes": [],
     })
 
-    # 3. Build Character & Location lock nodes from WORLD_TOKENS.json
+    # 3. Build Character & Location lock nodes from WORLD_TOKENS.json (deterministic order + path-safe)
     character_nodes: list[dict[str, Any]] = []
     for cid, cmeta in characters_raw.items():
-        lock_sheet = cmeta.get("lock_sheet") if isinstance(cmeta.get("lock_sheet"), str) else None
-        lock_exists = bool(lock_sheet and (film_dir / str(lock_sheet)).is_file())
+        raw_lock = cmeta.get("lock_sheet")
+        lock_sheet = raw_lock if isinstance(raw_lock, str) else None
+        lock_exists = False
+        if raw_lock is not None:
+            lock_exists, _, unsafe_reason = _validate_relative_asset_ref(
+                film_dir, raw_lock, label=f"characters.{cid}.lock_sheet"
+            )
+            if unsafe_reason is not None:
+                violations.append({
+                    "code": "UNSAFE_ASSET_PATH",
+                    "severity": "error",
+                    "source": wt_path.name,
+                    "message": f"Unsafe character lock_sheet path: {unsafe_reason}",
+                })
         refs = [str(r) for r in _safe_seq(cmeta.get("reference_images")) if r is not None]
-        refs_present = [r for r in refs if (film_dir / str(r)).is_file()]
+        refs_present: list[str] = []
+        for r_idx, raw_ref in enumerate(_safe_seq(cmeta.get("reference_images"))):
+            if raw_ref is None:
+                continue
+            ref_ok, _, ref_unsafe = _validate_relative_asset_ref(
+                film_dir, raw_ref, label=f"characters.{cid}.reference_images[{r_idx}]"
+            )
+            if ref_unsafe is not None:
+                violations.append({
+                    "code": "UNSAFE_ASSET_PATH",
+                    "severity": "error",
+                    "source": wt_path.name,
+                    "message": f"Unsafe character reference_image path: {ref_unsafe}",
+                })
+            elif ref_ok:
+                refs_present.append(str(raw_ref))
         node: dict[str, Any] = {
             "id": cid,
             "display_name": cmeta.get("display_name") or cid,
@@ -1870,8 +2173,20 @@ def build_lineage_graph(
 
     location_nodes: list[dict[str, Any]] = []
     for lid, lmeta in locations_raw.items():
-        lock_path = lmeta.get("lock") if isinstance(lmeta.get("lock"), str) else None
-        lock_exists = bool(lock_path and (film_dir / str(lock_path)).is_file())
+        raw_loc = lmeta.get("lock")
+        lock_path = raw_loc if isinstance(raw_loc, str) else None
+        lock_exists = False
+        if raw_loc is not None:
+            lock_exists, _, unsafe_reason = _validate_relative_asset_ref(
+                film_dir, raw_loc, label=f"locations.{lid}.lock"
+            )
+            if unsafe_reason is not None:
+                violations.append({
+                    "code": "UNSAFE_ASSET_PATH",
+                    "severity": "error",
+                    "source": wt_path.name,
+                    "message": f"Unsafe location lock path: {unsafe_reason}",
+                })
         location_nodes.append({
             "id": lid,
             "lock": lock_path,
@@ -2024,11 +2339,96 @@ def build_lineage_graph(
             })
             continue
 
-        reel_id = str(recipe.get("reel_id") or f"REEL_{idx:02d}")
-        scene_id = str(recipe.get("scene") or "").upper()
-        shot_id = str(recipe.get("shot") or "").upper()
-        media_type = str(recipe.get("media_type") or "video").lower()
-        audio_mode = str(recipe.get("audio_mode") or "muted").lower()
+        raw_reel_id = recipe.get("reel_id")
+        if not isinstance(raw_reel_id, str) or not raw_reel_id.strip():
+            reel_id = f"REEL_{idx:02d}"
+            violations.append({
+                "code": "INVALID_REEL_ID",
+                "severity": "error",
+                "source": f"{rec_path.name}[{idx}]",
+                "message": f"Missing or non-string reel_id (got {raw_reel_id!r}).",
+            })
+        else:
+            reel_id = raw_reel_id.strip()
+
+        raw_scene = recipe.get("scene")
+        scene_id = raw_scene.strip(" \t\r\n").upper() if isinstance(raw_scene, str) else ""
+        raw_shot = recipe.get("shot")
+        if not isinstance(raw_shot, str) or not raw_shot.strip():
+            shot_id = ""
+            violations.append({
+                "code": "INVALID_SHOT_ID",
+                "severity": "error",
+                "source": f"{rec_path.name}:{reel_id}",
+                "message": f"Missing or non-string shot ID (got {raw_shot!r}).",
+            })
+        else:
+            shot_id = raw_shot.strip().upper()
+
+        raw_media_type = recipe.get("media_type")
+        if raw_media_type is None:
+            media_type = "video"
+        elif isinstance(raw_media_type, str) and raw_media_type.strip().lower() in ("video", "image"):
+            media_type = raw_media_type.strip().lower()
+        else:
+            media_type = str(raw_media_type).strip().lower()
+            violations.append({
+                "code": "INVALID_MEDIA_TYPE",
+                "severity": "error",
+                "source": f"{rec_path.name}:{reel_id}",
+                "message": f"Invalid media_type {raw_media_type!r}; expected 'video' or 'image'.",
+            })
+        audio_mode = (
+            recipe.get("audio_mode").strip().lower()
+            if isinstance(recipe.get("audio_mode"), str)
+            else ""
+        )
+
+        # Validate duration_s and beats numeric/timing fields when present
+        if "duration_s" in recipe and recipe.get("duration_s") is not None:
+            dur_val = recipe.get("duration_s")
+            if not _is_finite_number(dur_val) or float(dur_val) <= 0.0:
+                violations.append({
+                    "code": "INVALID_RECIPE_TIMING",
+                    "severity": "error",
+                    "source": f"{rec_path.name}:{reel_id}",
+                    "message": f"duration_s must be a finite positive number (got {dur_val!r}).",
+                })
+        raw_beats = recipe.get("beats")
+        if raw_beats is not None and (
+            not isinstance(raw_beats, list)
+        ):
+            violations.append({
+                "code": "INVALID_RECIPE_TIMING",
+                "severity": "error",
+                "source": f"{rec_path.name}:{reel_id}",
+                "message": f"beats must be a list (got {type(raw_beats).__name__}).",
+            })
+        elif isinstance(raw_beats, list):
+            for b_idx, beat in enumerate(raw_beats):
+                if not isinstance(beat, Mapping):
+                    violations.append({
+                        "code": "INVALID_RECIPE_TIMING",
+                        "severity": "error",
+                        "source": f"{rec_path.name}:{reel_id}.beats[{b_idx}]",
+                        "message": "Each beat must be a JSON object.",
+                    })
+                    continue
+                b_start, b_end = beat.get("start"), beat.get("end")
+                if not _is_finite_number(b_start) or not _is_finite_number(b_end):
+                    violations.append({
+                        "code": "INVALID_RECIPE_TIMING",
+                        "severity": "error",
+                        "source": f"{rec_path.name}:{reel_id}.beats[{b_idx}]",
+                        "message": f"Beat start/end must be finite numbers (got start={b_start!r}, end={b_end!r}).",
+                    })
+                elif float(b_start) < 0.0 or float(b_end) <= float(b_start):
+                    violations.append({
+                        "code": "INVALID_RECIPE_TIMING",
+                        "severity": "error",
+                        "source": f"{rec_path.name}:{reel_id}.beats[{b_idx}]",
+                        "message": f"Beat timing invalid (start={b_start!r}, end={b_end!r}).",
+                    })
 
         # Check recipe copy for Canon v7.1 Kora Vega & chapter count invariants
         recipe_text_parts = [
@@ -2038,15 +2438,16 @@ def build_lineage_graph(
             str(recipe.get("hook_subtitle") or ""),
             str(recipe.get("end_card_title") or ""),
         ]
-        for beat in recipe.get("beats", []) or []:
+        for beat in (raw_beats if isinstance(raw_beats, list) else []):
             if isinstance(beat, Mapping) and beat.get("text"):
                 recipe_text_parts.append(str(beat["text"]))
         recipe_blob = "\n".join(recipe_text_parts)
         violations.extend(_check_kora_partner_in_text(recipe_blob, f"{rec_path.name}:{reel_id}"))
         violations.extend(_check_chapter_count_in_text(recipe_blob, f"{rec_path.name}:{reel_id}"))
 
-        # Duplicate reel_id check
-        if reel_id in seen_reel_ids:
+        # Duplicate reel_id check (canonicalized against case/whitespace/ZWSP/homoglyph evasion)
+        canon_reel_key = _canonical_id_key(reel_id)
+        if canon_reel_key in seen_reel_ids:
             duplicate_reel_ids.append(reel_id)
             violations.append({
                 "code": "DUPLICATE_REEL_ID",
@@ -2054,14 +2455,15 @@ def build_lineage_graph(
                 "source": f"{rec_path.name}:{reel_id}",
                 "message": f"Duplicate reel_id {reel_id!r} across recipes.",
             })
-        seen_reel_ids[reel_id] = idx
+        seen_reel_ids[canon_reel_key] = idx
 
-        # Duplicate recipe shot check
-        if shot_id:
-            seen_recipe_shots[shot_id].append(reel_id)
+        # Duplicate recipe shot check (canonicalized against case/whitespace/ZWSP/homoglyph evasion)
+        canon_shot_key = _canonical_id_key(shot_id) if shot_id else ""
+        if canon_shot_key:
+            seen_recipe_shots[canon_shot_key].append(reel_id)
 
         # Orphan recipe shot check:
-        # Must match scene prefix, exist in known storyboard/rendered shots, AND have matching media file on disk
+        # Must match scene prefix, exist in known storyboard/rendered shots, AND have matching safe media file on disk
         shot_node = shot_by_id.get(shot_id)
         expected_media_rel: str | None = None
         if shot_node is not None:
@@ -2071,7 +2473,18 @@ def build_lineage_graph(
 
         prefix_ok = bool(scene_id and shot_id.startswith(f"{scene_id}-"))
         scene_match_ok = shot_node is not None and shot_node["scene_id"] == scene_id
-        media_exists = bool(expected_media_rel and (film_dir / expected_media_rel).is_file())
+        media_exists = False
+        if expected_media_rel:
+            media_exists, _, media_unsafe = _validate_relative_asset_ref(
+                film_dir, expected_media_rel, label=f"recipe.{reel_id}.target_render"
+            )
+            if media_unsafe is not None:
+                violations.append({
+                    "code": "UNSAFE_ASSET_PATH",
+                    "severity": "error",
+                    "source": f"{rec_path.name}:{reel_id}",
+                    "message": f"Unsafe target render path: {media_unsafe}",
+                })
 
         is_orphan = not (prefix_ok and scene_match_ok and media_exists)
         if is_orphan:
