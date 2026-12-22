@@ -26,17 +26,13 @@
     <meta name="twitter:creator" content="@nicopez" />
     <meta property="og:locale" content="en_US" />
     <meta name="msapplication-TileColor" content="#0a0b0e" />
-    <meta name="msapplication-config" content="/browserconfig.xml" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="#0a0b0e" />
 
     <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
     <link rel="icon" href="/assets/img/logo-mark.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
-    <link rel="manifest" href="/site.webmanifest" />
-
-    <link rel="ard" href="/.well-known/ard.json" type="application/ai-catalog+json" />
-    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" type="application/ai-catalog+json" />
+    <link rel="manifest" href="/site.webmanifest" />{{EXTRA_HEAD_LINKS}}
 
     <link rel="preload" href="/assets/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/assets/css/site.css" />
@@ -44,7 +40,7 @@
     {{JSONLD}}
     <script src="/assets/js/live-feed-render.js" defer></script>
     <script src="/assets/js/site.js" defer></script>
-    <script src="/assets/js/reader-ui.js" defer></script>
+    <script src="/assets/js/reader-ui.js" defer></script>{{PAGE_SCRIPTS}}
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -92,7 +88,6 @@
               <li><a href="/dossier.html">Character &amp; World Dossier</a></li>
               <li><a href="/cinema.html">AI Cinema</a></li>
               <li><a href="/studio.html">Studio &amp; authors</a></li>
-              <li><a href="/collect.html">Collectors &amp; creators</a></li>
               <li><a href="/about.html">About &amp; Lore</a></li>{{FOOTER_EXPLORE_EXTRA}}
             </ul>
           </div>

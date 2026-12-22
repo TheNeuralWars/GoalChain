@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import unittest
+import zipfile
 from html.parser import HTMLParser
 
 TOOLS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -382,6 +383,141 @@ class TestReaderExperienceAndGuards(unittest.TestCase):
         self.assertIn("localStorage", reader_js)
         self.assertIn("ArrowRight", reader_js)
         self.assertIn("ArrowLeft", reader_js)
+        self.assertIn("notfound.js", js_files)
+
+    def test_shared_scripts_manifest_and_head_brand_separation(self):
+        # Every script loaded by literary pages must have zero crypto/GoalChain/web3/play.goalworld.fun references
+        for fn in LITERARY_PAGES:
+            raw = self.pages[fn]
+            script_srcs = re.findall(r'<script[^>]+src="([^"]+)"', raw)
+            self.assertTrue(script_srcs, f"{fn}: expected external scripts")
+            self.assertNotIn("/assets/js/notfound.js", script_srcs, f"{fn} should not load 404 helper script")
+            self.assertNotIn("ard.json", raw, f"{fn}: literary head must omit ard.json catalog link")
+            self.assertNotIn("ai-catalog.json", raw, f"{fn}: literary head must omit ai-catalog.json link")
+            self.assertNotIn("browserconfig.xml", raw, f"{fn}: remove missing browserconfig.xml meta")
+            self.assertNotIn("/collect.html", raw, f"{fn}: literary footer must omit /collect.html")
+            for src in script_srcs:
+                full = os.path.join(DIST_DIR, src.lstrip("/"))
+                self.assertTrue(os.path.isfile(full), f"Missing script {src}")
+                with open(full, encoding="utf-8") as sf:
+                    js_body = sf.read()
+                for pat in BRAND_FORBIDDEN_PATTERNS:
+                    self.assertNotRegex(
+                        js_body,
+                        re.compile(pat, re.IGNORECASE),
+                        f"Script {src} loaded on {fn} violated brand separation: {pat}",
+                    )
+
+        # site.webmanifest must also be free of Solana / World Cup / GoalChain terms
+        with open(os.path.join(DIST_DIR, "site.webmanifest"), encoding="utf-8") as mf:
+            manifest_raw = mf.read()
+        for pat in BRAND_FORBIDDEN_PATTERNS + (r"World\s+Cup",):
+            self.assertNotRegex(
+                manifest_raw,
+                re.compile(pat, re.IGNORECASE),
+                f"site.webmanifest violated brand separation: {pat}",
+            )
+
+        # 404.html loads notfound.js exclusively
+        with open(os.path.join(DIST_DIR, "404.html"), encoding="utf-8") as f404:
+            html_404 = f404.read()
+        self.assertIn("/assets/js/notfound.js", html_404)
+
+    def test_press_kit_zip_canon_filenames_and_metadata(self):
+        zip_path = os.path.join(DIST_DIR, "assets", "img", "press", "press-kit.zip")
+        self.assertTrue(os.path.isfile(zip_path), "Missing press-kit.zip")
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = zf.namelist()
+            self.assertIn("press-kit/press-hero-neo-citania.jpg", names)
+            self.assertIn("press-kit/press-metadata.json", names)
+            for name in names:
+                self.assertNotRegex(
+                    name,
+                    re.compile(r"neo[- ]veridia", re.IGNORECASE),
+                    f"press-kit.zip must not expose pre-v7 filename: {name}",
+                )
+            bundled_meta = zf.read("press-kit/press-metadata.json").decode("utf-8")
+            for pat in BRAND_FORBIDDEN_PATTERNS:
+                self.assertNotRegex(bundled_meta, re.compile(pat, re.IGNORECASE))
+
+        self.assertIn("/assets/img/press/press-hero-neo-citania.jpg", self.docs["press.html"].links)
+        self.assertNotIn("/assets/img/press/press-hero-neo-veridia.jpg", self.docs["press.html"].links)
+        self.assertIn("Dr. Elena Vásquez", self.press_meta_raw)
+        hero_url = self.press_meta["assets"]["hero_neo_citania_jpg"]
+        hero_rel = hero_url.replace("https://goalworld.fun/", "")
+        self.assertTrue(os.path.isfile(os.path.join(DIST_DIR, hero_rel)))
+
+    def test_book_and_reader_hardening_regressions(self):
+        # No stale FAQ copy contradicting live Kit Free form
+        self.assertNotRegex(
+            self.texts["book.html"],
+            re.compile(r"currently\s+being\s+wired", re.IGNORECASE),
+            "book.html FAQ still claims waitlist is currently being wired",
+        )
+        # Book sample uses themed .scene-break dividers (no invisible inline <hr> in Paper Sepia)
+        book_raw = self.pages["book.html"]
+        self.assertIn('class="scene-break"', book_raw)
+        self.assertNotIn('<hr style="border:0;border-top:1px solid var(--line)', book_raw)
+        # All character portraits and working cover on /book carry Made with AI alt & badge
+        for img in self.docs["book.html"].imgs:
+            src = img.get("src", "")
+            if any(k in src for k in ("char-", "cover-fractured-code")):
+                self.assertIn("Made with AI", img.get("alt", ""), f"book.html image missing Made with AI alt: {src}")
+        self.assertGreaterEqual(book_raw.count('class="ai-pill">Made with AI<'), 3)
+
+        # /reader waitlist form carries reader-page source attribution
+        reader_forms = [f for f in self.docs["reader.html"].forms if f.get("data-sv-form") == "10366763"]
+        self.assertEqual("reader-page", reader_forms[0].get("data-waitlist-source"))
+
+        # Chapter 1 prose is verbatim identical between /book and /reader
+        def extract_ch1(raw_html):
+            a = raw_html.find("The rain fell against the seventy-fourth-floor")
+            b = raw_html.find("in plain, unshielded fury.")
+            self.assertGreater(a, 0)
+            self.assertGreater(b, a)
+            chunk = raw_html[a : b + len("in plain, unshielded fury.")]
+            chunk = re.sub(r"<button[\s\S]*?</button>", " ", chunk)
+            chunk = re.sub(r"<[^>]+>", " ", chunk)
+            return re.sub(r"\s+", " ", chunk).strip()
+
+        self.assertEqual(extract_ch1(self.pages["book.html"]), extract_ch1(self.pages["reader.html"]))
+
+    def test_a11y_css_and_reader_ui_hardening_regressions(self):
+        with open(os.path.join(DIST_DIR, "assets", "css", "site.css"), encoding="utf-8") as f:
+            css = f.read()
+        with open(os.path.join(DIST_DIR, "assets", "js", "reader-ui.js"), encoding="utf-8") as f:
+            rjs = f.read()
+        with open(os.path.join(DIST_DIR, "assets", "js", "site.js"), encoding="utf-8") as f:
+            sjs = f.read()
+
+        # Paper Sepia contrast & focus ring + color-scheme: light
+        self.assertIn("color-scheme: light;", css)
+        self.assertIn(".reader-surface a {", css)
+        self.assertIn(".reader-surface :focus-visible {", css)
+        # Sticky bar clearance for anchor jumps
+        self.assertIn("scroll-margin-top: 7.75rem;", css)
+        self.assertIn('[role="tabpanel"] [id]', css)
+        # Responsive header nav collapse prevents 880px 2-row wrap & preserves header CTA pill contrast/padding
+        self.assertIn("@media (max-width: 980px)", css)
+        self.assertIn("white-space: nowrap;", css)
+        self.assertIn(".nav a.btn {", css)
+        self.assertIn(".nav a.btn:hover {", css)
+        # Collapsed expand-panel hidden from screen readers
+        self.assertIn(".expand-panel > div { overflow: hidden; visibility: hidden;", css)
+        self.assertIn(".expand-panel.open > div { visibility: visible;", css)
+        # Persistent live-region toast (no display:none toggling) & 44px mobile touch targets
+        self.assertIn("pointer-events: none;", css)
+        self.assertIn("min-height: 44px;", css)
+
+        # reader-ui.js hardening contracts
+        self.assertNotIn("el.hidden = true", rjs, "Live region toast must not toggle display:none via hidden")
+        self.assertIn("data-gw-sr-status", rjs)
+        self.assertIn("lastActiveTab", rjs)
+        self.assertIn("extractCopyPayload", rjs)
+        self.assertIn("prefers-reduced-motion: reduce", rjs)
+        self.assertIn("preventScroll: true", rjs)
+        self.assertIn("gw:reader-layout", rjs)
+        self.assertIn("gw:reader-layout", sjs)
 
 
 if __name__ == "__main__":

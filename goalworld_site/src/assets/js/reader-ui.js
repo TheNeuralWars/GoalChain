@@ -7,8 +7,28 @@
   var VALID_LEADINGS = { standard: true, relaxed: true };
   var VALID_THEMES = { obsidian: true, terminal: true, sepia: true };
 
-  // ---- Accessible confirmation toast (zero external trackers) ----
+  function prefersReducedMotion() {
+    return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function safeFocus(el) {
+    if (!el || typeof el.focus !== "function") return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch (_) {
+      try {
+        el.focus();
+      } catch (__) {
+        // ignore focus failures on detached elements
+      }
+    }
+  }
+
+  // ---- Persistent accessible live regions (WCAG 4.1.3 — never toggled via display:none) ----
   var toastTimer = 0;
+  var toastClearTimer = 0;
+  var toastRaf = 0;
+
   function getToastEl() {
     var existing = document.querySelector("[data-gw-toast]");
     if (existing) return existing;
@@ -18,28 +38,65 @@
     el.setAttribute("role", "status");
     el.setAttribute("aria-live", "polite");
     el.setAttribute("aria-atomic", "true");
-    el.hidden = true;
     document.body.appendChild(el);
     return el;
   }
 
+  function getSrAnnouncer() {
+    var existing = document.querySelector("[data-gw-sr-status]");
+    if (existing) return existing;
+    var el = document.createElement("div");
+    el.className = "vh";
+    el.setAttribute("data-gw-sr-status", "");
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
+    el.setAttribute("aria-atomic", "true");
+    document.body.appendChild(el);
+    return el;
+  }
+
+  function announceSr(message) {
+    var el = getSrAnnouncer();
+    el.textContent = "";
+    window.requestAnimationFrame(function () {
+      el.textContent = message;
+    });
+  }
+
   function showToast(message) {
     var el = getToastEl();
-    el.textContent = message;
-    el.hidden = false;
-    // Force reflow so transition replays cleanly
-    void el.offsetWidth;
-    el.classList.add("is-visible");
     if (toastTimer) window.clearTimeout(toastTimer);
+    if (toastClearTimer) window.clearTimeout(toastClearTimer);
+    if (toastRaf) window.cancelAnimationFrame(toastRaf);
+
+    // Clear then repopulate on the next animation frame so screen readers
+    // reliably announce even repeated identical copy confirmations.
+    el.textContent = "";
+    el.classList.add("is-visible");
+    toastRaf = window.requestAnimationFrame(function () {
+      toastRaf = 0;
+      el.textContent = message;
+    });
+
     toastTimer = window.setTimeout(function () {
       el.classList.remove("is-visible");
-      toastTimer = window.setTimeout(function () {
-        el.hidden = true;
+      toastClearTimer = window.setTimeout(function () {
+        el.textContent = "";
       }, 260);
     }, 2400);
   }
 
-  // ---- Safe clipboard helper with graceful fallback ----
+  // Pre-mount live regions on pages that use copy or dossier controls so AT registers them before first click.
+  if (
+    document.querySelector("[data-copy-quote], [data-copy-target]")
+  ) {
+    getToastEl();
+  }
+  if (document.querySelector("[data-dossier-tabs]")) {
+    getSrAnnouncer();
+  }
+
+  // ---- Safe clipboard helper with focus-preserving fallback ----
   function copyText(text) {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       return navigator.clipboard.writeText(text).catch(function () {
@@ -51,24 +108,63 @@
 
   function fallbackCopy(text) {
     return new Promise(function (resolve, reject) {
+      var prevFocus = document.activeElement;
       var ta = document.createElement("textarea");
       ta.value = text;
       ta.setAttribute("readonly", "");
+      ta.setAttribute("aria-hidden", "true");
+      ta.tabIndex = -1;
       ta.style.position = "fixed";
-      ta.style.top = "-9999px";
-      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      ta.style.left = "0";
+      ta.style.width = "1px";
+      ta.style.height = "1px";
+      ta.style.padding = "0";
+      ta.style.border = "0";
+      ta.style.opacity = "0";
       document.body.appendChild(ta);
+      safeFocus(ta);
       ta.select();
       try {
-        var ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-        if (ok) resolve();
-        else reject(new Error("copy failed"));
-      } catch (err) {
-        document.body.removeChild(ta);
-        reject(err);
+        ta.setSelectionRange(0, text.length);
+      } catch (_) {
+        // ignore if unsupported
       }
+      var ok = false;
+      var err = null;
+      try {
+        ok = document.execCommand("copy");
+      } catch (e) {
+        err = e;
+      }
+      document.body.removeChild(ta);
+      safeFocus(prevFocus);
+      if (err) reject(err);
+      else if (ok) resolve();
+      else reject(new Error("copy failed"));
     });
+  }
+
+  // ---- Clean plain-text formatter for copyable targets (incl. <dl> factsheets) ----
+  function extractCopyPayload(target) {
+    var dl = target.tagName === "DL" ? target : target.querySelector("dl");
+    if (dl) {
+      var lines = [];
+      var dts = dl.querySelectorAll("dt");
+      for (var i = 0; i < dts.length; i++) {
+        var dt = dts[i];
+        var dd = dt.nextElementSibling;
+        while (dd && dd.tagName !== "DD") dd = dd.nextElementSibling;
+        var term = dt.textContent.replace(/\s+/g, " ").trim();
+        var val = dd ? dd.textContent.replace(/\s+/g, " ").trim() : "";
+        if (term && val) lines.push(term + ": " + val);
+        else if (term) lines.push(term);
+      }
+      if (lines.length) return lines.join("\n");
+    }
+    return target.innerText
+      ? target.innerText.trim()
+      : target.textContent.replace(/\s+/g, " ").trim();
   }
 
   // ---- 1. Reader Typography & Theme Controls (with safe localStorage) ----
@@ -93,6 +189,14 @@
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
     } catch (_) {
       // Graceful no-op when storage is blocked
+    }
+  }
+
+  function notifyReaderLayout() {
+    try {
+      window.dispatchEvent(new Event("gw:reader-layout"));
+    } catch (_) {
+      // ignore if Event constructor unavailable
     }
   }
 
@@ -121,6 +225,7 @@
           if (stateLbl) stateLbl.textContent = relaxed ? "Relaxed" : "Standard";
         });
       });
+      notifyReaderLayout();
     };
 
     controlBars.forEach(function (bar) {
@@ -204,7 +309,7 @@
         var sel = btn.getAttribute("data-copy-target");
         var target = sel ? document.querySelector(sel) : null;
         if (!target) return "";
-        return target.innerText ? target.innerText.trim() : target.textContent.replace(/\s+/g, " ").trim();
+        return extractCopyPayload(target);
       },
       btn.getAttribute("data-copy-toast") || "Copied to clipboard."
     );
@@ -221,9 +326,23 @@
       })
       .filter(Boolean);
     var showAllBtn = root.querySelector("[data-dossier-show-all]");
+    var showAllLabel = showAllBtn ? showAllBtn.textContent.trim() : "Show all sections";
+    var lastActiveTab =
+      tabs.find(function (t) {
+        return t.getAttribute("aria-selected") === "true";
+      }) || tabs[0];
 
-    function activateTab(tab, moveFocus) {
-      if (showAllBtn) showAllBtn.setAttribute("aria-pressed", "false");
+    function tabName(tab) {
+      return tab ? tab.textContent.replace(/\s+\d+\s*$/, "").replace(/\s+/g, " ").trim() : "";
+    }
+
+    function activateTab(tab, moveFocus, announce) {
+      if (!tab) return;
+      lastActiveTab = tab;
+      if (showAllBtn) {
+        showAllBtn.setAttribute("aria-pressed", "false");
+        showAllBtn.textContent = showAllLabel;
+      }
       tabs.forEach(function (t) {
         var active = t === tab;
         t.setAttribute("aria-selected", active ? "true" : "false");
@@ -232,30 +351,33 @@
         if (panel) panel.hidden = !active;
       });
       if (moveFocus) tab.focus();
+      if (announce) announceSr("Showing " + tabName(tab) + " section.");
     }
 
     function showAllPanels() {
       var expanded = showAllBtn && showAllBtn.getAttribute("aria-pressed") === "true";
       if (expanded) {
-        // Return to first selected tab (or first tab)
-        var current = tabs.find(function (t) { return t.getAttribute("aria-selected") === "true"; }) || tabs[0];
-        if (current) activateTab(current, false);
+        activateTab(lastActiveTab || tabs[0], false, true);
         return;
       }
-      if (showAllBtn) showAllBtn.setAttribute("aria-pressed", "true");
+      if (showAllBtn) {
+        showAllBtn.setAttribute("aria-pressed", "true");
+        showAllBtn.textContent = "Single-tab view";
+      }
       tabs.forEach(function (t) {
         t.setAttribute("aria-selected", "false");
-        t.setAttribute("tabindex", "-1");
+        t.setAttribute("tabindex", t === lastActiveTab ? "0" : "-1");
       });
-      if (tabs[0]) tabs[0].setAttribute("tabindex", "0");
+      if (!lastActiveTab && tabs[0]) tabs[0].setAttribute("tabindex", "0");
       panels.forEach(function (p) {
         p.hidden = false;
       });
+      announceSr("Showing all " + panels.length + " dossier sections.");
     }
 
     tabs.forEach(function (tab, idx) {
       tab.addEventListener("click", function () {
-        activateTab(tab, false);
+        activateTab(tab, false, false);
       });
       tab.addEventListener("keydown", function (e) {
         var nextIdx = -1;
@@ -265,7 +387,7 @@
         else if (e.key === "End") nextIdx = tabs.length - 1;
         if (nextIdx >= 0) {
           e.preventDefault();
-          activateTab(tabs[nextIdx], true);
+          activateTab(tabs[nextIdx], true, false);
         }
       });
     });
@@ -274,18 +396,27 @@
       showAllBtn.addEventListener("click", showAllPanels);
     }
 
-    // Deep-link hash support (e.g. #kora-vega, #pavilion-9, #panel-locations)
+    // Deep-link hash support (e.g. #kora-vega, #pavilion-9, #the-link, #panel-locations)
     function syncHash() {
-      var hash = window.location.hash ? window.location.hash.slice(1) : "";
-      if (!hash) return;
+      var rawHash = window.location.hash ? window.location.hash.slice(1) : "";
+      if (!rawHash) return;
+      var hash = rawHash;
+      try {
+        hash = decodeURIComponent(rawHash);
+      } catch (_) {
+        // keep raw hash if malformed percent-encoding
+      }
       var target = document.getElementById(hash);
       if (!target) return;
       for (var i = 0; i < panels.length; i++) {
         if (panels[i] === target || panels[i].contains(target)) {
-          activateTab(tabs[i], false);
+          activateTab(tabs[i], false, false);
           if (target !== panels[i]) {
             window.setTimeout(function () {
-              target.scrollIntoView({ behavior: "smooth", block: "start" });
+              target.scrollIntoView({
+                behavior: prefersReducedMotion() ? "auto" : "smooth",
+                block: "start"
+              });
             }, 60);
           }
           break;

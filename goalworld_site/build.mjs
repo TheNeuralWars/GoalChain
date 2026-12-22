@@ -291,9 +291,13 @@ function build() {
     const ogImageAlt = isLiterary
       ? "The Neural Wars: Fractured Code by Nico Pez — GoalWorld Story &amp; Cinema Studio."
       : "GoalWorld — World of Achievements. The Neural Wars saga, Matchday and AI Cinema.";
+    const extraHeadLinks = isLiterary
+      ? ""
+      : '\n    <link rel="ard" href="/.well-known/ard.json" type="application/ai-catalog+json" />\n    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" type="application/ai-catalog+json" />';
+    const pageScripts = slug === "404" ? '\n    <script src="/assets/js/notfound.js" defer></script>' : "";
     const footerExploreExtra = isLiterary
       ? ""
-      : '\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
+      : '\n              <li><a href="/collect.html">Collectors &amp; creators</a></li>\n              <li><a href="https://play.goalworld.fun/">Matchday Lab (Devnet) &#8599;</a></li>';
     const footerCommunityExtra = isLiterary
       ? ""
       : '\n              <li><a href="https://github.com/TheNeuralWars/GoalChain">GitHub</a></li>';
@@ -302,6 +306,8 @@ function build() {
       DESC: meta.description,
       CANONICAL: canonical,
       OG_IMAGE_ALT: ogImageAlt,
+      EXTRA_HEAD_LINKS: extraHeadLinks,
+      PAGE_SCRIPTS: pageScripts,
       PRELOAD: meta.preload || "",
       JSONLD: jsonLd ? `<script type="application/ld+json">${jsonLd}</script>` : "",
       BODY: bodyOut,
@@ -352,7 +358,9 @@ function build() {
   // best-effort press zip (not required for the site to work)
   try {
     const pressDir = join(DIST, "assets/img/press");
-    execFileSync("python3", [join(HERE, "tools/make_press_zip.py"), pressDir], { stdio: "pipe" });
+    const zipArgs = [join(HERE, "tools/make_press_zip.py"), pressDir];
+    if (existsSync(pressMetaDist)) zipArgs.push(pressMetaDist);
+    execFileSync("python3", zipArgs, { stdio: "pipe" });
     const zSize = statSync(join(pressDir, "press-kit.zip")).size;
     console.log(`  press-kit.zip  (${(zSize / 1024).toFixed(0)} KB)`);
   } catch {
@@ -447,6 +455,42 @@ function build() {
     }
   }
   console.log(`  banned-claims check OK — 0 violations across ${checkedFiles.length} output files`);
+
+  // strict brand-separation contract on literary funnel pages, metadata, manifest & shared scripts
+  const BRAND_FORBIDDEN = [
+    { label: "GoalChain", re: /\bGoalChain\b/i },
+    { label: "Solana", re: /\bSolana\b/i },
+    { label: "tokens", re: /\btokens?\b/i },
+    { label: "crypto", re: /\bcrypto\b/i },
+    { label: "blockchain", re: /\bblockchain\b/i },
+    { label: "web3", re: /\bweb3\b/i },
+    { label: "wallet", re: /\bwallet\b/i },
+    { label: "Matchday", re: /\bMatchday\b/i },
+    { label: "Devnet", re: /\bDevnet\b/i },
+    { label: "NFT", re: /\bNFTs?\b/i },
+    { label: "play.goalworld.fun", re: /play\.goalworld\.fun/i },
+  ];
+  const brandCleanFiles = [
+    ...Array.from(LITERARY_SLUGS, (s) => `${s}.html`),
+    ...Array.from(LITERARY_SLUGS, (s) => `${s}/index.html`),
+    "assets/press-metadata.json",
+    "site.webmanifest",
+    "assets/js/site.js",
+    "assets/js/reader-ui.js",
+    "assets/js/live-feed-render.js",
+  ];
+  for (const rel of brandCleanFiles) {
+    const full = join(DIST, rel);
+    if (!existsSync(full)) continue;
+    const text = readFileSync(full, "utf8");
+    for (const { label, re } of BRAND_FORBIDDEN) {
+      const m = text.match(re);
+      if (m) {
+        throw new Error(`brand-separation leak "${label}" (${m[0]}) found in dist/${rel}`);
+      }
+    }
+  }
+  console.log(`  brand-separation check OK — 0 leaks across ${brandCleanFiles.length} literary files & shared scripts`);
   console.log(`  sanity OK — ${pageFiles.length} pages built into ${DIST}`);
 }
 

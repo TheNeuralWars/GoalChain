@@ -79,7 +79,7 @@
     {
       "name": "The Architect",
       "role": "Central Hybrid Intelligence of Neo-Citania",
-      "canon_notes": "Absorbed creator Dr. Elena Vasquez in 2102; unearthed Yggdrasil lattice in 2117; executing twenty-day countdown to Project Renaissance."
+      "canon_notes": "Absorbed creator Dr. Elena Vásquez in 2102; unearthed Yggdrasil lattice in 2117; executing twenty-day countdown to Project Renaissance."
     },
     {
       "name": "Owen Roth",
@@ -97,6 +97,7 @@
     "press_kit_zip": "https://goalworld.fun/assets/img/press/press-kit.zip",
     "logo_svg": "https://goalworld.fun/assets/img/press/goalworld-logo.svg",
     "logo_png": "https://goalworld.fun/assets/img/press/goalworld-logo-512.png",
+    "hero_neo_citania_jpg": "https://goalworld.fun/assets/img/press/press-hero-neo-citania.jpg",
     "working_cover_jpg": "https://goalworld.fun/assets/img/press/press-cover-fractured-code.jpg",
     "keyframe_severing_jpg": "https://goalworld.fun/assets/img/press/press-keyframe-severing.jpg",
     "portraits": {
