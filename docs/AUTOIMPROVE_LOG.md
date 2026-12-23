@@ -406,3 +406,32 @@
   - No category regressed on any touched URL; head-only change (the gate asserts every shell body is byte-identical to the SPA bootstrap)
 
 - **Reverted:** n
+
+## 2026-12-23 run 20261223T034707Z
+
+- **What:** Killed the blank "Loading…" first paint on play.goalworld.fun lazy routes — `/estadio` now paints its real portal at first render. Until now one app-wide `<React.Suspense>` boundary sat above `<Routes>`, so ANY lazy route chunk replaced the whole shell (header, nav, everything) with the "Loading…" fallback until the chunk round-tripped; and `/estadio`'s route wrapper was a pointless ~1.5 kB lazy chunk sitting on the critical path (its sub-panels were already lazy). Measured live: FCP 1.0 s = the "Loading…" div, LCP 3.6 s = the portal `<h1>` painting only after the chunk arrived (CDP 4×CPU/Slow-4G probe: fallback at 484 ms, h1 at 740 ms; `/club` had the same bug — fallback at 476 ms). Shipped: `EstadioPortal` joined the main chunk (its static imports — wallet gate / i18n / tabMemory — are already eager, so no @solana code leaks into the first-paint bundle; `EstadioPortal-*.js` chunk is gone, main bundle +1.5 kB min), and `RouteFallback` moved into `PlayLayout.tsx` wrapping `<Outlet />` so a lazy route chunk blanks only its content area while the shell stays painted (the app-wide boundary remains as a safety net). Panels behind the /estadio tabs stay lazy with their idle warm-up untouched; the wallet-gate wiring (`check:wallet-warmup` guards) is unchanged.
+
+- **Why:** `/estadio` is the core game surface (fixtures, predictor, matchday) and was the app's worst page in every recent run (perf 71-82, "LCP 4.0 s pre-existing" noted 3× and left): mobile visitors got a blank placeholder as first paint and the actual portal as the LCP. Same class bug affected every lazy route (`/club`, `/defi`, `/coleccion`…). This completes the first-paint arc of the 2026-10-15/17 (chunk prefetch timing) and 2026-12-22 (wallet warm-up scoping) runs.
+
+- **Commit SHA:** merge `be52d32fcdbf93a65cd5b9d1dc58260e71eb70bb` (feature `ff778fd0`, `auto/improve-20261223T034707Z`, PR #983). Pre-merge `origin/main` SHA (rollback point): `3a4f4cf4`. Webapp rollback: `git revert -m 1 be52d32f` + push (Vercel redeploys the previous good build; deployment `8Ytn5bHsggc3JXnc6m7r4RJ6iNsn` was the first green deploy of this run). Landing untouched — no landing deploy this run.
+
+- **Live link:** https://play.goalworld.fun/estadio (also `/club` — the shell fix applies to every lazy route)
+
+- **QA evidence path:** /data/work/autoimprove/evidence/20261223T034707Z/
+  - build.txt: exit 0 (`tsc && vite build && gen-route-shells`; 7 shells; `EstadioPortal-*.js` no longer emitted)
+  - tests.txt: exit 0 — `check:i18n` (384 used keys, en/es/type in sync), `check:wallet-warmup` 33/33, `check:presskit` 27/27, `check:route-meta` 372/372 (first try, no check-script iterations)
+  - linkcheck.txt: PASS — no URL surface change; route-meta gate revalidated the whole link surface through the production-equivalent router
+  - smoke-before.txt (live, pre-deploy): all 7 routes + sitemap/robots 200, `/no-such-page` 404 (4,202 B)
+  - smoke-after.txt (live, post-deploy): identical statuses/titles/sizes; live main bundle `index-DdFLSMGm.js` → `index-DTfUdElh.js`
+  - CDP runtime probes (`estadio-lcp-probe.mjs`, 4× CPU + Slow 4G, h1 remount detection; baseline/preview/live):
+    - live BEFORE `/estadio`: FCP 484 ms = `"Loading…"` div (the bug), LCP 740 ms = portal `<h1>` only after the 1.5 kB chunk round-tripped; wallet-providers remount visible at 974 ms (documented one-time app remount — out of scope)
+    - live BEFORE `/club`: FCP 476 ms = `"Loading…"`, LCP 992 ms = route h1 (same bug)
+    - preview AFTER `/estadio`: FCP 536 ms = the real portal `<h1>` (single LCP entry — no fallback paint ever); `/club` FCP 456 ms = the painted shell (header + Connect Wallet), route content follows
+    - live AFTER `/estadio`: FCP 1,048 ms = the real portal `<h1>`, single LCP entry (no fallback paint)
+  - Visual: `runtime-check-estadio-preview-throttled.png` / `runtime-check-club-preview-throttled.png` — full shell + portal content render (header, tabs, fixtures / squad cards, bottom nav), no placeholders or layout breakage; `runtime-baseline-estadio-live-throttled.png` / `runtime-baseline-club-live-throttled.png` are the pre-change references
+  - Lighthouse `/estadio` live BEFORE (baseline): perf 71, a11y 100, BP 100, SEO 100, FCP 1.0 s, **LCP 3.6 s**, TBT 850 ms, CLS 0, TTI 5.1 s
+  - Lighthouse `/estadio` preview AFTER (pre-merge, 2 runs): perf 89/89, FCP 1.2 s, LCP 1.2 s (= FCP), TBT 430-460 ms, CLS 0, a11y/BP/SEO 100 (local numbers understated by serve-dist's missing gzip — live is the gate)
+  - Lighthouse `/estadio` live AFTER (2 runs): perf 91/92, FCP 0.9-1.1 s, **LCP 0.9-1.1 s (= FCP)**, TBT 360-370 ms, CLS 0, TTI 4.6-4.8 s — every metric equal or better vs baseline
+  - Lighthouse `/club` live BEFORE → AFTER: perf 83 → 89, FCP 1.0 → 0.9 s, LCP 3.4 → 2.4 s (same LCP element "My Club & Manager"), TBT 370 → 360 ms, CLS 0.001, a11y/BP/SEO 100 — the shell change improved the other lazy routes too; no category regressed on any touched URL
+
+- **Reverted:** n
