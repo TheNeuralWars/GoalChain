@@ -10,6 +10,20 @@ import { MARKETING_BASE } from '../config/playNav';
 import { useTranslation } from '../i18n';
 import { AICoach } from './AICoach';
 
+// Route-level suspense fallback (exported for the safety-net boundary in
+// App.tsx). Rendered INSIDE the shell (see the <Outlet /> boundary below):
+// a lazy route chunk must only ever blank its own content area, never the
+// header/nav — the app-wide boundary used to show this instead of the whole
+// shell on direct entry (auto-improve 2026-12-23).
+export function RouteFallback() {
+  const { t } = useTranslation();
+  return (
+    <div role="status" style={{ color: '#64748b', padding: '2rem', textAlign: 'center' }}>
+      {t('route_loading')}
+    </div>
+  );
+}
+
 export function PlayLayout() {
   const { t } = useTranslation();
   const [ugcMode, setUgcMode] = useState(false);
@@ -125,7 +139,11 @@ export function PlayLayout() {
         </header>
 
         <main className="play-body">
-          <Outlet />
+          {/* Lazy route chunks suspend here: the shell (header, nav, bottom
+              tab) stays painted while only the route content falls back. */}
+          <React.Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </React.Suspense>
         </main>
       </div>
 

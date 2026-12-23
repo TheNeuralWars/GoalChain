@@ -7,15 +7,22 @@ import { UserProvider } from '../contexts/UserContext';
 import { WalletGateProvider, WalletGateBridge, WalletRequired } from '../wallet/gate';
 import { ROUTE_META, matchRouteMeta, normalizeRoutePath } from '../seo/routeSeo';
 
-import { PlayLayout } from './PlayLayout';
+import { PlayLayout, RouteFallback } from './PlayLayout';
 import { DashboardGrid } from './DashboardGrid';
 import { LandingPage } from './LandingPage';
 import { ClassicHub } from './ClassicHub';
+import { EstadioPortal } from './EstadioPortal';
 import { lazyRoute } from './routeChunk';
 // Heavy route portals are lazy: each lands in an on-demand chunk so the
 // first-paint JS stays small (booksData.ts lore + portal bundles stay out).
 // lazyRoute keeps the chunks prefetchable — see the wallet-gated pages below.
-const EstadioPortal = lazyRoute(() => import('./EstadioPortal').then(m => ({ default: m.EstadioPortal })));
+// EstadioPortal is the deliberate exception: its wrapper chunk is ~1.5 kB and
+// its own sub-panels are lazy, so bundling it into the main chunk costs almost
+// nothing while removing a critical-path round trip — on direct entry the
+// whole shell used to render the "Loading…" fallback until that tiny chunk
+// arrived, which made the portal <h1> the late LCP element on /estadio
+// (auto-improve 2026-12-23; its static imports — gate/i18n/tabMemory — are
+// already in the eager bundle, so no @solana code leaks into it).
 const DeFiPortal = lazyRoute(() => import('./DeFiPortal').then(m => ({ default: m.DeFiPortal })));
 const ClubPortal = lazyRoute(() => import('./ClubPortal').then(m => ({ default: m.ClubPortal })));
 const MarketingControlCenter = lazyRoute(() => import('./MarketingControlCenter').then(m => ({ default: m.MarketingControlCenter })));
@@ -86,14 +93,8 @@ const ReaderPage = () => {
   return <KindleReader initialBookId={bookId || 'the-neural-wars-book-1'} />;
 };
 
-function RouteFallback() {
-  const { t } = useTranslation();
-  return (
-    <div role="status" style={{ color: '#64748b', padding: '2rem', textAlign: 'center' }}>
-      {t('route_loading')}
-    </div>
-  );
-}
+// RouteFallback now lives in PlayLayout.tsx (shared with the route-content
+// boundary that keeps the shell painted while lazy chunks load).
 
 // Catch-all: any URL that matches no route renders this instead of a blank
 // page. Client-side navigations (and direct loads of the whitelisted SPA
