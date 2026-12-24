@@ -298,7 +298,6 @@
   "colab_dev_sub": "Strategic information and equity management.",
   "colab_exit_app": "🏠 Go to App",
   "colab_exit_mkt": "🚪 Exit Portal",
-
   "nav_main": "Main navigation",
   "nav_app_title": "GoalChain Play",
   "nav_full_site": "Full site",
@@ -329,11 +328,9 @@
   "nav_res_legal": "Legal",
   "route_goalworld": "GoalWorld Lore",
   "nav_goalworld": "GoalWorld Lore",
-
   "toast_goal": "GOAL",
   "toast_save": "Saved!",
   "toast_pack": "New card",
-
   "fix_view_list": "List View",
   "fix_view_bracket": "Knockout Bracket",
   "fix_legend_live": "Live",
@@ -349,16 +346,13 @@
   "fix_tbd": "TBD",
   "fix_ft": "Full-time",
   "fix_live": "LIVE",
-
   "marketplace_buy_cash": "BUY WITH CASH",
   "marketplace_buy_sol": "BUY WITH SOL",
   "marketplace_analyze": "ANALYZE",
   "marketplace_treasury_offline": "Treasury unavailable",
-
   "card_no_traits": "No special traits",
   "card_narrative_fallback": "Drafted in GoalChain's digital draft. Rumor has it they prefer training in Web3 simulators over touching real grass.",
   "card_lore_label": "LORE &amp; GOSSIPS",
-
   "dashboard_hub_title": "Command Center",
   "dashboard_hub_subtitle": "Navigate GoalChain's full protocol.",
   "dashboard_hub_open": "Open",
@@ -392,7 +386,6 @@
   "marketplace_view_all": "View All Cards",
   "purchase_success": "Success! You acquired:",
   "purchase_confirmed": "Purchase confirmed!",
-
   "card_field_real_name": "Real Name",
   "card_field_parody_club": "Parody Club",
   "card_field_dorsal_position": "Number & Position",
@@ -401,35 +394,29 @@
   "card_field_salary": "Token / Match",
   "card_field_est_yield": "Est. Yield",
   "card_in_roster": "In Roster",
-
   "agents_title": "Tokenized Agents Dashboard",
   "agents_subtitle": "The 10 autonomous agents operating the GoalWorld protocol. Each agent has a representative token with real-time performance metrics.",
-
   "vault_sentinel_name": "Sentinel Vault",
   "vault_arb_name": "Arbitrageur Vault",
   "vault_orch_name": "Orchestrator Vault",
   "vault_sentinel_desc": "Delta-neutral automated hedging on Drift and strict collateral preservation.",
   "vault_arb_desc": "Spread hunting between concentrated Jupiter pools and CLMM liquidity provision.",
   "vault_orch_desc": "Leveraged high-yield speculation based on sports oracle trends.",
-
   "vault_log_sentinel_1": "Verifying deposited collateral stability on Drift.",
   "vault_log_sentinel_2": "Rebalancing hedge positions in Argentina derivatives pair.",
   "vault_log_sentinel_3": "Safe liquidation margin at 145%. Position stable.",
   "vault_log_sentinel_4": "Harvesting passive yield from Solana stability fund.",
   "vault_log_sentinel_5": "Aligning collateral with Chainlink oracle. Deviation 0.02%.",
-
   "vault_log_arb_1": "Scanning spread differentials in Orca and Raydium concentrated pools.",
   "vault_log_arb_2": "Providing CLMM liquidity in narrow range on national team pairs.",
   "vault_log_arb_3": "Arbitrage executed successfully through Jup.ag router.",
   "vault_log_arb_4": "Capturing transaction fees from high live-match volume.",
   "vault_log_arb_5": "Rebalancing pools after market resolution by GoalChain oracle.",
-
   "vault_log_orch_1": "Analyzing match oracle. Uptrend detected for Spain.",
   "vault_log_orch_2": "Leveraged x5 Long position opened on ESP-PERP pair in Drift.",
   "vault_log_orch_3": "Adjusting circuit-breaker for extreme score volatility.",
   "vault_log_orch_4": "Market resolved! Liquidating predictive contracts with +18.4% gain.",
   "vault_log_orch_5": "Calculating implied probability from on-chain betting volume.",
-
   "swarm_vaults_system_initializing": "System initializing swarm protocols...",
   "swarm_vaults_connection_established": "Connection to vault nodes established.",
   "swarm_vaults_ready_for_allocation": "Ready for allocation. Awaiting deposit.",
@@ -446,14 +433,11 @@
   "swarm_vaults_delegate": "Delegate",
   "swarm_vaults_withdraw": "Withdraw",
   "swarm_vaults_operation_log": "Operation Log",
-
-  "nft_filter_all": "All",
   "nft_filter_mythic": "Mythic",
   "nft_filter_legendary": "Legendary",
   "nft_filter_epic": "Epic",
   "nft_filter_rare": "Rare",
   "nft_filter_common": "Common",
-
   "dashboard_welcome": "Welcome back, {avatar} {username}",
   "dashboard_welcome_default": "Welcome to GoalChain",
   "dashboard_description": "Manage your Genesis Squad, control your Yield, and dominate the World Cup 2026.",
@@ -471,7 +455,6 @@
   "dashboard_defi_description": "Vibe Swap and vault yield strategies.",
   "dashboard_staking": "Staking",
   "dashboard_staking_description": "Stake, burn and earn yield.",
-
   "ai_coach_title": "AI Coach",
   "ai_coach_welcome": "Hello! I'm your AI Coach. How can I help your squad today?",
   "ai_coach_initialized": "AI Coach initialized and ready.",
@@ -508,7 +491,6 @@
   "ai_coach_auto_manager_on": "Auto-Manager ON",
   "ai_coach_start_auto_manager": "Start Auto-Manager",
   "ai_coach_system_prompt": "You are an elite football manager AI advisor. Provide tactical formation advice, squad optimization, and betting signals based on the World Cup 2026 context.",
-
   "ai_commentator_title": "AI Commentator",
   "ai_commentator_subtitle": "Live match commentary powered by Grok.",
   "ai_commentator_downloading": "Downloading match data...",
@@ -535,7 +517,6 @@
   "ai_commentator_noah_ai_response": "Grok says: {text}",
   "ai_commentator_noah_ai_simulated_response": "Grok (simulated) says: {text}",
   "ai_commentator_noah_ai_error": "Grok commentary error.",
-
   "classic_hub_title": "Classic Mode",
   "classic_hub_description": "The original GoalChain experience. Manage your team and play.",
   "classic_hub_migration_badge": "MIGRATING — Features being ported to React",
@@ -553,7 +534,6 @@
   "classic_hub_modules_coleccion_desc": "View your Genesis Squad NFTs.",
   "classic_hub_modules_crear_usuario_label": "Create Profile",
   "classic_hub_modules_crear_usuario_desc": "Set up your manager profile.",
-
   "club_portal_title": "My Club",
   "club_portal_subtitle": "Your roster and manager dashboard.",
   "club_portal_badge": "GENESIS MANAGER",
@@ -570,7 +550,6 @@
   "club_portal_tabs_profile_desc": "Your manager profile and stats.",
   "club_portal_tabs_arena_label": "Arena",
   "club_portal_tabs_arena_desc": "Mini-games and challenges.",
-
   "create_user_title": "Create Your Profile",
   "create_user_subtitle": "Join the Genesis Manager community.",
   "create_user_back": "Back",
@@ -611,7 +590,6 @@
   "create_user_role_manager_desc": "Manage teams and make strategic bets.",
   "create_user_role_scout_desc": "Discover talent and collect rare players.",
   "create_user_role_trader_desc": "Trade on the sports derivatives market.",
-
   "estadio_portal_title": "Stadium Portal",
   "estadio_portal_subtitle": "Fixtures, live commentary and real-time betting.",
   "estadio_portal_badge": "WORLD CUP 2026",
@@ -717,5 +695,43 @@
   "profile_act_4": "BRA vs ESP — Short x3",
   "profile_act_5": "MIA vs NYC — Long x10",
   "profile_act_6": "Messi Satoshi Mythic — Minted",
-  "profile_act_7": "LP vs SP — Long x1"
+  "profile_act_7": "LP vs SP — Long x1",
+  "reader_back_portal_title": "Back to GoalWorld Portal",
+  "reader_chapters": "📑 Chapters",
+  "reader_select_book": "Select book",
+  "reader_audiobook_title": "Listen to the audiobook / Solfeggio 432 Hz",
+  "reader_audiobook": "Audiobook",
+  "reader_narrating": "Narrating...",
+  "reader_lang_toggle_title": "Switch reading language (Español / English)",
+  "reader_settings_title": "Typography, size & themes",
+  "reader_zen_title": "Zen reading mode",
+  "reader_zen_exit": "⤦ Exit",
+  "reader_start_narration": "▶ Start narration",
+  "reader_synth_voice": "⏳ Synthesizing voice...",
+  "reader_pause": "⏸ Pause",
+  "reader_resume": "▶ Resume",
+  "reader_stop": "⏹ Stop",
+  "reader_stop_title": "Stop narration completely",
+  "reader_engine_ai_title": "Realistic HD neural voices (ElevenLabs / AWS Cloud)",
+  "reader_engine_ai": "✨ HD AI voices",
+  "reader_engine_browser_title": "Native browser voice (offline)",
+  "reader_engine_browser": "💻 Browser",
+  "reader_voice_label": "Voice:",
+  "reader_speed_label": "Speed:",
+  "reader_solfeggio_title": "Toggle the Solfeggio 432 Hz harmonic background (Theta waves)",
+  "reader_solfeggio_active": "432 Hz drone active",
+  "reader_theme_heading": "🎨 Visual theme",
+  "reader_theme_dark": "Dark",
+  "reader_theme_sepia": "Sepia",
+  "reader_theme_light": "Light",
+  "reader_theme_cosmic": "Cosmic",
+  "reader_typography_heading": "🖋️ Typography",
+  "reader_font_size_label": "Font size",
+  "reader_toc_title": "Table of Contents",
+  "reader_words": "{n} words",
+  "reader_reading_time": "{time} read • {n} words",
+  "reader_loading_chapter": "Loading chapter…",
+  "reader_prev_chapter": "◀ Previous chapter",
+  "reader_next_chapter": "Next chapter ▶",
+  "reader_book_end": "🎉 End of this book!"
 }

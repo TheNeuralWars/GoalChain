@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { THE_NEURAL_WARS_BOOKS, BookData, ChapterData, LoadedChapter } from './booksData';
 import { loadChapterContent, prefetchChapterContent } from './booksContent';
 import { prefetchOnIdle } from './routeChunk';
+import { useTranslation } from '../i18n/index';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
@@ -60,11 +61,18 @@ export function KindleReader({
   initialChapterIndex = 0,
   onBackToPortal,
 }: KindleReaderProps) {
+  // Reader chrome strings live in the app i18n dictionaries (reader_* keys) and
+  // follow the app language; the reading language (book content + TTS voice) is
+  // separate and starts on the app language too (auto-improve 2026-12-24).
+  const { t, language } = useTranslation();
   // Book and Chapter State
   const [selectedBook, setSelectedBook] = useState<BookData>(
     THE_NEURAL_WARS_BOOKS.find((b) => b.id === initialBookId) || THE_NEURAL_WARS_BOOKS[0]
   );
-  const [currentLang, setCurrentLang] = useState<'es' | 'en'>('es');
+  const [currentLang, setCurrentLang] = useState<'es' | 'en'>(language);
+  // Once the reader's own ES/EN toggle is used, it owns the reading language;
+  // until then the app language switcher drives it.
+  const contentLangLocked = useRef(false);
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(initialChapterIndex);
   const [isTocOpen, setIsTocOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -102,6 +110,12 @@ export function KindleReader({
   // Scroll and reading progress
   const contentRef = useRef<HTMLDivElement>(null);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
+
+  // Follow the app language switcher for the reading language until the
+  // reader's own ES/EN toggle has been used (see contentLangLocked).
+  useEffect(() => {
+    if (!contentLangLocked.current) setCurrentLang(language);
+  }, [language]);
 
   const chapters = selectedBook.chapters[currentLang] || selectedBook.chapters.es;
   const currentChapterMeta: ChapterData = chapters[currentChapterIndex] || chapters[0];
@@ -732,7 +746,7 @@ export function KindleReader({
                 gap: '6px',
                 transition: 'all 0.2s',
               }}
-              title="Volver a GoalWorld Portal"
+              title={t('reader_back_portal_title')}
             >
               ◀ Portal
             </button>
@@ -755,7 +769,7 @@ export function KindleReader({
               transition: 'all 0.2s',
             }}
           >
-            <span>📑 Capítulos</span>
+            <span>{t('reader_chapters')}</span>
             <span style={{ fontSize: '0.75rem', opacity: 0.75 }}>
               ({currentChapterIndex + 1}/{chapters.length})
             </span>
@@ -764,7 +778,7 @@ export function KindleReader({
           {/* Book Dropdown */}
           <select
             value={selectedBook.id}
-            aria-label="Seleccionar libro"
+            aria-label={t('reader_select_book')}
             onChange={(e) => {
               const b = THE_NEURAL_WARS_BOOKS.find((x) => x.id === e.target.value);
               if (b) {
@@ -814,15 +828,16 @@ export function KindleReader({
               boxShadow: isAudioOpen || speechState === 'playing' ? `0 0 15px ${activeTheme.accentGlow}` : 'none',
               transition: 'all 0.2s',
             }}
-            title="Escuchar Audiolibro / Solfeggio 432 Hz"
+            title={t('reader_audiobook_title')}
           >
             <span>🎧</span>
-            <span>{speechState === 'playing' ? 'Narrando...' : 'Audiolibro'}</span>
+            <span>{speechState === 'playing' ? t('reader_narrating') : t('reader_audiobook')}</span>
           </button>
 
           {/* Language Switcher */}
           <button
             onClick={() => {
+              contentLangLocked.current = true;
               setCurrentLang((prev) => (prev === 'es' ? 'en' : 'es'));
               stopAudiobook();
             }}
@@ -837,7 +852,7 @@ export function KindleReader({
               fontWeight: 800,
               transition: 'all 0.2s',
             }}
-            title="Alternar Idioma (Español / English)"
+            title={t('reader_lang_toggle_title')}
           >
             {currentLang === 'es' ? '🇪🇸 ES' : '🇺🇸 EN'}
           </button>
@@ -856,7 +871,7 @@ export function KindleReader({
               fontWeight: 800,
               transition: 'all 0.2s',
             }}
-            title="Tipografía, Tamaño y Temas"
+            title={t('reader_settings_title')}
           >
             Aa
           </button>
@@ -875,9 +890,9 @@ export function KindleReader({
               fontWeight: 600,
               transition: 'all 0.2s',
             }}
-            title="Modo Lectura Zen"
+            title={t('reader_zen_title')}
           >
-            {isFullscreen ? '⤦ Salir' : '⤢ Zen'}
+            {isFullscreen ? t('reader_zen_exit') : '⤢ Zen'}
           </button>
         </div>
       </header>
@@ -921,7 +936,7 @@ export function KindleReader({
                   transition: 'all 0.2s',
                 }}
               >
-                {isTtsLoading ? '⏳ Sintetizando Voz...' : '▶ Iniciar Narración'}
+                {isTtsLoading ? t('reader_synth_voice') : t('reader_start_narration')}
               </button>
             )}
 
@@ -942,7 +957,7 @@ export function KindleReader({
                   gap: '6px',
                 }}
               >
-                ⏸ Pausar
+                {t('reader_pause')}
               </button>
             )}
 
@@ -963,7 +978,7 @@ export function KindleReader({
                   gap: '6px',
                 }}
               >
-                ▶ Reanudar
+                {t('reader_resume')}
               </button>
             )}
 
@@ -985,9 +1000,9 @@ export function KindleReader({
                   gap: '4px',
                   transition: 'all 0.2s',
                 }}
-                title="Detener Narración por Completo"
+                title={t('reader_stop_title')}
               >
-                ⏹ Detener
+                {t('reader_stop')}
               </button>
             )}
 
@@ -1016,9 +1031,9 @@ export function KindleReader({
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
-                title="Voces Neuronales HD Realistas (ElevenLabs / AWS Cloud)"
+                title={t('reader_engine_ai_title')}
               >
-                ✨ Voces IA HD
+                {t('reader_engine_ai')}
               </button>
               <button
                 onClick={() => {
@@ -1034,16 +1049,16 @@ export function KindleReader({
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}
-                title="Voz Nativa de Navegador (Offline)"
+                title={t('reader_engine_browser_title')}
               >
-                💻 Navegador
+                {t('reader_engine_browser')}
               </button>
             </div>
 
             {/* Voice Dropdown for Browser Engine */}
             {ttsEngine === 'browser' && availableVoices.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span id="kr-voice-label" style={{ fontSize: '0.75rem', color: activeTheme.muted }}>Voz:</span>
+                <span id="kr-voice-label" style={{ fontSize: '0.75rem', color: activeTheme.muted }}>{t('reader_voice_label')}</span>
                 <select
                   value={selectedVoiceURI}
                   aria-labelledby="kr-voice-label"
@@ -1077,7 +1092,7 @@ export function KindleReader({
 
             {/* Speed Multiplier */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span style={{ fontSize: '0.75rem', color: activeTheme.muted }}>Velocidad:</span>
+              <span style={{ fontSize: '0.75rem', color: activeTheme.muted }}>{t('reader_speed_label')}</span>
               {[0.8, 1.0, 1.2, 1.5].map((rate) => (
                 <button
                   key={rate}
@@ -1120,10 +1135,10 @@ export function KindleReader({
                 gap: '6px',
                 boxShadow: isSolfeggioActive ? '0 0 12px rgba(56, 189, 248, 0.3)' : 'none',
               }}
-              title="Activar Fondo Armónico Solfeggio 432 Hz (Ondas Theta)"
+              title={t('reader_solfeggio_title')}
             >
               <span>🌊</span>
-              <span>{isSolfeggioActive ? '432 Hz Drone Activo' : 'Solfeggio 432 Hz'}</span>
+              <span>{isSolfeggioActive ? t('reader_solfeggio_active') : 'Solfeggio 432 Hz'}</span>
             </button>
           </div>
         </div>
@@ -1152,30 +1167,30 @@ export function KindleReader({
           {/* Themes */}
           <div>
             <div style={{ fontSize: '0.75rem', color: activeTheme.muted, marginBottom: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              🎨 TEMA VISUAL
+              {t('reader_theme_heading')}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
               {[
-                { id: 'dark', label: 'Dark', bg: '#0a0a10', border: '#a855f7' },
-                { id: 'sepia', label: 'Sepia', bg: '#fbf0d9', border: '#965b25' },
-                { id: 'light', label: 'Claro', bg: '#ffffff', border: '#6366f1' },
-                { id: 'cosmic', label: 'Cósmico', bg: '#090a14', border: '#38bdf8' },
-              ].map((t) => (
+                { id: 'dark', labelKey: 'reader_theme_dark', bg: '#0a0a10', border: '#a855f7' },
+                { id: 'sepia', labelKey: 'reader_theme_sepia', bg: '#fbf0d9', border: '#965b25' },
+                { id: 'light', labelKey: 'reader_theme_light', bg: '#ffffff', border: '#6366f1' },
+                { id: 'cosmic', labelKey: 'reader_theme_cosmic', bg: '#090a14', border: '#38bdf8' },
+              ].map((opt) => (
                 <button
-                  key={t.id}
-                  onClick={() => handleThemeChange(t.id as ReaderTheme)}
+                  key={opt.id}
+                  onClick={() => handleThemeChange(opt.id as ReaderTheme)}
                   style={{
-                    background: t.bg,
-                    border: theme === t.id ? `2px solid ${t.border}` : '1px solid rgba(255,255,255,0.1)',
+                    background: opt.bg,
+                    border: theme === opt.id ? `2px solid ${opt.border}` : '1px solid rgba(255,255,255,0.1)',
                     borderRadius: '8px',
                     padding: '10px 4px',
-                    color: t.id === 'sepia' || t.id === 'light' ? '#000' : '#fff',
+                    color: opt.id === 'sepia' || opt.id === 'light' ? '#000' : '#fff',
                     fontSize: '0.72rem',
                     cursor: 'pointer',
                     fontWeight: 800,
                   }}
                 >
-                  {t.label}
+                  {t(opt.labelKey)}
                 </button>
               ))}
             </div>
@@ -1184,7 +1199,7 @@ export function KindleReader({
           {/* Typography */}
           <div>
             <div style={{ fontSize: '0.75rem', color: activeTheme.muted, marginBottom: '8px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              🖋️ TIPOGRAFÍA
+              {t('reader_typography_heading')}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
               {[
@@ -1216,7 +1231,7 @@ export function KindleReader({
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '0.75rem', color: activeTheme.muted, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                TAMAÑO DE FUENTE
+                {t('reader_font_size_label')}
               </span>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 <button
@@ -1276,7 +1291,7 @@ export function KindleReader({
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
             <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: activeTheme.accent }}>
-              Tabla de Contenidos
+              {t('reader_toc_title')}
             </h3>
             <button
               onClick={() => setIsTocOpen(false)}
@@ -1304,7 +1319,7 @@ export function KindleReader({
                   {ch.title}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: activeTheme.muted, marginTop: '3px' }}>
-                  {ch.readTime} • {ch.wordCount} palabras
+                  {ch.readTime} • {t('reader_words', { n: ch.wordCount })}
                 </div>
               </div>
             ))}
@@ -1338,7 +1353,7 @@ export function KindleReader({
               {selectedBook.title[currentLang] || selectedBook.title.es}
             </div>
             <div>
-              {currentChapter.readTime} de lectura • {currentChapter.wordCount} palabras
+              {t('reader_reading_time', { time: currentChapter.readTime, n: currentChapter.wordCount })}
             </div>
           </div>
 
@@ -1348,7 +1363,7 @@ export function KindleReader({
               role="status"
               style={{ color: activeTheme.muted, textAlign: 'center', padding: '2rem 0' }}
             >
-              Loading chapter…
+              {t('reader_loading_chapter')}
             </p>
           ) : (
             // Body + end navigation paint together once the chapter's content
@@ -1384,7 +1399,7 @@ export function KindleReader({
                   transition: 'all 0.2s',
                 }}
               >
-                ◀ Capítulo Anterior
+                {t('reader_prev_chapter')}
               </button>
             ) : <div />}
 
@@ -1404,11 +1419,11 @@ export function KindleReader({
                   transition: 'all 0.2s',
                 }}
               >
-                Siguiente Capítulo ▶
+                {t('reader_next_chapter')}
               </button>
             ) : (
               <div style={{ color: activeTheme.accent, fontWeight: 800, fontSize: '0.95rem' }}>
-                🎉 ¡Fin de este Libro!
+                {t('reader_book_end')}
               </div>
             )}
           </div>

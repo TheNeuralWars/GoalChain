@@ -298,7 +298,6 @@
   "colab_dev_sub": "Información estratégica y gestión de equity.",
   "colab_exit_app": "🏠 Ir al Inicio",
   "colab_exit_mkt": "🚪 Salir",
-
   "nav_main": "Navegación principal",
   "nav_app_title": "GoalChain Play",
   "nav_full_site": "Sitio completo",
@@ -329,11 +328,9 @@
   "nav_res_legal": "Legal",
   "route_goalworld": "GoalWorld Fantasía",
   "nav_goalworld": "GoalWorld Fantasía",
-
   "toast_goal": "GOL",
   "toast_save": "¡Atajada!",
   "toast_pack": "Nueva carta",
-
   "fix_view_list": "Vista Lista",
   "fix_view_bracket": "Cuadro de Desarrollo",
   "fix_legend_live": "En Vivo",
@@ -349,16 +346,13 @@
   "fix_tbd": "POR DEFINIR",
   "fix_ft": "Tiempo Completo",
   "fix_live": "EN VIVO",
-
   "marketplace_buy_cash": "COMPRAR EN CASH",
   "marketplace_buy_sol": "COMPRAR CON SOL",
   "marketplace_analyze": "ANALIZAR",
   "marketplace_treasury_offline": "Tesorería no disponible",
-
   "card_no_traits": "Sin rasgos especiales",
   "card_narrative_fallback": "Fichado en el draft digital de GoalChain. Se rumorea que prefiere entrenar en simuladores Web3 que pisar el césped real.",
   "card_lore_label": "LORE &amp; CHISMES",
-
   "dashboard_hub_title": "Puerto de Mando",
   "dashboard_hub_subtitle": "Navegá el protocolo completo de GoalChain.",
   "dashboard_hub_open": "Abrir",
@@ -392,7 +386,6 @@
   "marketplace_view_all": "Ver Todas las Cartas",
   "purchase_success": "¡Éxito! Has adquirido:",
   "purchase_confirmed": "¡Compra confirmada!",
-
   "card_field_real_name": "Nombre Real",
   "card_field_parody_club": "Club Parodia",
   "card_field_dorsal_position": "Dorsal & Posición",
@@ -401,35 +394,29 @@
   "card_field_salary": "Ficha / Partido",
   "card_field_est_yield": "Rendimiento Est.",
   "card_in_roster": "En Roster",
-
   "agents_title": "Dashboard de Agentes Tokenizados",
   "agents_subtitle": "Los 10 agentes autónomos que operan el protocolo GoalWorld. Cada agente tiene un token representativo con métricas de rendimiento en tiempo real.",
-
   "vault_sentinel_name": "Bóveda Sentinel",
   "vault_arb_name": "Bóveda Arbitrageur",
   "vault_orch_name": "Bóveda Orchestrator",
   "vault_sentinel_desc": "Cobertura delta-neutra automatizada en Drift y preservación estricta de colateral.",
   "vault_arb_desc": "Búsqueda de spreads entre pools concentrados de Jupiter y provisión de liquidez CLMM.",
   "vault_orch_desc": "Especulación apalancada y de alto rendimiento basada en tendencias de oráculos deportivos.",
-
   "vault_log_sentinel_1": "Verificando estabilidad del colateral depositado en Drift.",
   "vault_log_sentinel_2": "Rebalanceando posiciones de cobertura en el par de derivados de Argentina.",
   "vault_log_sentinel_3": "Margen de liquidación seguro al 145%. Operación estable.",
   "vault_log_sentinel_4": "Cosechando yield pasivo del fondo de estabilidad de Solana.",
   "vault_log_sentinel_5": "Alineando colateral con oráculo de Chainlink. Desviación 0.02%.",
-
   "vault_log_arb_1": "Escaneando diferenciales de spread en pools concentrados de Orca y Raydium.",
   "vault_log_arb_2": "Proveyendo liquidez CLMM en rango estrecho en los pares de selecciones.",
   "vault_log_arb_3": "Arbitraje ejecutado exitosamente a través del ruteador de Jup.ag.",
   "vault_log_arb_4": "Captando tarifas de transacción del alto volumen del partido en vivo.",
   "vault_log_arb_5": "Balanceando pools tras resolución de mercado por el oráculo GoalChain.",
-
   "vault_log_orch_1": "Analizando oráculo de partidos. Tendencia alcista detectada para España.",
   "vault_log_orch_2": "Posición Long apalancada x5 abierta en par ESP-PERP en Drift.",
   "vault_log_orch_3": "Ajustando circuit-breaker por volatilidad extrema en el marcador.",
   "vault_log_orch_4": "¡Mercado resuelto! Liquidando contratos predictivos con +18.4% de ganancia.",
   "vault_log_orch_5": "Calculando probabilidad implícita según volumen de apuestas on-chain.",
-
   "swarm_vaults_system_initializing": "Inicializando protocolos swarm...",
   "swarm_vaults_connection_established": "Conexión con nodos de bóveda establecida.",
   "swarm_vaults_ready_for_allocation": "Listo para asignación. Esperando depósito.",
@@ -446,14 +433,11 @@
   "swarm_vaults_delegate": "Delegar",
   "swarm_vaults_withdraw": "Retirar",
   "swarm_vaults_operation_log": "Log de Operaciones",
-
-  "nft_filter_all": "Todos",
   "nft_filter_mythic": "Mítico",
   "nft_filter_legendary": "Legendario",
   "nft_filter_epic": "Épico",
   "nft_filter_rare": "Raro",
   "nft_filter_common": "Común",
-
   "dashboard_welcome": "Bienvenido de nuevo, {avatar} {username}",
   "dashboard_welcome_default": "Bienvenido a GoalChain",
   "dashboard_description": "Gestiona tu Genesis Squad, controla tu Yield y domina el Mundial 2026.",
@@ -471,7 +455,6 @@
   "dashboard_defi_description": "Vibe Swap y estrategias de rendimiento en vaults.",
   "dashboard_staking": "Staking",
   "dashboard_staking_description": "Staking, burns y ganancias de rendimiento.",
-
   "ai_coach_title": "Entrenador IA",
   "ai_coach_welcome": "¡Hola! Soy tu Entrenador IA. ¿Cómo puedo ayudar a tu equipo hoy?",
   "ai_coach_initialized": "Entrenador IA inicializado y listo.",
@@ -508,7 +491,6 @@
   "ai_coach_auto_manager_on": "Auto-Manager Activado",
   "ai_coach_start_auto_manager": "Iniciar Auto-Manager",
   "ai_coach_system_prompt": "Eres un asesor de fútbol de élite con IA. Brinda consejos de formación táctica, optimización de equipos y señales de apuestas basadas en el contexto del Mundial 2026.",
-
   "ai_commentator_title": "Comentario IA",
   "ai_commentator_subtitle": "Cobertura en vivo de partidos impulsada por Grok.",
   "ai_commentator_downloading": "Descargando datos del partido...",
@@ -535,7 +517,6 @@
   "ai_commentator_noah_ai_response": "Grok dice: {text}",
   "ai_commentator_noah_ai_simulated_response": "Grok (simulado) dice: {text}",
   "ai_commentator_noah_ai_error": "Error de comentario de Grok.",
-
   "classic_hub_title": "Modo Clásico",
   "classic_hub_description": "La experiencia original de GoalChain. Gestiona tu equipo y juega.",
   "classic_hub_migration_badge": "MIGRANDO — Funciones siendo portadas a React",
@@ -553,7 +534,6 @@
   "classic_hub_modules_coleccion_desc": "Ver tus NFTs de Genesis Squad.",
   "classic_hub_modules_crear_usuario_label": "Crear Perfil",
   "classic_hub_modules_crear_usuario_desc": "Configura tu perfil de manager.",
-
   "club_portal_title": "Mi Club",
   "club_portal_subtitle": "Tu plantel y dashboard de manager.",
   "club_portal_badge": "MANAGER GENESIS",
@@ -570,7 +550,6 @@
   "club_portal_tabs_profile_desc": "Tu perfil de manager y estadísticas.",
   "club_portal_tabs_arena_label": "Arena",
   "club_portal_tabs_arena_desc": "Mini-juegos y desafíos.",
-
   "create_user_title": "Crea Tu Perfil",
   "create_user_subtitle": "Únete a la comunidad de Genesis Managers.",
   "create_user_back": "Atrás",
@@ -611,7 +590,6 @@
   "create_user_role_manager_desc": "Gestiona equipos y hace apuestas estratégicas",
   "create_user_role_scout_desc": "Descubre talento y acumula jugadores raros",
   "create_user_role_trader_desc": "Opera en el mercado de derivados deportivos",
-
   "estadio_portal_title": "Portal Estadio",
   "estadio_portal_subtitle": "Fixtures, comentarios en vivo y apuestas en tiempo real.",
   "estadio_portal_badge": "MUNDIAL 2026",
@@ -717,5 +695,43 @@
   "profile_act_4": "BRA vs ESP — Short x3",
   "profile_act_5": "MIA vs NYC — Long x10",
   "profile_act_6": "Messi Satoshi Mythic — Minted",
-  "profile_act_7": "LP vs SP — Long x1"
+  "profile_act_7": "LP vs SP — Long x1",
+  "reader_back_portal_title": "Volver a GoalWorld Portal",
+  "reader_chapters": "📑 Capítulos",
+  "reader_select_book": "Seleccionar libro",
+  "reader_audiobook_title": "Escuchar Audiolibro / Solfeggio 432 Hz",
+  "reader_audiobook": "Audiolibro",
+  "reader_narrating": "Narrando...",
+  "reader_lang_toggle_title": "Cambiar idioma de lectura (Español / English)",
+  "reader_settings_title": "Tipografía, Tamaño y Temas",
+  "reader_zen_title": "Modo Lectura Zen",
+  "reader_zen_exit": "⤦ Salir",
+  "reader_start_narration": "▶ Iniciar Narración",
+  "reader_synth_voice": "⏳ Sintetizando Voz...",
+  "reader_pause": "⏸ Pausar",
+  "reader_resume": "▶ Reanudar",
+  "reader_stop": "⏹ Detener",
+  "reader_stop_title": "Detener Narración por Completo",
+  "reader_engine_ai_title": "Voces Neuronales HD Realistas (ElevenLabs / AWS Cloud)",
+  "reader_engine_ai": "✨ Voces IA HD",
+  "reader_engine_browser_title": "Voz Nativa de Navegador (Offline)",
+  "reader_engine_browser": "💻 Navegador",
+  "reader_voice_label": "Voz:",
+  "reader_speed_label": "Velocidad:",
+  "reader_solfeggio_title": "Activar Fondo Armónico Solfeggio 432 Hz (Ondas Theta)",
+  "reader_solfeggio_active": "432 Hz Drone Activo",
+  "reader_theme_heading": "🎨 Tema visual",
+  "reader_theme_dark": "Oscuro",
+  "reader_theme_sepia": "Sepia",
+  "reader_theme_light": "Claro",
+  "reader_theme_cosmic": "Cósmico",
+  "reader_typography_heading": "🖋️ Tipografía",
+  "reader_font_size_label": "Tamaño de fuente",
+  "reader_toc_title": "Tabla de Contenidos",
+  "reader_words": "{n} palabras",
+  "reader_reading_time": "{time} de lectura • {n} palabras",
+  "reader_loading_chapter": "Cargando capítulo…",
+  "reader_prev_chapter": "◀ Capítulo Anterior",
+  "reader_next_chapter": "Siguiente Capítulo ▶",
+  "reader_book_end": "🎉 ¡Fin de este Libro!"
 }
