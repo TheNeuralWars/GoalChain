@@ -733,5 +733,8 @@
   "reader_loading_chapter": "Loading chapter…",
   "reader_prev_chapter": "◀ Previous chapter",
   "reader_next_chapter": "Next chapter ▶",
-  "reader_book_end": "🎉 End of this book!"
+  "reader_book_end": "🎉 End of this book!",
+  "reader_end_continue": "Continue with {title}",
+  "reader_end_restart": "Start over",
+  "reader_end_explore": "Explore GoalWorld Play"
 }

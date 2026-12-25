@@ -296,6 +296,9 @@ export type TranslationKeys = {
   reader_back_portal_title: string;
   reader_book_end: string;
   reader_chapters: string;
+  reader_end_continue: string;
+  reader_end_explore: string;
+  reader_end_restart: string;
   reader_engine_ai: string;
   reader_engine_ai_title: string;
   reader_engine_browser: string;
