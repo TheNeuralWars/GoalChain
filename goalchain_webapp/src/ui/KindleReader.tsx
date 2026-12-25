@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { THE_NEURAL_WARS_BOOKS, BookData, ChapterData, LoadedChapter } from './booksData';
 import { loadChapterContent, prefetchChapterContent } from './booksContent';
 import { prefetchOnIdle } from './routeChunk';
+import { Link } from 'react-router-dom';
 import { useTranslation } from '../i18n/index';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
@@ -119,6 +120,11 @@ export function KindleReader({
 
   const chapters = selectedBook.chapters[currentLang] || selectedBook.chapters.es;
   const currentChapterMeta: ChapterData = chapters[currentChapterIndex] || chapters[0];
+  // End-of-book continuation (auto-improve 2026-12-25): the last chapter used to
+  // dead-end at "End of this book!". The next volume in library order (if any)
+  // gets a one-tap CTA below the chapter navigation.
+  const bookIndex = THE_NEURAL_WARS_BOOKS.findIndex((b) => b.id === selectedBook.id);
+  const nextBook = bookIndex >= 0 ? THE_NEURAL_WARS_BOOKS[bookIndex + 1] : undefined;
   // Chapter TEXT lives in per-chapter lazy chunks (see ./booksContent) so the
   // reader bundle itself stays tiny and paints the shell immediately; the text
   // is merged in below once its chunk has loaded.
@@ -492,6 +498,19 @@ export function KindleReader({
   const goToChapter = (index: number) => {
     stopAudiobook();
     setCurrentChapterIndex(index);
+    setIsTocOpen(false);
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+  };
+
+  // End-of-book CTA: open the next volume at its first chapter — same semantics
+  // as the book dropdown (audio stopped, chapter reset) plus a scroll to top.
+  const continueToNextBook = () => {
+    if (!nextBook) return;
+    stopAudiobook();
+    setSelectedBook(nextBook);
+    setCurrentChapterIndex(0);
     setIsTocOpen(false);
     if (contentRef.current) {
       contentRef.current.scrollTop = 0;
@@ -1427,6 +1446,81 @@ export function KindleReader({
               </div>
             )}
           </div>
+
+          {/* End-of-book continuation (auto-improve 2026-12-25): the book end
+              used to be a dead end. Offer the next volume in library order, a
+              re-read, and — on the standalone /reader route — the game funnel.
+              The portal tab mount keeps its own back-to-portal button instead. */}
+          {currentChapterIndex === chapters.length - 1 && (
+            <div
+              style={{
+                marginTop: '1.5rem',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                justifyContent: 'center',
+              }}
+            >
+              {nextBook && (
+                <button
+                  onClick={continueToNextBook}
+                  style={{
+                    background: 'linear-gradient(135deg, #a855f7 0%, #38bdf8 100%)',
+                    border: 'none',
+                    color: '#fff',
+                    padding: '12px 22px',
+                    borderRadius: '10px',
+                    cursor: 'pointer',
+                    fontWeight: 800,
+                    fontSize: '0.88rem',
+                    boxShadow: '0 4px 15px rgba(168, 85, 247, 0.4)',
+                    transition: 'all 0.2s',
+                    maxWidth: '100%',
+                  }}
+                >
+                  {t('reader_end_continue', {
+                    title: nextBook.title[currentLang] || nextBook.title.es,
+                  })}
+                </button>
+              )}
+              <button
+                onClick={() => goToChapter(0)}
+                style={{
+                  background: 'rgba(255,255,255,0.06)',
+                  border: `1px solid ${activeTheme.border}`,
+                  color: activeTheme.text,
+                  padding: '12px 20px',
+                  borderRadius: '10px',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.88rem',
+                  transition: 'all 0.2s',
+                }}
+              >
+                {t('reader_end_restart')}
+              </button>
+              {!onBackToPortal && (
+                <Link
+                  to="/"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: `1px solid ${activeTheme.border}`,
+                    color: activeTheme.text,
+                    padding: '12px 20px',
+                    borderRadius: '10px',
+                    textDecoration: 'none',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    transition: 'all 0.2s',
+                  }}
+                >
+                  {t('reader_end_explore')}
+                </Link>
+              )}
+            </div>
+          )}
             </>
           )}
         </article>
