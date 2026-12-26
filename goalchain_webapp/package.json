@@ -12,6 +12,7 @@
     "check:presskit": "node scripts/check-presskit-assets.mjs",
     "check:route-meta": "node scripts/check-route-meta.mjs",
     "check:reader-i18n": "node scripts/check-reader-i18n.mjs",
+    "check:coleccion-perf": "node scripts/check-coleccion-perf.mjs",
     "smoke:devnet": "bash scripts/smoke-devnet.sh"
   },
   "dependencies": {

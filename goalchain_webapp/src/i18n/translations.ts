@@ -33,6 +33,7 @@ export type TranslationKeys = {
   coll_empty_hint: string;
   coll_sub: string;
   coll_title: string;
+  collection_load_more: string;
   cookies_btn: string;
   cookies_text: string;
   cta_share: string;
