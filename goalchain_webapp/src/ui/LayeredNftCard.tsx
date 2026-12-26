@@ -223,6 +223,8 @@ export const LayeredNftCard: React.FC<LayeredNftCardProps> = ({
               src={stadiumBgImg} 
               alt="Stadium Background" 
               className="bg-img" 
+              loading="lazy"
+              decoding="async"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
             <video 
@@ -251,6 +253,7 @@ export const LayeredNftCard: React.FC<LayeredNftCardProps> = ({
               src={imgPath} 
               alt={player.name} 
               loading="lazy" 
+              decoding="async"
               onError={(e) => {
                 (e.target as HTMLImageElement).style.display = 'none';
                 const baseEl = (e.target as HTMLImageElement).parentElement;
@@ -292,6 +295,8 @@ export const LayeredNftCard: React.FC<LayeredNftCardProps> = ({
               src={stadiumBgImg} 
               alt="Stadium Background Back" 
               className="bg-img" 
+              loading="lazy"
+              decoding="async"
               style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'brightness(0.35) contrast(1.1)' }}
             />
             <video 

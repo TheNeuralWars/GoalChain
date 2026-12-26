@@ -1,9 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayeredNftCard, PlayerRow } from './LayeredNftCard';
+import { useTranslation } from '../i18n/index';
 
+// Windowed rendering (auto-improve 2026-12-26): the gallery holds 528 layered
+// cards; rendering them all at once cost 23.6 MB and a 56 s main-thread block
+// on /coleccion. Only this many cards exist in the DOM at a time; more load as
+// the end of the grid scrolls near the viewport (or via the Load more button).
+export const GALLERY_PAGE_SIZE = 24;
 
 export const GenesisCollectionGallery: React.FC = () => {
+  const { t } = useTranslation();
   const [players, setPlayers] = useState<PlayerRow[]>([]);
+  const [visibleCount, setVisibleCount] = useState<number>(GALLERY_PAGE_SIZE);
   const [favorites, setFavorites] = useState<number[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('gch_favorites') || '[]');
@@ -45,6 +53,32 @@ export const GenesisCollectionGallery: React.FC = () => {
     }
     return list.sort((a, b) => a.id - b.id);
   }, [players, rarity, showOnlyFavs, favorites, q]);
+
+  // A filter/search change starts a fresh window over the new result set.
+  useEffect(() => {
+    setVisibleCount(GALLERY_PAGE_SIZE);
+  }, [rarity, showOnlyFavs, q, players]);
+
+  // Scroll sentinel: append the next window when the end of the grid is close.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || visibleCount >= filtered.length) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((c) => Math.min(c + GALLERY_PAGE_SIZE, filtered.length));
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visibleCount, filtered.length]);
+
+  const loadMore = () => {
+    setVisibleCount((c) => Math.min(c + GALLERY_PAGE_SIZE, filtered.length));
+  };
 
   return (
     <div style={{ width: '100%', maxWidth: 1400, margin: '0 auto', padding: '0 20px' }}>
@@ -119,7 +153,7 @@ export const GenesisCollectionGallery: React.FC = () => {
           padding: '20px 0'
         }}
       >
-        {filtered.map((p) => (
+        {filtered.slice(0, visibleCount).map((p) => (
           <LayeredNftCard 
             key={p.id} 
             player={p} 
@@ -128,6 +162,30 @@ export const GenesisCollectionGallery: React.FC = () => {
           />
         ))}
       </div>
+
+      {visibleCount < filtered.length && (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0 28px' }}>
+          <button
+            type="button"
+            onClick={loadMore}
+            style={{
+              padding: '12px 28px',
+              borderRadius: 10,
+              background: 'linear-gradient(135deg, #14f195, #9945ff)',
+              color: '#000',
+              border: 'none',
+              fontWeight: 800,
+              fontSize: '0.95rem',
+              cursor: 'pointer'
+            }}
+          >
+            {t('collection_load_more')}
+          </button>
+        </div>
+      )}
+
+      {/* Scroll sentinel — grows the window when the grid's end approaches. */}
+      <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
     </div>
   );
 };
