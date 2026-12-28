@@ -5,6 +5,11 @@ import { OpsStatusPanel } from './OpsStatusPanel';
 import { SimulationBadge } from '../components/SimulationBadge';
 import { useUser } from '../contexts/UserContext';
 import { useTranslation } from '../i18n/index';
+import {
+  GENESIS_PLAYERS_TOTAL,
+  SAGA_BOOKS_TOTAL,
+  SAGA_CHAPTERS_TOTAL,
+} from '../config/publicFacts';
 
 
 export function DashboardGrid() {
@@ -39,18 +44,20 @@ export function DashboardGrid() {
           )}
         </div>
         <div className="welcome-hero-stats">
-          <div className="hero-stat-box">
-            <span className="hero-stat-val">1240</span>
-            <span className="hero-stat-label">{t('dashboard_players')}</span>
-          </div>
-          <div className="hero-stat-box">
-            <span className="hero-stat-val">1240</span>
-            <span className="hero-stat-label">{t('dashboard_clubs')}</span>
-          </div>
-          <div className="hero-stat-box">
-            <span className="hero-stat-val">1240</span>
-            <span className="hero-stat-label">{t('dashboard_matches')}</span>
-          </div>
+          {/* Real, gate-verified product facts (npm run check:dashboard-facts)
+              linking into the two public funnels — never placeholder numbers. */}
+          <Link to="/coleccion" className="hero-stat-box">
+            <span className="hero-stat-val">{GENESIS_PLAYERS_TOTAL}</span>
+            <span className="hero-stat-label">{t('dashboard_stat_players')}</span>
+          </Link>
+          <Link to="/reader" className="hero-stat-box">
+            <span className="hero-stat-val">{SAGA_BOOKS_TOTAL}</span>
+            <span className="hero-stat-label">{t('dashboard_stat_books')}</span>
+          </Link>
+          <Link to="/reader" className="hero-stat-box">
+            <span className="hero-stat-val">{SAGA_CHAPTERS_TOTAL}</span>
+            <span className="hero-stat-label">{t('dashboard_stat_chapters')}</span>
+          </Link>
         </div>
       </div>
 

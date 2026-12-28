@@ -583,10 +583,19 @@ export type TranslationKeys = {
   dashboard_welcome_default: string;
   dashboard_description: string;
   dashboard_setup: string;
-  dashboard_players: string;
-  dashboard_clubs: string;
-  dashboard_matches: string;
+  dashboard_stat_players: string;
+  dashboard_stat_books: string;
+  dashboard_stat_chapters: string;
   dashboard_hide_console: string;
+  /* ---- EconomyConfigBanner ---- */
+  economy_banner_title: string;
+  economy_banner_version: string;
+  economy_banner_aligned: string;
+  economy_banner_drift: string;
+  economy_banner_error: string;
+  economy_banner_drift_fee_bps: string;
+  economy_banner_drift_starters: string;
+  economy_banner_drift_fee_split: string;
   dashboard_show_console: string;
   dashboard_club: string;
   dashboard_club_description: string;
