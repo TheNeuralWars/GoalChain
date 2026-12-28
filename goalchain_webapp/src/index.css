@@ -1757,6 +1757,23 @@ input:checked + .slider-red:before {
   align-items: center;
   min-width: 120px;
   backdrop-filter: blur(4px);
+  text-decoration: none;
+}
+
+/* Stat boxes are funnel links (/coleccion, /reader): give them a clear
+   hover/focus affordance without changing the resting look. */
+a.hero-stat-box {
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+a.hero-stat-box:hover {
+  border-color: rgba(20, 241, 149, 0.35);
+  background: rgba(20, 241, 149, 0.06);
+}
+
+a.hero-stat-box:focus-visible {
+  outline: 2px solid var(--primary-neon);
+  outline-offset: 2px;
 }
 
 .hero-stat-val {
@@ -2225,6 +2242,34 @@ input:checked + .slider-red:before {
   padding: 0.75rem 1rem;
   font-size: 0.88rem;
   color: #cbd5e1;
+  /* Reserved slot: the banner mounts async (economy config fetch). A stable
+     min-height — sized for the settled one/two-line states — means the welcome
+     hero below never shifts when the fetch resolves (the only layout-shift
+     source on /dashboard before this: CLS 0.117). The loading skeleton below
+     occupies exactly this slot from first paint. */
+  min-height: 3.25rem;
+  box-sizing: border-box;
+}
+
+.economy-banner--loading {
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.03) 30%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0.03) 70%
+  );
+  background-size: 220% 100%;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  animation: economyBannerShimmer 1.4s linear infinite;
+}
+
+@keyframes economyBannerShimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -130% 0;
+  }
 }
 
 .economy-banner--ok {
@@ -2242,6 +2287,11 @@ input:checked + .slider-red:before {
 
 /* Media Queries for Portals */
 @media (max-width: 900px) {
+  .economy-banner {
+    /* Narrow viewport: the status row wraps to two lines — reserve that. */
+    min-height: 4.75rem;
+  }
+
   .welcome-hero {
     flex-direction: column;
     align-items: flex-start;

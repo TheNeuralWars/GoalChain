@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { fetchEconomyConfig } from '../lib/economyClient';
+import { useTranslation } from '../i18n/index';
+import type { TranslationKeys } from '../i18n/translations';
 
 interface CanonicalConfig {
   config_version?: string;
@@ -18,11 +20,22 @@ interface OnchainConfig {
   [key: string]: unknown;
 }
 
+// A drift finding is kept as an i18n key + params (not a rendered string) so
+// the reason text follows the app language like the rest of the UI chrome.
+type DriftReason = {
+  key:
+    | 'economy_banner_drift_fee_bps'
+    | 'economy_banner_drift_starters'
+    | 'economy_banner_drift_fee_split';
+  params: Record<string, string | number>;
+};
+
 export function EconomyConfigBanner() {
+  const { t } = useTranslation();
   const [version, setVersion] = useState<string | null>(null);
   const [drift, setDrift] = useState<boolean | null>(null);
-  const [driftReasons, setDriftReasons] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [driftReasons, setDriftReasons] = useState<DriftReason[]>([]);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -33,51 +46,65 @@ export function EconomyConfigBanner() {
         setVersion(configVersion);
 
         const onchain = cfg.onchainConfig as OnchainConfig | undefined;
-        const reasons: string[] = [];
+        const reasons: DriftReason[] = [];
 
         if (canonical && onchain) {
           // 1. Validar max_fee_bps
           const maxFeeBps = Number(canonical.core_parameters?.max_fee_bps ?? 0);
           const feeBps = Number(onchain.feeBps ?? 0);
           if (maxFeeBps > 0 && feeBps > maxFeeBps) {
-            reasons.push(`fee_bps on-chain (${feeBps}) excede el límite máximo canónico (${maxFeeBps})`);
+            reasons.push({
+              key: 'economy_banner_drift_fee_bps',
+              params: { feeBps, maxFeeBps },
+            });
           }
 
           // 2. Validar maxStartersPerManager
           const maxStarters = Number(onchain.maxStartersPerManager ?? 0);
           if (maxStarters !== 11) {
-            reasons.push(`maxStartersPerManager on-chain (${maxStarters}) difiere del valor esperado de 11`);
+            reasons.push({
+              key: 'economy_banner_drift_starters',
+              params: { maxStarters },
+            });
           }
 
           // 3. Validar fee split sum
           const feeBurn = Number(onchain.feeBurnBps ?? 0);
           const feeJackpot = Number(onchain.feeJackpotBps ?? 0);
           if (feeBurn + feeJackpot > 10000) {
-            reasons.push('La suma de fee split (burn + jackpot) excede los 10000 BPS');
+            reasons.push({
+              key: 'economy_banner_drift_fee_split',
+              params: { feeBurn, feeJackpot },
+            });
           }
         }
 
         setDriftReasons(reasons);
         setDrift(reasons.length > 0);
-        setError(null);
+        setFailed(false);
       })
       .catch((e: Error) => {
         if (e.name !== 'AbortError') {
-          setError('No se pudo cargar la economía canónica desde la API.');
+          setFailed(true);
         }
       });
     return () => ac.abort();
   }, []);
 
-  if (error) {
+  if (failed) {
     return (
       <div className="economy-banner economy-banner--warn glass-card" role="status">
-        {error}
+        {t('economy_banner_error')}
       </div>
     );
   }
 
-  if (!version) return null;
+  // Loading keeps the banner's slot reserved (same min-height as the settled
+  // states) so the welcome hero never shifts when the fetch resolves — the
+  // async mount was the single layout-shift source on /dashboard (CLS 0.117).
+  if (!version) {
+    return <div className="economy-banner economy-banner--loading glass-card" aria-hidden="true" />;
+  }
 
   return (
     <div
@@ -99,17 +126,17 @@ export function EconomyConfigBanner() {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-        <strong>Economía canónica</strong> · versión {version}
+        <strong>{t('economy_banner_title')}</strong> · {t('economy_banner_version', { version })}
         {drift ? (
-          <span style={{ fontWeight: 'bold' }}>⚠️ Drift detectado vs on-chain</span>
+          <span style={{ fontWeight: 'bold' }}>{t('economy_banner_drift')}</span>
         ) : (
-          <span>✓ Alineada con API</span>
+          <span>{t('economy_banner_aligned')}</span>
         )}
       </div>
       {drift && driftReasons.length > 0 && (
         <ul style={{ margin: '4px 0 0 1rem', padding: 0, fontSize: '0.78rem', color: '#ffc1cc' }}>
-          {driftReasons.map((r, i) => (
-            <li key={i}>{r}</li>
+          {driftReasons.map((r) => (
+            <li key={r.key}>{t(r.key, r.params)}</li>
           ))}
         </ul>
       )}
