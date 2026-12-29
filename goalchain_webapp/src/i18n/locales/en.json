@@ -745,5 +745,8 @@
   "reader_book_end": "🎉 End of this book!",
   "reader_end_continue": "Continue with {title}",
   "reader_end_restart": "Start over",
-  "reader_end_explore": "Explore GoalWorld Play"
+  "reader_end_explore": "Explore GoalWorld Play",
+  "reader_resume_title": "Continue where you left off",
+  "reader_resume_cta": "Continue reading",
+  "reader_resume_dismiss": "Not now"
 }

@@ -313,6 +313,9 @@ export type TranslationKeys = {
   reader_prev_chapter: string;
   reader_reading_time: string;
   reader_resume: string;
+  reader_resume_cta: string;
+  reader_resume_dismiss: string;
+  reader_resume_title: string;
   reader_select_book: string;
   reader_settings_title: string;
   reader_solfeggio_active: string;
