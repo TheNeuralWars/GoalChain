@@ -51,6 +51,51 @@ function loadPuterScript(timeoutMs = 6000): Promise<boolean> {
   return puterScriptPromise;
 }
 
+// Reading-position memory (auto-improve 2026-12-29): the reader used to forget
+// where the visitor left off — every visit restarted at Book 1, Chapter 1. The
+// last-read place (book, chapter, reading language, scroll progress) is kept
+// under one localStorage key and offered back through a resume card. All values
+// are validated/clamped on load so a stale or corrupted entry can never crash
+// the reader or point past a book's last chapter.
+interface ReaderPosition {
+  bookId: string;
+  chapterIndex: number;
+  lang: 'es' | 'en';
+  progress: number;
+}
+
+const READER_POS_KEY = 'gc_reader_pos';
+
+function loadReaderPosition(): ReaderPosition | null {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(READER_POS_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ReaderPosition> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const book = THE_NEURAL_WARS_BOOKS.find((b) => b.id === parsed.bookId);
+    if (!book) return null;
+    if (typeof parsed.chapterIndex !== 'number' || !Number.isFinite(parsed.chapterIndex)) return null;
+    const lang: 'es' | 'en' = parsed.lang === 'en' ? 'en' : 'es';
+    const chapters = book.chapters[lang] || book.chapters.es;
+    const chapterIndex = Math.min(Math.max(0, Math.floor(parsed.chapterIndex)), chapters.length - 1);
+    const progress =
+      typeof parsed.progress === 'number' && Number.isFinite(parsed.progress)
+        ? Math.min(100, Math.max(0, parsed.progress))
+        : 0;
+    return { bookId: book.id, chapterIndex, lang, progress };
+  } catch {
+    return null;
+  }
+}
+
+function saveReaderPosition(pos: ReaderPosition): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(READER_POS_KEY, JSON.stringify(pos));
+  } catch {
+    // Storage unavailable (private mode / quota) — the resume card is best-effort.
+  }
+}
+
 interface KindleReaderProps {
   initialBookId?: string;
   initialChapterIndex?: number;
@@ -111,6 +156,36 @@ export function KindleReader({
   // Scroll and reading progress
   const contentRef = useRef<HTMLDivElement>(null);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
+
+  // Reading-position memory (auto-improve 2026-12-29): the saved place is read
+  // synchronously at mount so the resume card is part of the first paint (a
+  // later mount would push the chapter header down — layout shift). The card
+  // only shows when the saved place is NOT where the reader mounts; a visitor
+  // with no history (or already at their place) sees no card.
+  const [resume, setResume] = useState<{ pos: ReaderPosition; visible: boolean } | null>(() => {
+    const p = loadReaderPosition();
+    if (!p) return null;
+    const differs =
+      p.bookId !== initialBookId ||
+      p.chapterIndex !== initialChapterIndex ||
+      p.lang !== language ||
+      p.progress > 0;
+    return { pos: p, visible: differs };
+  });
+  const savedPos = resume ? resume.pos : null;
+  const showResumeCard = Boolean(resume && resume.visible);
+  // Saved place resolved against the library (defensive: the saved lang's
+  // chapter list wins, matching what the reader last saw).
+  const savedBook = savedPos ? THE_NEURAL_WARS_BOOKS.find((b) => b.id === savedPos.bookId) : undefined;
+  const savedChapters = savedBook && savedPos ? savedBook.chapters[savedPos.lang] || savedBook.chapters.es : undefined;
+  const savedChapterMeta =
+    savedChapters && savedPos ? savedChapters[Math.min(savedPos.chapterIndex, savedChapters.length - 1)] : undefined;
+  // Saved positions are written only after a real reader interaction (reading
+  // scroll or navigation) — a passive visit or a dismissed card never
+  // overwrites the saved place with the chapter-1 start.
+  const posSaveArmed = useRef<boolean>(false);
+  // In-chapter scroll fraction to restore once the resumed chapter's text lands.
+  const pendingScrollRestore = useRef<number | null>(null);
 
   // Follow the app language switcher for the reading language until the
   // reader's own ES/EN toggle has been used (see contentLangLocked).
@@ -473,6 +548,11 @@ export function KindleReader({
   // Handle Scroll Progress
   const handleScroll = () => {
     if (!contentRef.current) return;
+    // Scroll arms position writes only for a visitor with no saved place; when
+    // a place is saved (resume card shown or dismissed) only explicit
+    // navigation re-arms, so casual scrolling can never overwrite a deeper
+    // saved place with the chapter-1 start.
+    if (!resume) posSaveArmed.current = true;
     const { scrollTop, scrollHeight, clientHeight } = contentRef.current;
     if (scrollHeight <= clientHeight) {
       setScrollProgress(100);
@@ -481,6 +561,21 @@ export function KindleReader({
     const progress = (scrollTop / (scrollHeight - clientHeight)) * 100;
     setScrollProgress(Math.min(100, Math.max(0, Math.round(progress))));
   };
+
+  // Persist the reading position (auto-improve 2026-12-29) whenever the reader
+  // moves — but only after a real interaction (posSaveArmed) and never while the
+  // resume card awaits a decision, so a passive visit can't clobber the saved
+  // place with the chapter-1 start.
+  useEffect(() => {
+    if (!posSaveArmed.current) return;
+    if (resume && resume.visible) return;
+    saveReaderPosition({
+      bookId: selectedBook.id,
+      chapterIndex: currentChapterIndex,
+      lang: currentLang,
+      progress: scrollProgress,
+    });
+  }, [selectedBook.id, currentChapterIndex, currentLang, scrollProgress, resume]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -496,6 +591,8 @@ export function KindleReader({
   }, [currentChapterIndex, chapters.length]);
 
   const goToChapter = (index: number) => {
+    posSaveArmed.current = true;
+    pendingScrollRestore.current = null;
     stopAudiobook();
     setCurrentChapterIndex(index);
     setIsTocOpen(false);
@@ -508,6 +605,8 @@ export function KindleReader({
   // as the book dropdown (audio stopped, chapter reset) plus a scroll to top.
   const continueToNextBook = () => {
     if (!nextBook) return;
+    posSaveArmed.current = true;
+    pendingScrollRestore.current = null;
     stopAudiobook();
     setSelectedBook(nextBook);
     setCurrentChapterIndex(0);
@@ -516,6 +615,67 @@ export function KindleReader({
       contentRef.current.scrollTop = 0;
     }
   };
+
+  // Restore the in-chapter scroll fraction once the chapter's text is on
+  // screen. Shared by both resume paths below.
+  const applyScrollRestore = () => {
+    const target = pendingScrollRestore.current;
+    if (target === null || !contentRef.current) return;
+    pendingScrollRestore.current = null;
+    const el = contentRef.current;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max > 0) el.scrollTop = (target / 100) * max;
+    handleScroll();
+  };
+
+  // Resume card (auto-improve 2026-12-29): jump back to the saved place — the
+  // book/chapter/language navigation of an explicit chapter change plus the
+  // in-chapter scroll fraction, restored once the chapter's text has landed.
+  const resumeSavedPosition = () => {
+    const p = savedPos;
+    if (!p) return;
+    const book = THE_NEURAL_WARS_BOOKS.find((b) => b.id === p.bookId);
+    if (!book) return;
+    posSaveArmed.current = true;
+    stopAudiobook();
+    contentLangLocked.current = true;
+    setCurrentLang(p.lang);
+    setSelectedBook(book);
+    const chaptersInLang = book.chapters[p.lang] || book.chapters.es;
+    const chapterIndex = Math.min(Math.max(0, p.chapterIndex), chaptersInLang.length - 1);
+    setCurrentChapterIndex(chapterIndex);
+    setIsTocOpen(false);
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+    pendingScrollRestore.current = p.progress;
+    setResume((r) => (r ? { ...r, visible: false } : r));
+    // Resuming onto the chapter already on screen re-runs no content load, so
+    // the effect below would never fire — flush the restore on the next frame
+    // (post-layout) instead. When a reload IS coming the effect does it.
+    const sameChapter =
+      book.id === selectedBook.id && chapterIndex === currentChapterIndex && p.lang === currentLang;
+    if (sameChapter && !isContentLoading) {
+      window.requestAnimationFrame(() => {
+        if (pendingScrollRestore.current !== null) applyScrollRestore();
+      });
+    }
+  };
+
+  // "Not now": keep the saved place intact (no write is armed by dismissing)
+  // and hide the card for this session only.
+  const dismissResumeCard = () => {
+    setResume((r) => (r ? { ...r, visible: false } : r));
+  };
+
+  // Restore the in-chapter scroll fraction once the resumed chapter's text has
+  // landed. A chapter change always passes through isContentLoading, so this
+  // runs exactly once per resume and then clears itself.
+  useEffect(() => {
+    if (pendingScrollRestore.current === null || isContentLoading) return;
+    applyScrollRestore();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isContentLoading, chapterContent]);
 
   // Theme Styles Configuration
   const themeStyles = {
@@ -801,6 +961,8 @@ export function KindleReader({
             onChange={(e) => {
               const b = THE_NEURAL_WARS_BOOKS.find((x) => x.id === e.target.value);
               if (b) {
+                posSaveArmed.current = true;
+                pendingScrollRestore.current = null;
                 setSelectedBook(b);
                 setCurrentChapterIndex(0);
                 stopAudiobook();
@@ -856,6 +1018,7 @@ export function KindleReader({
           {/* Language Switcher */}
           <button
             onClick={() => {
+              posSaveArmed.current = true;
               contentLangLocked.current = true;
               setCurrentLang((prev) => (prev === 'es' ? 'en' : 'es'));
               stopAudiobook();
@@ -1366,6 +1529,88 @@ export function KindleReader({
             padding: '0 0.5rem',
           }}
         >
+          {/* Reading-position memory (auto-improve 2026-12-29): offer the saved
+              place back on the next visit instead of silently restarting at
+              Book 1, Chapter 1. Book/chapter titles come from booksData (real
+              data only); the chrome labels go through the app i18n. */}
+          {showResumeCard && savedPos && savedBook && savedChapterMeta && (
+            <div
+              role="status"
+              style={{
+                marginBottom: '2.25rem',
+                padding: '1.15rem 1.35rem',
+                borderRadius: '14px',
+                background: activeTheme.panelBg,
+                border: `1px solid ${activeTheme.accentGlow}`,
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '1rem',
+              }}
+            >
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: '0.72rem',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.12em',
+                    fontWeight: 800,
+                    color: activeTheme.accent,
+                    marginBottom: '5px',
+                  }}
+                >
+                  {t('reader_resume_title')}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.95rem',
+                    fontWeight: 700,
+                    color: activeTheme.text,
+                    overflowWrap: 'break-word',
+                  }}
+                >
+                  {savedBook.title[savedPos.lang] || savedBook.title.es} — {savedChapterMeta.title}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
+                <button
+                  onClick={resumeSavedPosition}
+                  style={{
+                    background: 'linear-gradient(135deg, #a855f7 0%, #38bdf8 100%)',
+                    border: 'none',
+                    color: '#fff',
+                    padding: '11px 22px',
+                    borderRadius: '10px',
+                    cursor: 'pointer',
+                    fontWeight: 800,
+                    fontSize: '0.88rem',
+                    boxShadow: '0 4px 15px rgba(168, 85, 247, 0.4)',
+                    transition: 'all 0.2s',
+                  }}
+                >
+                  {t('reader_resume_cta')}
+                </button>
+                <button
+                  onClick={dismissResumeCard}
+                  style={{
+                    background: 'rgba(255,255,255,0.06)',
+                    border: `1px solid ${activeTheme.border}`,
+                    color: activeTheme.text,
+                    padding: '11px 20px',
+                    borderRadius: '10px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '0.88rem',
+                    transition: 'all 0.2s',
+                  }}
+                >
+                  {t('reader_resume_dismiss')}
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Chapter Metadata Header */}
           <div style={{ marginBottom: '2.5rem', textAlign: 'center', color: activeTheme.muted, fontSize: '0.88rem' }}>
             <div style={{ textTransform: 'uppercase', letterSpacing: '0.12em', fontWeight: 800, color: activeTheme.accent, marginBottom: '6px' }}>

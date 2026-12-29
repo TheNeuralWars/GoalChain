@@ -12,6 +12,7 @@
     "check:presskit": "node scripts/check-presskit-assets.mjs",
     "check:route-meta": "node scripts/check-route-meta.mjs",
     "check:reader-i18n": "node scripts/check-reader-i18n.mjs",
+    "check:reader-resume": "node scripts/check-reader-resume.mjs",
     "check:coleccion-perf": "node scripts/check-coleccion-perf.mjs",
     "check:sw": "node scripts/check-sw.mjs",
     "check:dashboard-facts": "node scripts/check-dashboard-facts.mjs",
