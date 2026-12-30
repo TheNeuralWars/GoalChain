@@ -4,6 +4,14 @@ import { loadChapterContent, prefetchChapterContent } from './booksContent';
 import { prefetchOnIdle } from './routeChunk';
 import { Link } from 'react-router-dom';
 import { useTranslation } from '../i18n/index';
+import type { InlineNode } from './readerMarkdown';
+import {
+  parseBlocks,
+  parseInline,
+  isHardBreak,
+  isSpeakable,
+  blockPlainText,
+} from './readerMarkdown';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
@@ -370,11 +378,14 @@ export function KindleReader({
   // Audiobook Playback Engine (AI HD Neural Voices or Browser Engine)
   const startAudiobook = () => {
     isCanceledRef.current = false;
-    const rawText = currentChapter.content;
-    const paragraphs = rawText
-      .split('\n\n')
-      .map((p) => p.trim())
-      .filter((p) => p.length > 0 && !p.startsWith('#') && !p.startsWith('---'));
+    // Same speakable blocks (paragraph + quote) as the rendered paragraph
+    // counter in renderChapterContent — one parser, one order — so the spoken
+    // highlight always lands on the block being read. Inline markup is stripped
+    // by the shared parser (no char-class hack that could eat real text).
+    const paragraphs = parseBlocks(currentChapter.content)
+      .filter(isSpeakable)
+      .map((b) => blockPlainText(b).replace(/\n/g, ' ').trim())
+      .filter((p) => p.length > 0);
 
     if (!paragraphs.length) return;
 
@@ -391,10 +402,9 @@ export function KindleReader({
       }
 
       setActiveParagraphIndex(index);
-      const cleanPara = paragraphs[index]
-        .replace(/[#*`_>]/g, '')
-        .replace(/—/g, ' ')
-        .trim();
+      // paragraphs[] is already markup-free (shared parser); only the speech
+      // pause normalization (em dash → space) remains.
+      const cleanPara = paragraphs[index].replace(/—/g, ' ').trim();
 
       // AI engine: make sure Puter.js is available (it is fetched on demand) and
       // fall back to the browser engine if it cannot be loaded in time.
@@ -447,10 +457,9 @@ export function KindleReader({
       }
 
       setActiveParagraphIndex(index);
-      const cleanPara = paragraphs[index]
-        .replace(/[#*`_>]/g, '')
-        .replace(/—/g, ' ')
-        .trim();
+      // paragraphs[] is already markup-free (shared parser); only the speech
+      // pause normalization (em dash → space) remains.
+      const cleanPara = paragraphs[index].replace(/—/g, ' ').trim();
 
       if (window.speechSynthesis) {
         window.speechSynthesis.cancel();
@@ -737,9 +746,13 @@ export function KindleReader({
     mono: '"JetBrains Mono", monospace',
   };
 
-  // Render Markdown Chapter Content with active paragraph highlighting
+  // Render Markdown Chapter Content with active paragraph highlighting.
+  // Blocks and inline nodes come from ./readerMarkdown (shared with the
+  // audiobook paragraph list), so inline markup renders as real elements, ATX
+  // headings never merge, and the spoken-paragraph counter always matches the
+  // rendered blocks.
   const renderChapterContent = (markdownText: string) => {
-    const rawParagraphs = markdownText.split('\n\n');
+    const blocks = parseBlocks(markdownText);
     let validParaCount = 0;
     // Heading-outline guard (a11y "heading-order"): a rendered heading may drop at
     // most one level below the previous one. Visual styles stay keyed to the
@@ -773,24 +786,62 @@ export function KindleReader({
       },
     };
 
-    return rawParagraphs.map((para, idx) => {
-      const trimmed = para.trim();
-      if (!trimmed) return null;
+    // Inline nodes → React: **strong**, *em* and `code` render as real
+    // elements; unmatched markers stay literal text nodes (nothing dropped).
+    const renderInlineNodes = (nodes: InlineNode[], keyBase: string): React.ReactNode[] =>
+      nodes.map((node, i) => {
+        const key = `${keyBase}-${i}`;
+        if (node.type === 'text') return <React.Fragment key={key}>{node.text}</React.Fragment>;
+        if (node.type === 'code') {
+          return (
+            <code
+              key={key}
+              style={{
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.92em',
+                background:
+                  theme === 'dark' || theme === 'cosmic'
+                    ? 'rgba(255,255,255,0.08)'
+                    : 'rgba(0,0,0,0.06)',
+                padding: '0.12em 0.4em',
+                borderRadius: '5px',
+              }}
+            >
+              {node.text}
+            </code>
+          );
+        }
+        return node.type === 'strong' ? (
+          <strong key={key}>{renderInlineNodes(node.children, key)}</strong>
+        ) : (
+          <em key={key}>{renderInlineNodes(node.children, key)}</em>
+        );
+      });
 
-      const headingMatch = trimmed.match(/^(#{1,3}) /);
-      if (headingMatch) {
-        const mdLevel = headingMatch[1].length;
+    // A block's lines: markdown hard breaks (two+ trailing spaces or a
+    // trailing backslash) become <br/>; soft-wrapped lines join with one space.
+    const renderLines = (lines: string[], keyBase: string): React.ReactNode[] =>
+      lines.map((line, li) => (
+        <React.Fragment key={`${keyBase}-l${li}`}>
+          {li > 0 ? (isHardBreak(lines[li - 1]) ? <br /> : ' ') : null}
+          {renderInlineNodes(parseInline(line.replace(/( {2,}|\\)$/, '')), `${keyBase}-l${li}`)}
+        </React.Fragment>
+      ));
+
+    return blocks.map((block, idx) => {
+      if (block.type === 'heading') {
+        const mdLevel = block.level;
         const level = lastHeadingLevel === 0 ? mdLevel : Math.min(mdLevel, lastHeadingLevel + 1);
         lastHeadingLevel = level;
         const HeadingTag = `h${level}` as 'h1' | 'h2' | 'h3';
         return (
           <HeadingTag key={idx} style={headingStyles[mdLevel]}>
-            {trimmed.replace(/^#{1,3} /, '')}
+            {renderLines(block.lines, `h${idx}`)}
           </HeadingTag>
         );
       }
 
-      if (trimmed.startsWith('---') || trimmed.startsWith('***')) {
+      if (block.type === 'hr') {
         return (
           <div
             key={idx}
@@ -809,7 +860,37 @@ export function KindleReader({
         );
       }
 
-      if (trimmed.startsWith('>')) {
+      if (block.type === 'code') {
+        return (
+          <pre
+            key={idx}
+            style={{
+              fontFamily: '"JetBrains Mono", monospace',
+              fontSize: `${fontSize * 0.92}px`,
+              lineHeight: 1.55,
+              whiteSpace: 'pre-wrap',
+              background:
+                theme === 'dark' || theme === 'cosmic'
+                  ? 'rgba(255,255,255,0.05)'
+                  : 'rgba(0,0,0,0.04)',
+              padding: '1rem 1.2rem',
+              borderRadius: '10px',
+              margin: '1.2rem 0',
+              overflowX: 'auto',
+            }}
+          >
+            {block.lines.join('\n')}
+          </pre>
+        );
+      }
+
+      // Speakable prose (paragraph + quote) shares one counter with the
+      // audiobook paragraph list (isSpeakable), so the spoken highlight always
+      // lands on the block being read aloud.
+      const thisParaIdx = validParaCount++;
+      const isCurrentSpoken = activeParagraphIndex === thisParaIdx;
+
+      if (block.type === 'quote') {
         return (
           <blockquote
             key={idx}
@@ -819,19 +900,20 @@ export function KindleReader({
               margin: '1.4rem 0',
               fontStyle: 'italic',
               color: activeTheme.muted,
-              background: theme === 'dark' || theme === 'cosmic' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
+              background: isCurrentSpoken ? activeTheme.activeHighlight : theme === 'dark' || theme === 'cosmic' ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)',
               padding: '1rem 1.4rem',
               borderRadius: '0 10px 10px 0',
+              boxShadow: isCurrentSpoken ? `0 0 20px ${activeTheme.accentGlow}` : 'none',
+              transition: 'background 0.3s ease',
             }}
           >
-            {trimmed.replace(/^>\s*/, '')}
+            {renderLines(block.lines, `q${idx}`)}
           </blockquote>
         );
       }
 
-      const isDialogue = trimmed.startsWith('—') || trimmed.startsWith('-');
-      const thisParaIdx = validParaCount++;
-      const isCurrentSpoken = activeParagraphIndex === thisParaIdx;
+      const first = block.lines[0] ?? '';
+      const isDialogue = first.startsWith('—') || first.startsWith('-');
 
       return (
         <p
@@ -852,7 +934,7 @@ export function KindleReader({
             boxShadow: isCurrentSpoken ? `0 0 20px ${activeTheme.accentGlow}` : 'none',
           }}
         >
-          {trimmed}
+          {renderLines(block.lines, `p${idx}`)}
         </p>
       );
     });
