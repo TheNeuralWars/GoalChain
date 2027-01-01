@@ -12,6 +12,15 @@ import {
   isSpeakable,
   blockPlainText,
 } from './readerMarkdown';
+import {
+  loadReadState,
+  saveReadState,
+  markChapterRead,
+  isChapterRead,
+  readCount,
+  ReadState,
+  READ_SCROLL_THRESHOLD,
+} from './readerProgress';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
@@ -104,6 +113,13 @@ function saveReaderPosition(pos: ReaderPosition): void {
   }
 }
 
+// Reading-progress memory (auto-improve 2027-01-01): chapter counts per book
+// for validating the persisted read-state on load. ES/EN chapter lists are id-
+// and index-aligned in booksData, so the larger of the two is the safe bound.
+const LIBRARY_CHAPTER_COUNTS: Record<string, number> = Object.fromEntries(
+  THE_NEURAL_WARS_BOOKS.map((b) => [b.id, Math.max(b.chapters.es.length, b.chapters.en.length)]),
+);
+
 interface KindleReaderProps {
   initialBookId?: string;
   initialChapterIndex?: number;
@@ -195,6 +211,20 @@ export function KindleReader({
   // In-chapter scroll fraction to restore once the resumed chapter's text lands.
   const pendingScrollRestore = useRef<number | null>(null);
 
+  // Reading-progress memory (auto-improve 2027-01-01): finished chapters per
+  // book, read synchronously at mount (the TOC progress line must be right the
+  // first time the drawer opens) and persisted only when the state really
+  // changes — a passive visit writes nothing.
+  const [readState, setReadState] = useState<ReadState>(() => loadReadState(LIBRARY_CHAPTER_COUNTS));
+  const readStateInitialized = useRef(false);
+  useEffect(() => {
+    if (!readStateInitialized.current) {
+      readStateInitialized.current = true;
+      return;
+    }
+    saveReadState(readState);
+  }, [readState]);
+
   // Follow the app language switcher for the reading language until the
   // reader's own ES/EN toggle has been used (see contentLangLocked).
   useEffect(() => {
@@ -203,6 +233,14 @@ export function KindleReader({
 
   const chapters = selectedBook.chapters[currentLang] || selectedBook.chapters.es;
   const currentChapterMeta: ChapterData = chapters[currentChapterIndex] || chapters[0];
+  // Finished chapters of the current book (for the TOC progress + markers).
+  const bookReadCount = readCount(readState, selectedBook.id, chapters.length);
+  // Mark the chapter on screen as read. Called only from real reading signals:
+  // reaching the READ_SCROLL_THRESHOLD scroll fraction, or the explicit forward
+  // navigation (Next button / ArrowRight) that means the reader finished it.
+  const markCurrentChapterRead = () => {
+    setReadState((prev) => markChapterRead(prev, selectedBook.id, currentChapterIndex, chapters.length));
+  };
   // End-of-book continuation (auto-improve 2026-12-25): the last chapter used to
   // dead-end at "End of this book!". The next volume in library order (if any)
   // gets a one-tap CTA below the chapter navigation.
@@ -565,10 +603,17 @@ export function KindleReader({
     const { scrollTop, scrollHeight, clientHeight } = contentRef.current;
     if (scrollHeight <= clientHeight) {
       setScrollProgress(100);
+      // Reading-progress memory (auto-improve 2027-01-01): the chapter fits
+      // entirely on screen — it has been seen in full.
+      markCurrentChapterRead();
       return;
     }
     const progress = (scrollTop / (scrollHeight - clientHeight)) * 100;
-    setScrollProgress(Math.min(100, Math.max(0, Math.round(progress))));
+    const pct = Math.min(100, Math.max(0, Math.round(progress)));
+    setScrollProgress(pct);
+    // Reading-progress memory: reaching the bottom threshold finishes the
+    // chapter even without clicking on — a scroll-through is a read too.
+    if (pct >= READ_SCROLL_THRESHOLD) markCurrentChapterRead();
   };
 
   // Persist the reading position (auto-improve 2026-12-29) whenever the reader
@@ -586,18 +631,29 @@ export function KindleReader({
     });
   }, [selectedBook.id, currentChapterIndex, currentLang, scrollProgress, resume]);
 
+  // Explicit forward navigation (Next button / ArrowRight) means the reader
+  // finished this chapter: mark it read before moving on (auto-improve
+  // 2027-01-01). Backward moves and TOC jumps (goToChapter) never mark —
+  // browsing is not reading.
+  const advanceChapter = () => {
+    if (currentChapterIndex >= chapters.length - 1) return;
+    markCurrentChapterRead();
+    goToChapter(currentChapterIndex + 1);
+  };
+
   // Keyboard navigation
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' && currentChapterIndex < chapters.length - 1) {
-        goToChapter(currentChapterIndex + 1);
+        advanceChapter();
       } else if (e.key === 'ArrowLeft' && currentChapterIndex > 0) {
         goToChapter(currentChapterIndex - 1);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentChapterIndex, chapters.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentChapterIndex, chapters.length, selectedBook.id]);
 
   const goToChapter = (index: number) => {
     posSaveArmed.current = true;
@@ -1565,6 +1621,32 @@ export function KindleReader({
             </button>
           </div>
 
+          {/* Reading progress (auto-improve 2027-01-01): how much of this book
+              is finished — real data from the read-state memory, never a
+              guessed figure. */}
+          <div style={{ marginBottom: '1.25rem' }}>
+            <div style={{ fontSize: '0.78rem', color: activeTheme.muted, marginBottom: '6px' }}>
+              {t('reader_toc_read_progress', { n: bookReadCount, total: chapters.length })}
+            </div>
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={chapters.length}
+              aria-valuenow={bookReadCount}
+              style={{ height: '4px', borderRadius: '2px', background: activeTheme.border, overflow: 'hidden' }}
+            >
+              <div
+                style={{
+                  width: `${chapters.length > 0 ? (bookReadCount / chapters.length) * 100 : 0}%`,
+                  height: '100%',
+                  borderRadius: '2px',
+                  background: 'linear-gradient(135deg, #a855f7 0%, #38bdf8 100%)',
+                  transition: 'width 0.3s ease',
+                }}
+              />
+            </div>
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {chapters.map((ch, idx) => (
               <div
@@ -1579,8 +1661,20 @@ export function KindleReader({
                   transition: 'background 0.2s ease',
                 }}
               >
-                <div style={{ fontSize: '0.88rem', fontWeight: currentChapterIndex === idx ? 800 : 500, color: currentChapterIndex === idx ? activeTheme.accent : activeTheme.text }}>
-                  {ch.title}
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <div style={{ flex: 1, fontSize: '0.88rem', fontWeight: currentChapterIndex === idx ? 800 : 500, color: currentChapterIndex === idx ? activeTheme.accent : activeTheme.text }}>
+                    {ch.title}
+                  </div>
+                  {isChapterRead(readState, selectedBook.id, idx) && (
+                    <span
+                      role="img"
+                      aria-label={t('reader_chapter_read')}
+                      title={t('reader_chapter_read')}
+                      style={{ color: activeTheme.accent, fontSize: '0.82rem', fontWeight: 800, lineHeight: 1.5, flexShrink: 0 }}
+                    >
+                      ✓
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.75rem', color: activeTheme.muted, marginTop: '3px' }}>
                   {ch.readTime} • {t('reader_words', { n: ch.wordCount })}
@@ -1751,7 +1845,7 @@ export function KindleReader({
 
             {currentChapterIndex < chapters.length - 1 ? (
               <button
-                onClick={() => goToChapter(currentChapterIndex + 1)}
+                onClick={advanceChapter}
                 style={{
                   background: 'linear-gradient(135deg, #a855f7 0%, #38bdf8 100%)',
                   border: 'none',

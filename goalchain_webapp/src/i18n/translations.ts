@@ -296,6 +296,7 @@ export type TranslationKeys = {
   reader_audiobook_title: string;
   reader_back_portal_title: string;
   reader_book_end: string;
+  reader_chapter_read: string;
   reader_chapters: string;
   reader_end_continue: string;
   reader_end_explore: string;
@@ -330,6 +331,7 @@ export type TranslationKeys = {
   reader_theme_heading: string;
   reader_theme_light: string;
   reader_theme_sepia: string;
+  reader_toc_read_progress: string;
   reader_toc_title: string;
   reader_typography_heading: string;
   reader_voice_label: string;

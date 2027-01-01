@@ -748,5 +748,7 @@
   "reader_end_explore": "Explore GoalWorld Play",
   "reader_resume_title": "Continue where you left off",
   "reader_resume_cta": "Continue reading",
-  "reader_resume_dismiss": "Not now"
+  "reader_resume_dismiss": "Not now",
+  "reader_toc_read_progress": "Read {n} of {total} chapters",
+  "reader_chapter_read": "Read"
 }
