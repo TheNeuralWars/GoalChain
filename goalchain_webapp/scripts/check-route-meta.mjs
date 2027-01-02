@@ -90,17 +90,29 @@ check(
 );
 // No catch-all may come back: the only regex-shaped sources allowed are the
 // explicit `(/.*)` deep-link prefixes, and every source is exactly one of the
-// two supported shapes (exact path or `/prefix/(.*)`).
+// two supported shapes (exact path or `/prefix/(.*)`). A deep-link prefix
+// serves the SPA; when the prefix's own route has a head shell (`/reader`), the
+// deep links must serve THAT shell so crawlers and link unfurlers see the
+// route's meta instead of the home page (auto-improve 2027-01-02).
 const regexRewrites = rewrites.filter((r) => r.source.includes('('));
+const deepLinkDestination = (source) => {
+  const prefix = source.slice(0, -'/(.*)'.length);
+  const shell = meta.routes.find((r) => r.path === prefix);
+  return shell ? `/${prefix.replace(/^\//, '')}.html` : '/index.html';
+};
 check(
   rewrites.every(
     (r) =>
       !r.source.includes('(') ||
       (/^\/[a-z0-9-./]*\/\(\.\*\)$/i.test(r.source) &&
         r.source !== '/(.*)' &&
-        r.destination === '/index.html'),
+        r.destination === deepLinkDestination(r.source)),
   ),
-  'regex rewrite sources are explicit /prefix/(.*) SPA deep links only (no catch-all)',
+  'regex rewrite sources are explicit /prefix/(.*) deep links serving the prefix route shell (or index.html)',
+);
+check(
+  rewrites.some((w) => w.source === '/reader/(.*)' && w.destination === '/reader.html'),
+  'reader deep links serve the reader shell (unfurl carries reader meta, not home meta)',
 );
 for (const r of meta.routes) {
   if (r.path === '/') continue;
@@ -119,10 +131,11 @@ check(appRoutePaths.includes('*'), 'App.tsx still has its own catch-all NotFound
 for (const p of appRoutePaths) {
   if (p === '*' || p === '/') continue;
   if (p.includes(':')) {
-    // Parameterized route `/x/:y` ↔ rewrite source `/x/(.*)`.
+    // Parameterized route `/x/:y` ↔ rewrite source `/x/(.*)`, serving the
+    // prefix's shell when it has one (reader deep links) or index.html.
     const prefix = `/${p.split('/')[1]}/(.*)`;
     check(
-      rewrites.some((w) => w.source === prefix && w.destination === '/index.html'),
+      rewrites.some((w) => w.source === prefix && w.destination === deepLinkDestination(prefix)),
       `param route ${p} covered by rewrite ${prefix}`,
     );
     continue;

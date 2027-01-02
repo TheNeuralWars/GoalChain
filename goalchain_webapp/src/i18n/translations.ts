@@ -319,6 +319,9 @@ export type TranslationKeys = {
   reader_resume_title: string;
   reader_select_book: string;
   reader_settings_title: string;
+  reader_share_copied: string;
+  reader_share_failed: string;
+  reader_share_link: string;
   reader_solfeggio_active: string;
   reader_solfeggio_title: string;
   reader_speed_label: string;

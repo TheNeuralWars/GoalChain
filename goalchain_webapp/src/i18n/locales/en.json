@@ -749,6 +749,9 @@
   "reader_resume_title": "Continue where you left off",
   "reader_resume_cta": "Continue reading",
   "reader_resume_dismiss": "Not now",
+  "reader_share_link": "Copy link",
+  "reader_share_copied": "Link copied",
+  "reader_share_failed": "Copy failed",
   "reader_toc_read_progress": "Read {n} of {total} chapters",
   "reader_chapter_read": "Read"
 }

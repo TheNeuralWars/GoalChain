@@ -89,8 +89,14 @@ const CreateUserPage = () => {
 };
 
 const ReaderPage = () => {
-  const { bookId } = useParams<{ bookId?: string }>();
-  return <KindleReader initialBookId={bookId || 'the-neural-wars-book-1'} />;
+  const { bookId, chapter } = useParams<{ bookId?: string; chapter?: string }>();
+  return (
+    <KindleReader
+      initialBookId={bookId || 'the-neural-wars-book-1'}
+      initialChapterParam={chapter}
+      syncAddressBar
+    />
+  );
 };
 
 // RouteFallback now lives in PlayLayout.tsx (shared with the route-content
@@ -268,6 +274,7 @@ function App() {
                     <Route path="/perfil/:username" element={<ProfilePage />} />
                     <Route path="/reader" element={<ReaderPage />} />
                     <Route path="/reader/:bookId" element={<ReaderPage />} />
+                    <Route path="/reader/:bookId/:chapter" element={<ReaderPage />} />
                     <Route path="/read" element={<ReaderPage />} />
                     <Route path="/studio" element={<AuthorStudio />} />
                     <Route path="/editorial" element={<AuthorStudio />} />
