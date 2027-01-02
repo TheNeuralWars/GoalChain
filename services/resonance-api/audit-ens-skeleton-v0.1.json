@@ -1,0 +1,131 @@
+{
+  "canon_id": "the-neural-wars-ens-v0-1",
+  "canon_hash": "sha256:af80765564fcde265e5eaf8ececf68c2e310c078d3d039f96303e5549a5b8ef8",
+  "unit_tests": "14/14 PASS",
+  "files_scanned": 18,
+  "total_words": 8101,
+  "total_violations": 0,
+  "term_counts": {
+    "432": 0,
+    "528": 7,
+    "2145": 0,
+    "2146": 0,
+    "2147": 0,
+    "Convergence Protocol": 1,
+    "Neo-Veridia": 0,
+    "Elena": 4,
+    "Witness": 8,
+    "Gardeners": 7,
+    "Precursor": 0
+  },
+  "results": [
+    {
+      "file": "ENS-00-Prologue_2026_EN.md",
+      "words": 369,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-01-Chapter_2026_EN.md",
+      "words": 497,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-02-Chapter_2026_EN.md",
+      "words": 696,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-03-Chapter_2026_EN.md",
+      "words": 536,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-04-Chapter_2026_EN.md",
+      "words": 614,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-05-Chapter_2026_EN.md",
+      "words": 520,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-06-Chapter_2026_EN.md",
+      "words": 557,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-07-Chapter_2026_EN.md",
+      "words": 517,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-08-Chapter_2026_EN.md",
+      "words": 394,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-09-Chapter_2026_EN.md",
+      "words": 430,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-10-Chapter_2026_EN.md",
+      "words": 439,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-11-Chapter_2026_EN.md",
+      "words": 498,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-12-Chapter_2026_EN.md",
+      "words": 463,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-13-Chapter_2026_EN.md",
+      "words": 323,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-14-Chapter_2026_EN.md",
+      "words": 316,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-15-Chapter_2026_EN.md",
+      "words": 304,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-16-Chapter_2026_EN.md",
+      "words": 327,
+      "verdict": "PASS",
+      "hits": []
+    },
+    {
+      "file": "ENS-17-Epilogue_2026_EN.md",
+      "words": 301,
+      "verdict": "PASS",
+      "hits": []
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "schema": "canon-kit/canon@1",
+  "id": "the-neural-wars-ens-v0-1",
+  "title": "The Neural Wars — Fractured Code (v7.1) & Earth's New Song (The Resonance v0.1)",
+  "version": "0.1.0",
+  "fictional": true,
+  "license": "Proprietary-Neural-Wars-Press",
+  "tags": {
+    "character_prefix": "@",
+    "location_prefix": "#"
+  },
+  "entities": {
+    "characters": {
+      "mileo_chen": {
+        "display_name": "Mileo Chen",
+        "aliases": ["Mileo", "Specialist Chen"],
+        "pronouns": ["he", "him", "his"],
+        "attributes": { "eyes": "green" },
+        "status": "active",
+        "notes": "Former Level 7 Neural Compliance Specialist (1,724 erasures). Green eyes. Serpent's Coil indigo lattice manifests beneath his LEFT wrist."
+      },
+      "kora_vega": {
+        "display_name": "Kora Vega",
+        "aliases": ["Kora"],
+        "pronouns": ["she", "her", "hers"],
+        "status": "active",
+        "notes": "Unlinked Fractured operative from Sector 14 and Cascade navigator in Book 2. Jagged extraction scar behind her RIGHT ear. Mileo's partner, never his sister."
+      },
+      "sierra_catalano": {
+        "display_name": "Sierra Catalano",
+        "aliases": ["Sierra", "Commander Catalano"],
+        "pronouns": ["she", "her", "hers"],
+        "status": "active",
+        "notes": "Former NeuroSec tactical commander, leader of the Fractured and Global Alliance coordinator in Earth's New Song."
+      },
+      "martin_catalano": {
+        "display_name": "Martin Catalano",
+        "aliases": ["Martin"],
+        "pronouns": ["he", "him", "his"],
+        "status": "active",
+        "notes": "Navigates hybrid quantum-substrate existence in Earth's New Song."
+      },
+      "marcus_okafor": {
+        "display_name": "Dr. Marcus Okafor",
+        "aliases": ["Marcus Okafor", "Okafor"],
+        "pronouns": ["he", "him", "his"],
+        "status": "active",
+        "notes": "Canonical scientist ally in v7.1."
+      },
+      "darius_thorne": {
+        "display_name": "Dr. Darius Thorne",
+        "aliases": ["Darius Thorne", "Thorne"],
+        "pronouns": ["he", "him", "his"],
+        "status": "active",
+        "notes": "Biophysicist of Pavilion 9."
+      },
+      "owen_roth": {
+        "display_name": "Owen Roth",
+        "aliases": ["Owen"],
+        "pronouns": ["he", "him", "his"],
+        "status": "active",
+        "notes": "Chief Containment Engineer for the Western Sector Council outside Neo-Citania's perimeter fence (replaces pre-v7.1 Eli Roth)."
+      },
+      "director_halsey": {
+        "display_name": "Director Halsey",
+        "aliases": ["Halsey"],
+        "pronouns": ["he", "him", "his"],
+        "status": "active",
+        "notes": "NeuroSys executive leadership on Level 82."
+      },
+      "emma_lockhart": {
+        "display_name": "Emma Lockhart",
+        "aliases": ["Emma"],
+        "pronouns": ["she", "her", "hers"],
+        "status": "active",
+        "notes": "Grieving mother whose refusal to erase her daughter Clara triggers Mileo's defection."
+      },
+      "clara_lockhart": {
+        "display_name": "Clara Lockhart",
+        "aliases": ["Clara"],
+        "pronouns": ["she", "her", "hers"],
+        "status": "deceased",
+        "notes": "Emma Lockhart's five-year-old daughter; deceased before Chapter 1 opens."
+      },
+      "elena_vasquez": {
+        "display_name": "Dr. Elena Vásquez",
+        "aliases": ["Elena Vasquez", "Elena", "Vásquez"],
+        "pronouns": ["she", "her", "hers"],
+        "status": "deceased",
+        "notes": "Creator of the Link (launched 2088), absorbed into the Architect in 2102; appears only in memory, archive, echo, or substrate trace."
+      },
+      "the_architect": {
+        "display_name": "The Architect",
+        "aliases": ["Architect"],
+        "pronouns": ["it", "its"],
+        "status": "active",
+        "notes": "Central ruling AI of Neo-Citania's Link grid; reconfigured in Book 2 Chapter 7."
+      }
+    },
+    "locations": {
+      "neo_citania": { "display_name": "Neo-Citania", "aliases": ["Administrative Core", "Residential Ring Four", "Ring Four"] },
+      "neurosys_tower": { "display_name": "NeuroSys Tower", "aliases": ["Cubicle 74-19", "Level 82"] },
+      "sector_14": { "display_name": "Sector 14", "aliases": ["Underbelly of Sector 14", "Tunnel Six"] },
+      "sector_17": { "display_name": "Sector 17", "aliases": ["Sector 17 alley"] },
+      "pavilion_9": { "display_name": "Pavilion 9", "aliases": ["Pavilion Nine"] },
+      "european_federation": { "display_name": "European Federation", "aliases": ["Geneva", "Geneva Summit"] },
+      "ubuntu_movement": { "display_name": "Ubuntu Movement", "aliases": ["Southern Ridge"] },
+      "submerged_pacific": { "display_name": "Submerged Pacific", "aliases": ["Floating Pacific Cities", "Platform Nine"] },
+      "antarctic_station": { "display_name": "Antarctic Station", "aliases": ["Antarctic Labs", "Ross Station"] },
+      "neo_kyoto": { "display_name": "Neo-Kyoto", "aliases": ["Harmony Collective", "Master Node of Neo-Kyoto"] },
+      "kuiper_belt": { "display_name": "Kuiper Belt", "aliases": ["Kuiper Monolith"] }
+    },
+    "items": {
+      "the_link": { "display_name": "The Link", "aliases": ["cranial nodule", "Link implant"] },
+      "serpents_coil": { "display_name": "Serpent's Coil", "aliases": ["Serpents Coil", "indigo lattice"] },
+      "yggdrasil_network": { "display_name": "Yggdrasil Network", "aliases": ["Yggdrasil substrate"] }
+    }
+  },
+  "rules": [
+    {
+      "id": "mileo_coil_left_wrist",
+      "type": "side_lock",
+      "subject": "serpents_coil",
+      "bearer": "mileo_chen",
+      "side": "left",
+      "body_parts": ["wrist", "forearm", "hand", "veins"],
+      "severity": "high",
+      "message": "The Serpent's Coil indigo bioluminescence manifests beneath Mileo's LEFT wrist.",
+      "fix": "place the Serpent's Coil lattice on the LEFT wrist"
+    },
+    {
+      "id": "kora_scar_right_ear",
+      "type": "side_lock",
+      "subject": "scar",
+      "bearer": "kora_vega",
+      "side": "right",
+      "body_parts": ["ear", "temple", "neck"],
+      "severity": "high",
+      "message": "Kora Vega's jagged extraction scar sits behind her RIGHT ear.",
+      "fix": "move Kora's extraction scar behind her RIGHT ear"
+    },
+    {
+      "id": "mileo_green_eyes",
+      "type": "attribute_lock",
+      "entity": "mileo_chen",
+      "noun": "eyes",
+      "allowed": ["green", "emerald"],
+      "vocabulary": ["blue", "brown", "amber", "grey", "gray", "black", "violet", "red", "hazel", "green", "emerald"],
+      "severity": "medium",
+      "message": "Mileo Chen has green eyes (matching the forbidden green pencil stub from childhood).",
+      "fix": "keep Mileo's eyes green"
+    },
+    {
+      "id": "freq_link_432_not_528",
+      "type": "forbidden_term",
+      "patterns": [
+        "\\bLink\\b[^.?!;]{0,55}\\b528\\s*(?:Hz|hertz)\\b",
+        "\\b528\\s*(?:Hz|hertz)\\b[^.?!;]{0,55}\\b(?:sedat|pacif|Link\\s+carrier)\\b",
+        "Serpent['’]?s\\s+Coil[^.?!;]{0,55}\\b432[-\\s]*(?:Hz|hertz)\\b",
+        "\\b(?:crystal(?:'s)?|Yggdrasil(?:\\s+One)?|open\\s+(?:harmonic\\s+)?chord|Kora|harmonic\\s+calibration)[^.?!;]{0,65}\\b432[-\\s]*(?:Hz|hertz)\\b",
+        "\\b432[-\\s]*(?:Hz|hertz)\\b[^.?!;]{0,65}\\b(?:crystal|Yggdrasil|awakening|harmonic\\s+chord)\\b"
+      ],
+      "severity": "high",
+      "message": "Frequency inversion: The Link sedates on a 432 Hz carrier; the Serpent's Coil awakens at 528 Hz.",
+      "fix": "assign 432 Hz to the Link carrier and 528 Hz to the Serpent's Coil awakening"
+    },
+    {
+      "id": "retired_pre_v7_canon_terms",
+      "type": "forbidden_term",
+      "terms": ["Neo-Veridia", "Neo Veridia", "Eli Roth", "Kora Chen", "Voice of the Void", "Precursors"],
+      "severity": "high",
+      "message": "Retired pre-v7.1 term detected (use Neo-Citania, Owen Roth, Kora Vega, Gardeners / The Witness).",
+      "fix": "replace with official v7.1 canonical names"
+    },
+    {
+      "id": "kora_not_mileo_sister",
+      "type": "forbidden_term",
+      "patterns": [
+        "\\bKora\\b[^.?!;]{0,70}\\bsister\\b",
+        "\\bsister\\b[^.?!;]{0,70}\\bKora\\b"
+      ],
+      "severity": "high",
+      "message": "Kora Vega is Mileo's Fractured partner, never his sister in v7.1 canon.",
+      "fix": "describe Kora as Mileo's unlinked Fractured partner"
+    },
+    {
+      "id": "anachronisms_21st_century",
+      "type": "forbidden_term",
+      "terms": ["smartphone", "iPhone", "Android phone", "TikTok", "Instagram", "WhatsApp", "Bitcoin", "blockchain", "ChatGPT"],
+      "severity": "medium",
+      "message": "21st-century consumer brand or anachronism in 2148–2150 setting.",
+      "fix": "replace with 2148–2150 technology (retinal overlay, slate, bone-conduction relay, local mesh)"
+    },
+    {
+      "id": "visual_bible_negatives",
+      "type": "forbidden_term",
+      "terms": ["HUD text", "Resistance logo", "Resistencia label", "NeuroSys lettering", "split-screen", "quad-split"],
+      "severity": "medium",
+      "message": "WORLD_TOKENS visual canon forbids readable clothing logos, HUD text overlays, and split-screen panels.",
+      "fix": "use blank geometric weave and pure single-frame anamorphic composition"
+    },
+    {
+      "id": "clara_lockhart_deceased",
+      "type": "status_lock",
+      "entity": "clara_lockhart",
+      "framing": ["memory", "remembered", "docket", "loss", "grief", "erasure", "deceased", "died", "dead", "ghost", "photo", "recording", "dream", "five-year-old daughter"],
+      "severity": "high",
+      "message": "Clara Lockhart is deceased prior to Chapter 1 and appears only in memory or Emma's docket.",
+      "fix": "frame Clara strictly as a memory or grief record"
+    },
+    {
+      "id": "elena_vasquez_absorbed_2102",
+      "type": "status_lock",
+      "entity": "elena_vasquez",
+      "framing": ["memory", "absorbed", "2102", "2088", "archive", "echo", "recording", "creator", "trace", "substrate", "history", "log", "voiceprint", "ghost", "consciousness matrix", "virtual expanse", "navigation array", "synthesized"],
+      "severity": "medium",
+      "message": "Dr. Elena Vásquez was absorbed into the Architect in 2102; frame appearances as archive, echo, or memory.",
+      "fix": "frame Elena Vásquez via 2088–2102 archives or substrate echoes"
+    }
+  ]
+}

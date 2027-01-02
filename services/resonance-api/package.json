@@ -1,0 +1,9 @@
+{
+  "name": "goalworld-resonance-api",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test_shot_compiler.mjs test_voice_auditor.mjs test_resonance_api.mjs"
+  }
+}
