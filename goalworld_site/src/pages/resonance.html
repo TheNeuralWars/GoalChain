@@ -140,7 +140,7 @@
       <div class="card">
         <span class="video-tag" style="color:var(--green)">Gate 01 &middot; Open Source</span>
         <h3>canon-kit continuity</h3>
-        <p>Deterministic rule checker (<a href="https://github.com/TheNeuralWars/canon-kit" rel="noopener noreferrer">MIT repo, 162 tests</a>). Flags inverted 432/528 Hz frequencies, anachronisms, protected-cast POV violations, and visual negatives in milliseconds with zero LLM cost.</p>
+        <p>Deterministic rule checker (<a href="https://github.com/TheNeuralWars/canon-kit" rel="noopener noreferrer">MIT repo, 172 tests</a>). Flags inverted 432/528 Hz frequencies, anachronisms, protected-cast POV violations, and visual negatives in milliseconds with zero LLM cost.</p>
       </div>
       <div class="card">
         <span class="video-tag" style="color:var(--purple-text)">Gate 02 &middot; Master AI Auditor</span>
@@ -306,10 +306,43 @@
         </p>
         <ul class="roadmap-list" style="margin-top:1rem">
           <li><b>Canon-trained Co-Writer &amp; Voice Auditor:</b> Draft scenes, test dialogue rhythm, and run deep pre-submission editorial passes.</li>
-          <li><b>Storyboard Pre-Viz:</b> Render palette-locked reference frames for Shot Cards.</li>
-          <li><b>Creator Recognition &amp; Editorial Acquisitions:</b> Selected commercial adaptations qualify for studio compute grants or fixed-fee editorial rights acquisitions under official studio terms once commercial billing opens.</li>
+          <li><b>Personal World-Builder (<code>canon-kit/scaffold</code>):</b> Compile your own novel, tabletop campaign, or screenplay into a dedicated canon-verifying agent and visual storyboard compiler.</li>
+          <li><b>Non-Speculative Provenance &amp; Compute Grants (<code>canon-kit/provenance</code>):</b> Accepted works earn cryptographic Merkle authorship receipts (up to 10,000 leaves per Solana Devnet anchor, zero PII) plus non-transferable closed-loop Studio Compute Vouchers &mdash; or fixed-fee editorial rights acquisitions once commercial billing opens.</li>
         </ul>
       </div>
+    </div>
+
+    <div class="card" style="margin-top: 1.75rem" id="world-builder">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem">
+        <h3 style="margin:0">Interactive Studio Preview &middot; Program Your Own World Agent (<code>canon-kit v0.2.0</code>)</h3>
+        <span class="small muted">Deterministic <code>canon@1</code> bundle + Merkle receipt preview</span>
+      </div>
+      <p class="small muted" style="margin-top:.4rem">
+        Test how <strong>GoalWorld Studio</strong> compiles any creator&rsquo;s personal universe into a verified continuity agent &mdash; the exact software capability unlocked by Studio Compute Grants:
+      </p>
+      <div class="grid grid-2" style="margin-top:.9rem;gap:.9rem">
+        <div>
+          <label for="wb-title" class="small muted"><strong>Your World Title</strong></label>
+          <input id="wb-title" type="text" value="Ashes of Glass Harbor" style="width:100%;margin-top:.3rem;padding:.55rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit" />
+        </div>
+        <div>
+          <label for="wb-hero" class="small muted"><strong>Lead Character &amp; Eye Color Lock</strong></label>
+          <input id="wb-hero" type="text" value="Captain Lyra Vance | violet" style="width:100%;margin-top:.3rem;padding:.55rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit" />
+        </div>
+        <div>
+          <label for="wb-side" class="small muted"><strong>Physical Side Lock (item/scar | left or right)</strong></label>
+          <input id="wb-side" type="text" value="brass compass | left" style="width:100%;margin-top:.3rem;padding:.55rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit" />
+        </div>
+        <div>
+          <label for="wb-forbid" class="small muted"><strong>Canonical Location &amp; Forbidden Anachronisms</strong></label>
+          <input id="wb-forbid" type="text" value="Obsidian Dock | smartphone, laser rifle" style="width:100%;margin-top:.3rem;padding:.55rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit" />
+        </div>
+      </div>
+      <div class="btn-row" style="margin-top:.95rem;align-items:center">
+        <button type="button" class="btn btn-primary" id="wb-compile">Compile Personal World Agent</button>
+        <span class="small muted" id="wb-hash" style="font-family:var(--mono)"></span>
+      </div>
+      <pre id="wb-output" style="margin:1rem 0 0;padding:1rem;border-radius:12px;background:var(--bg-elev);border:1px solid var(--line);overflow-x:auto;font-family:var(--mono);font-size:.82rem;line-height:1.5;max-height:18rem"></pre>
     </div>
 
     <div class="btn-row" style="margin-top: 2rem">
@@ -677,5 +710,67 @@
       dailyFb.textContent = "Screening Room preference saved: " + pick + ". Official 60–90s episode cuts premiere as Season 1 opens.";
     });
   });
+
+  function slugId(s, pfx) {
+    var b = String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!/^[a-z]/.test(b)) b = pfx + "_" + b;
+    return b.slice(0, 48) || (pfx + "_01");
+  }
+
+  async function compileWorldPreview() {
+    var title = (document.getElementById("wb-title").value || "Untitled World").trim();
+    var heroParts = (document.getElementById("wb-hero").value || "Lead Hero | amber").split("|");
+    var heroName = (heroParts[0] || "Lead Hero").trim();
+    var heroEyes = (heroParts[1] || "amber").trim().toLowerCase();
+    var sideParts = (document.getElementById("wb-side").value || "compass | left").split("|");
+    var sideSubj = (sideParts[0] || "compass").trim();
+    var sideDir = ((sideParts[1] || "left").trim().toLowerCase() === "right") ? "right" : "left";
+    var locParts = (document.getElementById("wb-forbid").value || "Harbor | smartphone").split("|");
+    var locName = (locParts[0] || "Harbor").trim();
+    var forbids = (locParts[1] || "smartphone").split(",").map(function (x) { return x.trim(); }).filter(Boolean);
+
+    var worldId = slugId(title, "world").replace(/_/g, "-");
+    var cid = slugId(heroName, "char");
+    var lid = slugId(locName, "loc");
+
+    var bundle = {
+      schema: "canon-kit/canon@1",
+      id: worldId,
+      title: title,
+      version: "1.0.0",
+      fictional: true,
+      entities: {
+        characters: {},
+        locations: {}
+      },
+      rules: [
+        { id: cid + "_eyes", type: "attribute_lock", entity: cid, noun: "eyes", allowed: [heroEyes], severity: "medium" },
+        { id: cid + "_side_1", type: "side_lock", subject: sideSubj, bearer: cid, side: sideDir, body_parts: ["hand", "wrist", "arm"], severity: "high" },
+        { id: "world_forbidden_anachronisms", type: "forbidden_term", terms: forbids, severity: "high" }
+      ]
+    };
+    bundle.entities.characters[cid] = { display_name: heroName, attributes: { eyes: heroEyes } };
+    bundle.entities.locations[lid] = { display_name: locName };
+
+    var canonDigest = await sha256Hex(JSON.stringify(bundle));
+    var leafDigest = await sha256Hex("\u0000" + JSON.stringify({ world_id: worldId, canon_hash: "sha256:" + canonDigest }));
+    document.getElementById("wb-hash").textContent = "canon_hash: sha256:" + canonDigest.slice(0, 16) + "… · merkle_leaf: sha256:" + leafDigest.slice(0, 12) + "…";
+
+    var preview = {
+      compiled_by: "canon-kit/scaffold v0.2.0",
+      agent_manifest: {
+        schema: "canon-kit/world-agent@1",
+        world_id: worldId,
+        canon_hash: "sha256:" + canonDigest,
+        merkle_provenance_leaf: "sha256:" + leafDigest,
+        reward_voucher_model: { schema: "canon-kit/compute-voucher@1", transferable: false, cash_value: 0, scopes: ["canon_check", "voice_audit", "world_builder"] }
+      },
+      bundle: bundle
+    };
+    document.getElementById("wb-output").textContent = JSON.stringify(preview, null, 2);
+  }
+
+  document.getElementById("wb-compile").addEventListener("click", compileWorldPreview);
+  compileWorldPreview();
 })();
 </script>
