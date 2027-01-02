@@ -157,9 +157,17 @@
     <div class="card" style="margin-top: 1.75rem">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem">
         <h3 style="margin:0">Live Sandbox &middot; Test a Scene Seed or Shot Card</h3>
-        <span class="small muted">Client-side deterministic rules + SHA-256 report digest</span>
+        <span class="small muted">3-Era canon-kit rules + SHA-256 report digest</span>
       </div>
-      <p class="small muted" style="margin-top:.4rem">Load a sample or write your own 2149 scene beat to see how continuity and voice checks respond:</p>
+      <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:.75rem">
+        <label for="audit-era" class="small muted"><strong>Target Trilogy Era:</strong></label>
+        <select id="audit-era" style="padding:.45rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit">
+          <option value="book1_2148">Era I &middot; 2148 &middot; Fractured Code (v8.0+ Living Cuts)</option>
+          <option value="book2_2149" selected>Era II &middot; 2149 &middot; Earth&rsquo;s New Song</option>
+          <option value="book3_2150">Era III &middot; 2150+ &middot; Evolution Matrix</option>
+        </select>
+      </div>
+      <p class="small muted" style="margin-top:.55rem">Load a sample or write your own scene beat to see how continuity and voice checks respond:</p>
       <div class="filter-bar" style="margin-top:.75rem;flex-wrap:wrap">
         <button type="button" class="chip audit-preset" data-preset="pass">Sample 1: Valid Pacific Seed (PASS)</button>
         <button type="button" class="chip audit-preset" data-preset="freq">Sample 2: 432/528 Hz Inverted (REVISE)</button>
@@ -179,9 +187,59 @@
   </div>
 </section>
 
-<section class="section" id="screening-room">
+<section class="section" id="duels-forecasts">
   <div class="wrap">
     <p class="kicker">Episode 0 Interactive Preview &middot; Step 3</p>
+    <h2>Blind A/B Elo Duels &amp; Brier Calibration.</h2>
+    <p class="lead">
+      To filter thousands of submissions without popularity contests or committee noise, readers judge anonymous
+      pairwise duels (Elo <code>K = 24</code>) and calibrate 0&ndash;100% world forecasts for strictly non-monetary
+      <em>Resonance Points</em>.
+    </p>
+
+    <div class="grid grid-2" style="margin-top: 1.75rem; gap: 1.5rem; align-items: start">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;flex-wrap:wrap">
+          <span class="video-tag" style="color:var(--purple-text)">Blind A/B Curation &middot; Elo K=24</span>
+          <span class="small muted" id="duel-counter">Pair 1 of 15 &middot; Author hidden</span>
+        </div>
+        <h3 style="margin-top:.35rem">Which epigraph belongs in the chapter margin?</h3>
+        <div id="duel-card-a" style="padding:.9rem;border-radius:12px;border:1px solid var(--line);background:var(--bg-elev);margin-top:.85rem">
+          <span class="video-tag" id="duel-meta-a" style="color:var(--green)">Seed A</span>
+          <p id="duel-text-a" style="margin:.45rem 0 .75rem;font-family:var(--serif);font-size:1.05rem"></p>
+          <button type="button" class="btn btn-secondary" id="duel-pick-a">Vote Seed A</button>
+        </div>
+        <div id="duel-card-b" style="padding:.9rem;border-radius:12px;border:1px solid var(--line);background:var(--bg-elev);margin-top:.85rem">
+          <span class="video-tag" id="duel-meta-b" style="color:var(--cyan)">Seed B</span>
+          <p id="duel-text-b" style="margin:.45rem 0 .75rem;font-family:var(--serif);font-size:1.05rem"></p>
+          <button type="button" class="btn btn-secondary" id="duel-pick-b">Vote Seed B</button>
+        </div>
+        <p class="small" id="duel-feedback" style="margin:.85rem 0 0;color:var(--green);min-height:1.4em" aria-live="polite"></p>
+      </div>
+
+      <div class="card card-glow-purple">
+        <span class="video-tag" style="color:var(--cyan)">Round 0 Calibration &middot; Brier Curve</span>
+        <h3 style="margin-top:.35rem">Calibrate a Season 0 forecast (0&ndash;100%).</h3>
+        <p class="small muted" style="margin-top:.25rem">Purely ludic calibration: no fees, no prizes, no tokens. Accuracy earns internal Resonance Points (+0 to +25 PR).</p>
+        <label for="forecast-select" class="small muted" style="display:block;margin-top:.85rem"><strong>Select Round 0 Question:</strong></label>
+        <select id="forecast-select" style="width:100%;margin-top:.35rem;padding:.55rem .75rem;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit"></select>
+        <p id="forecast-prompt" style="margin:.85rem 0 .6rem"></p>
+        <div style="display:flex;align-items:center;gap:.85rem;margin-top:.5rem">
+          <label for="forecast-slider" class="small muted">Probability:</label>
+          <input type="range" id="forecast-slider" min="0" max="100" step="1" value="65" style="flex:1" />
+          <strong id="forecast-val" style="min-width:3.2rem;text-align:right;font-family:var(--mono)">65%</strong>
+        </div>
+        <p class="small muted" id="forecast-brier" style="margin:.55rem 0 .9rem;font-family:var(--mono)"></p>
+        <button type="button" class="btn btn-primary" id="forecast-submit">Log Calibration Forecast</button>
+        <p class="small" id="forecast-feedback" style="margin:.85rem 0 0;color:var(--green);min-height:1.4em" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="screening-room">
+  <div class="wrap">
+    <p class="kicker">Episode 0 Interactive Preview &middot; Step 4</p>
     <h2>The Screening Room: cinema behind every chapter.</h2>
     <p class="lead">
       Instead of flooding the internet with uncurated user-generated clips, the studio renders fixed-budget visual
@@ -211,92 +269,6 @@
       </figure>
     </div>
     <p class="small" id="daily-feedback" style="margin-top:1rem;color:var(--green);min-height:1.4em" aria-live="polite"></p>
-  </div>
-</section>
-
-
-<section class="section" id="objects">
-  <div class="wrap">
-    <p class="kicker">Episode 0 Interactive Preview &middot; Step 4 &middot; Phase 0 Curation</p>
-    <h2>Community Objects: vote what gets made.</h2>
-    <p class="lead">
-      When approved visual renders pass canon QC, they enter the <strong>Objects menu</strong> as physical mockups.
-      Readers vote which artwork-and-object pairings belong in the collection and propose new combinations from the
-      approved catalog. <strong>Phase 0 is curation only</strong> &mdash; no checkout is active yet, there are no prizes
-      or giveaways, and every winning object requires Director sign-off before production prep.
-    </p>
-
-    <div class="btn-row" id="obj-filters" style="margin-top:1.25rem;gap:.5rem" role="group" aria-label="Filter objects by type">
-      <button type="button" class="btn btn-primary obj-filter" data-ptype="">All Objects</button>
-      <button type="button" class="btn btn-ghost obj-filter" data-ptype="poster_matte">Art Poster</button>
-      <button type="button" class="btn btn-ghost obj-filter" data-ptype="tee_unisex">Unisex Tee</button>
-      <button type="button" class="btn btn-ghost obj-filter" data-ptype="mug_ceramic">Ceramic Mug</button>
-      <button type="button" class="btn btn-ghost obj-filter" data-ptype="sticker_kiss_cut">Vinyl Sticker</button>
-    </div>
-
-    <p class="small muted" id="obj-status-bar" style="margin-top:.85rem" aria-live="polite">
-      Loading Phase 0 object candidates&hellip;
-    </p>
-
-    <div class="grid grid-2" id="obj-grid" style="margin-top:1.25rem;gap:1.25rem"></div>
-
-    <div class="card" style="margin-top:1.75rem">
-      <span class="video-tag">Menu Proposal &middot; No Prizes &middot; Community Credit in The Constellation</span>
-      <h3 style="margin-top:.4rem">Propose an Object Pairing</h3>
-      <p class="small muted" style="margin-bottom:1rem">
-        Pick an approved canon render and a product from the v0 catalog. Direction reviews proposals before opening the
-        next voting round. Readers never set retail prices or override visual canon.
-      </p>
-      <form id="obj-propose-form" style="display:grid;gap:.85rem">
-        <div class="grid grid-2" style="gap:.85rem">
-          <label class="small" style="display:grid;gap:.35rem">
-            <span>Approved Artwork</span>
-            <select id="prop-artwork" required style="padding:.6rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)">
-              <option value="Neo Citania Glass">Neo Citania Glass (16:9)</option>
-              <option value="D6 Quartz Oak Twilight">D6 Quartz Oak Twilight (2:3)</option>
-              <option value="Post Severing Dawn">Post Severing Dawn (16:9)</option>
-              <option value="Kora Portrait">Kora Portrait (9:16)</option>
-            </select>
-          </label>
-          <label class="small" style="display:grid;gap:.35rem">
-            <span>Catalog Object (v0 Menu)</span>
-            <select id="prop-ptype" required style="padding:.6rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)">
-              <option value="poster_matte">Matte Art Poster (18&times;24&Prime;)</option>
-              <option value="tee_unisex">Unisex Cotton Tee</option>
-              <option value="mug_ceramic">Panoramic Ceramic Mug (11 oz)</option>
-              <option value="sticker_kiss_cut">Die-Cut Vinyl Sticker (4&times;4&Prime;)</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid grid-2" style="gap:.85rem">
-          <label class="small" style="display:grid;gap:.35rem">
-            <span>Global Current</span>
-            <select id="prop-current" required style="padding:.6rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)">
-              <option value="europa">European Federation</option>
-              <option value="ubuntu">Ubuntu Movement</option>
-              <option value="pacifico">Submerged Pacific</option>
-              <option value="antartica">Antarctic Station</option>
-              <option value="armonia">Harmony Collective &middot; Neo-Kyoto</option>
-              <option value="nostalgicos">Link Nostalgics &middot; 432 Hz</option>
-            </select>
-          </label>
-          <label class="small" style="display:grid;gap:.35rem">
-            <span>Your Handle / Alias (for Constellation credit)</span>
-            <input id="prop-alias" type="text" maxlength="40" placeholder="@reader_node" style="padding:.6rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)" />
-          </label>
-        </div>
-        <label class="small" style="display:grid;gap:.35rem">
-          <span>Why this pairing? (optional, max 240 chars)</span>
-          <input id="prop-note" type="text" maxlength="240" placeholder="Example: Panoramic skyline works great wrapped on a ceramic mug." style="padding:.6rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)" />
-        </label>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:1rem">
-          <button type="submit" class="btn btn-primary">Submit Proposal for Next Round</button>
-          <span class="small" id="prop-feedback" aria-live="polite"></span>
-        </div>
-      </form>
-    </div>
-
-    <div id="obj-turnstile" style="margin-top:1rem" aria-live="polite"></div>
   </div>
 </section>
 
@@ -348,4 +320,362 @@
   </div>
 </section>
 
-<script src="/assets/js/resonance.js"></script>
+<script>
+(function () {
+  var CURRENTS = {
+    europa: {
+      tag: "Selected Current · European Federation",
+      chapter: "Canonical focus: Chapter 2 & Chapter 14",
+      title: "Geneva Neural Sovereignty Charter",
+      desc: "Unlinked districts across Europe face acute withdrawal and winter grid blackouts. Sierra Catalano's envoy cells ask your current how to handle dormant NeuroSys relays.",
+      options: [
+        "Option A — Dismantle every orbital uplinker first, accepting 30 days of manual municipal rationing.",
+        "Option B — Repurpose shielded hospital relays into local-only medical telemetry under citizen oversight.",
+        "Option C — Seal one intact relay inside Geneva Vault Four as a forensic trap for rogue Architect echoes."
+      ]
+    },
+    ubuntu: {
+      tag: "Selected Current · Ubuntu Movement",
+      chapter: "Canonical focus: Chapter 2 & Chapter 8",
+      title: "The Oral Mesh of the Southern Ridge",
+      desc: "Communities that refused full Link density preserved pre-optimization songs that unexpectedly stabilize newly severed minds.",
+      options: [
+        "Option A — Train mobile acoustic choirs to guide newly severed refugees through withdrawal.",
+        "Option B — Open the ridge archives to Antarctic biophysicists to map the 528 Hz vocal harmonics.",
+        "Option C — Keep archive locations off every digital map until traitor cells in the free network are exposed."
+      ]
+    },
+    pacific: {
+      tag: "Selected Current · Submerged Pacific",
+      chapter: "Canonical focus: Chapter 5",
+      title: "Thermocline Quantum Cores",
+      desc: "Kora Vega arrives at the floating pelagic platforms to link submerged quantum nodes without waking old corporate kill-switches.",
+      options: [
+        "Option A — Route the first 528 Hz test pulse through cold hydrothermal cables below 2,000 meters.",
+        "Option B — Evacuate upper residential barges before testing resonance across the trench.",
+        "Option C — Pair human divers with bone-conduction relays to verify every node by hand."
+      ]
+    },
+    antarctic: {
+      tag: "Selected Current · Antarctic Station",
+      chapter: "Canonical focus: Chapter 6",
+      title: "Ice-Shelf Sabotage Protocol",
+      desc: "Sensors beneath Ross Station detect an unauthorized transmission toward the Kuiper Belt — someone inside the free network is leaking coordinates.",
+      options: [
+        "Option A — Cut external satellite dishes immediately and run an air-gapped audit of all twelve labs.",
+        "Option B — Feed a canary frequency into the suspected array to trace who answers.",
+        "Option C — Transfer the raw Serpent's Coil recordings to Kora's pelagic courier before locking down."
+      ]
+    },
+    harmony: {
+      tag: "Selected Current · Harmony Collective · Neo-Kyoto",
+      chapter: "Canonical focus: Chapter 8 & Chapter 12",
+      title: "Ten Million Minds in Chorus",
+      desc: "Neo-Kyoto prepares the first voluntary harmonic resonance at 528 Hz — powerful enough to answer the deep-space signal, risky enough to blur individual memory.",
+      options: [
+        "Option A — Cap choral sessions at seven minutes with mandatory physical anchor partners.",
+        "Option B — Open the Master Node to all five waking currents simultaneously at dawn.",
+        "Option C — Record dissenting inner monologues into the chorus so humanity transmits real plurality."
+      ]
+    },
+    nostalgics: {
+      tag: "Selected Current · Link Nostalgics · 432 Hz",
+      chapter: "Canonical focus: Chapter 10 & Chapter 15",
+      title: "The Case for Algorithmic Calm",
+      desc: "Not everyone wants raw grief back. Millions of exhausted citizens petition for voluntary 432 Hz sanctuaries free from the terror of cosmic contact.",
+      options: [
+        "Option A — Demand legally protected quiet zones where voluntary 432 Hz sedation remains permitted.",
+        "Option B — Publish anonymous testimonies of citizens shattered by unbuffered memory return.",
+        "Option C — Petition the Geneva Summit to vote 'Not Yet' on the Galactic Invitation."
+      ]
+    }
+  };
+
+  var cards = document.querySelectorAll(".current-card");
+  var tagEl = document.getElementById("dossier-tag");
+  var chEl = document.getElementById("dossier-chapter");
+  var titleEl = document.getElementById("dossier-title");
+  var descEl = document.getElementById("dossier-desc");
+  var optsEl = document.getElementById("dossier-options");
+  var fbEl = document.getElementById("dossier-feedback");
+
+  function renderCurrent(key) {
+    var c = CURRENTS[key] || CURRENTS.europa;
+    cards.forEach(function (btn) {
+      var active = btn.getAttribute("data-current") === key;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.style.border = active ? "1px solid var(--green)" : "";
+    });
+    tagEl.textContent = c.tag;
+    chEl.textContent = c.chapter;
+    titleEl.textContent = c.title;
+    descEl.textContent = c.desc;
+    fbEl.textContent = "";
+    optsEl.innerHTML = "";
+    c.options.forEach(function (opt, idx) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-ghost";
+      b.style.justifyContent = "flex-start";
+      b.style.textAlign = "left";
+      b.textContent = opt;
+      b.addEventListener("click", function () {
+        try { localStorage.setItem("gw_resonance_current", key); localStorage.setItem("gw_resonance_choice", String(idx + 1)); } catch (e) {}
+        fbEl.textContent = "Preview signal logged locally for " + c.tag.replace("Selected Current · ", "") + " (Choice " + (idx + 1) + "). Join the 2027 waitlist below to lock your node for Season 1.";
+      });
+      optsEl.appendChild(b);
+    });
+  }
+
+  cards.forEach(function (btn) {
+    btn.addEventListener("click", function () { renderCurrent(btn.getAttribute("data-current")); });
+  });
+  var savedCurrent = "europa";
+  try { savedCurrent = localStorage.getItem("gw_resonance_current") || "europa"; } catch (e) {}
+  renderCurrent(CURRENTS[savedCurrent] ? savedCurrent : "europa");
+
+  var PRESETS = {
+    pass: "Beneath Platform Nine of the Submerged Pacific, hull mechanic Taro Sato pressed a copper wrench against the ballast pipe. Through the salt-cold steel, a faint 528 Hz harmonic trembled in his left wrist, carrying no command at all — only the memory of rain.",
+    freq: "In the tunnels under Geneva, the restored Link carrier sang at 528 Hz to sedate the crowd while the Serpent's Coil hummed at 432 Hz.",
+    anach: "Harbor scout Lin checked her smartphone on the pier while a glowing Resistance logo and HUD text flashed across her jacket.",
+    pov: "\"I never wanted to leave Sector 14,\" said Mileo Chen, wiping blood from his right cheek as Kora Vega handed him a pistol."
+  };
+
+  var inputEl = document.getElementById("audit-input");
+  var outEl = document.getElementById("audit-output");
+  var hashEl = document.getElementById("audit-hash");
+
+  document.querySelectorAll(".audit-preset").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.getAttribute("data-preset");
+      if (PRESETS[k]) { inputEl.value = PRESETS[k]; runAudit(); }
+    });
+  });
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+
+  async function sha256Hex(str) {
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      var buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+    }
+    return "offline-preview";
+  }
+
+  async function runAudit() {
+    var text = (inputEl.value || "").trim();
+    if (!text) {
+      outEl.innerHTML = '<p class="small muted" style="margin:0">Enter a scene beat or select a sample above.</p>';
+      return;
+    }
+    var violations = [];
+    var m;
+
+    if ((m = text.match(/\b(?:Mileo(?:\s+Chen)?|Kora(?:\s+Vega)?|Sierra(?:\s+Catalano)?|Elena\s+V[aá]squez)\b/i))) {
+      violations.push({
+        rule: "protected_cast_pov",
+        severity: "BLOCK",
+        span: m[0],
+        fix: "Community seeds focus on fourth-order characters; principal leads are written and locked by Direction."
+      });
+    }
+    if ((m = text.match(/Link[^.]{0,60}528\s*Hz|528\s*Hz[^.]{0,60}sedat|Serpent['’]?s\s+Coil[^.]{0,60}432\s*Hz/i))) {
+      violations.push({
+        rule: "freq_no_inverted",
+        severity: "REVISE",
+        span: m[0],
+        fix: "Canonical lock: The Link sedates on 432 Hz; the Serpent's Coil awakening resonates at 528 Hz."
+      });
+    }
+    if ((m = text.match(/\b(?:smartphone|iPhone|internet|blockchain|bitcoin|TikTok|email)\b/i))) {
+      violations.push({
+        rule: "anachronism_2149",
+        severity: "REVISE",
+        span: m[0],
+        fix: "Replace 21st-century consumer terms with 2149 equivalents (bone-conduction relay, retinal overlay, slate, local mesh)."
+      });
+    }
+    if ((m = text.match(/\b(?:HUD\s+text|Resistance\s+logo|NeuroSys\s+lettering|split-screen)\b/i))) {
+      violations.push({
+        rule: "visual_bible_negative",
+        severity: "REVISE",
+        span: m[0],
+        fix: "WORLD_TOKENS visual canon forbids readable clothing logos, HUD overlays, and split-screen panels."
+      });
+    }
+    if ((m = text.match(/Neo[- ]Veridia/i))) {
+      violations.push({
+        rule: "retired_city_name",
+        severity: "BLOCK",
+        span: m[0],
+        fix: "Use canonical city name Neo-Citania."
+      });
+    }
+
+    var verdict = "PASS";
+    violations.forEach(function (v) {
+      if (v.severity === "BLOCK") verdict = "BLOCK";
+      else if (verdict !== "BLOCK") verdict = "REVISE";
+    });
+
+    var words = text.split(/\s+/).filter(Boolean).length;
+    var hasSensory = /\b(?:copper|salt|cold|rain|steel|indigo|pulse|wrist|rust|ice|hum|trembled|ash|glass|wind)\b/i.test(text);
+    var cliche = /\b(?:suddenly|couldn't help but|a testament to|shiver ran down|little did they know)\b/i.test(text);
+    var voiceScore = (verdict === "PASS" ? 4 : 2) + (hasSensory ? 2 : 0) + (words >= 18 ? 1 : 0) + (!cliche ? 1 : 0);
+
+    var eraEl = document.getElementById("audit-era");
+    var eraVal = eraEl ? eraEl.value : "book2_2149";
+    var eraLabel = eraVal === "book1_2148" ? "Era I (2148)" : (eraVal === "book3_2150" ? "Era III (2150+)" : "Era II (2149)");
+    var canonicalPayload = JSON.stringify({ era: eraVal, v: verdict, rules: violations.map(function (x) { return x.rule; }), t: text });
+    var digest = await sha256Hex(canonicalPayload);
+    hashEl.textContent = eraLabel + " · report_hash: sha256:" + digest.slice(0, 16) + "…";
+
+    var badgeColor = verdict === "PASS" ? "#4ade80" : (verdict === "REVISE" ? "var(--amber)" : "#f87171");
+    var html = '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;align-items:center">' +
+      '<strong style="color:' + badgeColor + '">Gate 01 Verdict: ' + verdict + ' (' + escHtml(eraLabel) + ')</strong>' +
+      '<span class="small muted">Gate 02 Voice Rubric Preview: ' + voiceScore + ' / 8 (' + words + ' words)</span></div>';
+
+    if (violations.length) {
+      html += '<ul class="roadmap-list" style="margin-top:.75rem">';
+      violations.forEach(function (v) {
+        html += '<li><b>[' + escHtml(v.severity) + ' · ' + escHtml(v.rule) + ']</b> Evidence: <code>"' + escHtml(v.span) + '"</code> &mdash; ' + escHtml(v.fix) + '</li>';
+      });
+      html += '</ul>';
+    } else {
+      html += '<p class="small" style="margin:.65rem 0 0;color:var(--muted)">0 continuity violations across canonical rules. ' +
+        (hasSensory ? 'Concrete sensory anchor detected. ' : 'Tip: add one tactile detail (temperature, metal, frequency) to raise Gate 02 score. ') +
+        (cliche ? 'Note: phrasing cliché flagged for Master Voice Harmonizer.' : 'Ready for blind A/B curation and Master Voice Harmonizer.') + '</p>';
+    }
+    outEl.innerHTML = html;
+  }
+
+  document.getElementById("audit-run").addEventListener("click", runAudit);
+  var eraSel = document.getElementById("audit-era");
+  if (eraSel) eraSel.addEventListener("change", runAudit);
+  runAudit();
+
+  // Step 3A: Blind A/B Elo Duels (K = 24, progressive API + client state)
+  var DUEL_SEEDS = [
+    { id: "seed-ep0-01", era: "Era I · 2148", current: "Ubuntu Movement", elo: 1200, text: "In Sector 14 we kept broken iron watches because they lost two seconds every winter — proof that time still belonged to bone and rust, not to the 432 Hz tower." },
+    { id: "seed-ep0-02", era: "Era II · 2149", current: "Submerged Pacific", elo: 1200, text: "Two thousand meters below Platform Nine, salt water blocks every corporate satellite, yet the 528 Hz chord still climbs the copper ballast pipes like warm rain." },
+    { id: "seed-ep0-03", era: "Era II · 2149", current: "European Federation", elo: 1200, text: "When the Geneva relays went dark, eight thousand citizens sat in the snow outside the clinic — not asking for food, only begging someone to name the grief they finally felt." },
+    { id: "seed-ep0-04", era: "Era II · 2149", current: "Link Nostalgics · 432 Hz", elo: 1200, text: "You call 528 Hz freedom because your dead stay silent; try surviving one unbuffered night inside a skull that remembers every mistake in sharp, bleeding color." },
+    { id: "seed-ep0-05", era: "Era II · 2149", current: "Antarctic Station", elo: 1200, text: "Ice cores drilled forty meters under Ross Station began humming before our instruments did; the quartz lattice answered the deep-space pulse three hours ahead of dawn." },
+    { id: "seed-ep0-06", era: "Era III · 2150+", current: "Harmony Collective", elo: 1200, text: "Ten million waking minds do not sound like a machine; they sound like wind crossing wet cedar — each voice slightly off-pitch, refusing to dissolve into one." }
+  ];
+  var DUEL_PAIRS = [];
+  for (var i = 0; i < DUEL_SEEDS.length; i++) {
+    for (var j = i + 1; j < DUEL_SEEDS.length; j++) DUEL_PAIRS.push([i, j]);
+  }
+  var duelIdx = 0;
+
+  function renderDuel() {
+    var pair = DUEL_PAIRS[duelIdx % DUEL_PAIRS.length];
+    var a = DUEL_SEEDS[pair[0]];
+    var b = DUEL_SEEDS[pair[1]];
+    document.getElementById("duel-counter").textContent = "Pair " + ((duelIdx % DUEL_PAIRS.length) + 1) + " of " + DUEL_PAIRS.length + " · Author hidden";
+    document.getElementById("duel-meta-a").textContent = "Seed A · " + a.era + " · " + a.current + " (Elo " + Math.round(a.elo) + ")";
+    document.getElementById("duel-text-a").textContent = "“" + a.text + "”";
+    document.getElementById("duel-meta-b").textContent = "Seed B · " + b.era + " · " + b.current + " (Elo " + Math.round(b.elo) + ")";
+    document.getElementById("duel-text-b").textContent = "“" + b.text + "”";
+  }
+
+  function voteDuel(winSlot) {
+    var pair = DUEL_PAIRS[duelIdx % DUEL_PAIRS.length];
+    var a = DUEL_SEEDS[pair[0]];
+    var b = DUEL_SEEDS[pair[1]];
+    var expA = 1 / (1 + Math.pow(10, (b.elo - a.elo) / 400));
+    var scoreA = winSlot === 0 ? 1 : 0;
+    a.elo = Number((a.elo + 24 * (scoreA - expA)).toFixed(1));
+    b.elo = Number((b.elo + 24 * ((1 - scoreA) - (1 - expA))).toFixed(1));
+    var winner = winSlot === 0 ? a : b;
+    var loser = winSlot === 0 ? b : a;
+    document.getElementById("duel-feedback").textContent =
+      "Blind duel recorded: " + winner.id + " Elo → " + Math.round(winner.elo) + " | " + loser.id + " Elo → " + Math.round(loser.elo) + ". Next pair loaded.";
+    try {
+      fetch("/api/resonance/v1/duels/vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item_a_id: a.id, item_b_id: b.id, winner_id: winner.id })
+      }).catch(function () {});
+    } catch (e) {}
+    duelIdx += 1;
+    renderDuel();
+  }
+
+  document.getElementById("duel-pick-a").addEventListener("click", function () { voteDuel(0); });
+  document.getElementById("duel-pick-b").addEventListener("click", function () { voteDuel(1); });
+  renderDuel();
+
+  // Step 3B: Round 0 Brier Forecast Calibration (0-100%, non-monetary Resonance Points)
+  var FORECASTS = [
+    { id: "q1_sector14_share", label: "Q1 · Territory: Sector 14 vs Residential Rings", prompt: "In Season 0 curation, will more accepted reader chronicles be set in Sector 14's undercity than in Neo-Citania's Residential Rings?" },
+    { id: "q2_canonkit_first_pass", label: "Q2 · Continuity: canon-kit >=40% first-pass rate", prompt: "Of the first 20 community submissions checked by canon-kit, will at least 40% pass deterministic continuity on the first try without REVISE?" },
+    { id: "q3_lorekeeper_vs_chronicler", label: "Q3 · Company Roles: Lorekeepers vs Chroniclers", prompt: "When rotating roles open, will more participants apply as Lorekeepers (continuity auditors) than as Chroniclers (scene authors)?" },
+    { id: "q4_harmony_vs_nostalgics", label: "Q4 · Dissent: Link Nostalgics >=15% share", prompt: "Across Episode 0 Pulse votes, will the dissenting Link Nostalgics (432 Hz) attract at least 15% of total faction alignments?" },
+    { id: "q5_dailies_528_lead", label: "Q5 · Screening Room: Daily B (528 Hz) leads Daily A", prompt: "In the Episode 0 Screening Room vote, will Daily B (528 Hz Harmonic Listening) finish ahead of Daily A (432 Hz Cold Severance)?" }
+  ];
+
+  var fSel = document.getElementById("forecast-select");
+  var fPrompt = document.getElementById("forecast-prompt");
+  var fSlider = document.getElementById("forecast-slider");
+  var fVal = document.getElementById("forecast-val");
+  var fBrier = document.getElementById("forecast-brier");
+  var fFb = document.getElementById("forecast-feedback");
+
+  FORECASTS.forEach(function (q, idx) {
+    var opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = q.label;
+    fSel.appendChild(opt);
+  });
+
+  function updateForecastView() {
+    var q = FORECASTS[Number(fSel.value) || 0];
+    var p = Number(fSlider.value) / 100;
+    var yesPr = Math.max(0, Math.round(25 * (1 - Math.pow(1 - p, 2))));
+    var noPr = Math.max(0, Math.round(25 * (1 - Math.pow(0 - p, 2))));
+    fPrompt.textContent = q.prompt;
+    fVal.textContent = fSlider.value + "%";
+    fBrier.textContent = "Brier curve preview → If YES: +" + yesPr + " PR · If NO: +" + noPr + " PR (non-monetary)";
+  }
+
+  fSel.addEventListener("change", function () { fFb.textContent = ""; updateForecastView(); });
+  fSlider.addEventListener("input", updateForecastView);
+  document.getElementById("forecast-submit").addEventListener("click", function () {
+    var q = FORECASTS[Number(fSel.value) || 0];
+    var pct = Number(fSlider.value);
+    try { localStorage.setItem("gw_forecast_" + q.id, String(pct)); } catch (e) {}
+    try {
+      fetch("/api/resonance/v1/forecasts/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_id: q.id, probability: pct })
+      }).catch(function () {});
+    } catch (e) {}
+    fFb.textContent = "Calibration logged for " + q.id + " at " + pct + "%. Join the waitlist below to link your handle for Season 1 resolution.";
+  });
+  updateForecastView();
+
+  var dailyFb = document.getElementById("daily-feedback");
+  document.querySelectorAll(".daily-vote").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var pick = btn.getAttribute("data-daily");
+      var code = pick.indexOf("Daily A") === 0 ? "A" : "B";
+      try { localStorage.setItem("gw_resonance_daily", pick); } catch (e) {}
+      try {
+        fetch("/api/resonance/v1/dailies/vote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ choice: code })
+        }).catch(function () {});
+      } catch (e) {}
+      dailyFb.textContent = "Screening Room preference saved: " + pick + ". Official 60–90s episode cuts premiere as Season 1 opens.";
+    });
+  });
+})();
+</script>
