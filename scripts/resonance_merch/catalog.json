@@ -15,8 +15,8 @@
       "label": "Matte Art Poster (18×24″)",
       "short_label": "Art Poster",
       "aspect": "portrait_or_wide",
-      "printful_product_id": 1,
-      "printful_variant_id": 1349,
+      "provider_product_id": 1,
+      "provider_variant_id": 1349,
       "placement": "default",
       "eu_fulfillment": "Riga / Barcelona",
       "notes": "Best fit for 2:3 cover studies and 16:9 key art."
@@ -26,8 +26,8 @@
       "label": "Unisex Cotton Tee",
       "short_label": "Unisex Tee",
       "aspect": "portrait",
-      "printful_product_id": 71,
-      "printful_variant_id": 4017,
+      "provider_product_id": 71,
+      "provider_variant_id": 4017,
       "placement": "front",
       "eu_fulfillment": "Riga / Barcelona",
       "notes": "Centered chest print on charcoal/black heavyweight cotton."
@@ -37,8 +37,8 @@
       "label": "Panoramic Ceramic Mug (11 oz)",
       "short_label": "Ceramic Mug",
       "aspect": "wide",
-      "printful_product_id": 19,
-      "printful_variant_id": 1320,
+      "provider_product_id": 19,
+      "provider_variant_id": 1320,
       "placement": "default",
       "eu_fulfillment": "Riga / Barcelona",
       "notes": "Wrap-around print suited for 16:9 Neo-Citania landscapes."
@@ -48,8 +48,8 @@
       "label": "Die-Cut Vinyl Sticker (4×4″)",
       "short_label": "Vinyl Sticker",
       "aspect": "square_or_portrait",
-      "printful_product_id": 358,
-      "printful_variant_id": 10164,
+      "provider_product_id": 358,
+      "provider_variant_id": 10164,
       "placement": "default",
       "eu_fulfillment": "Riga / Barcelona",
       "notes": "Low-friction collectible for portraits and faction emblems."

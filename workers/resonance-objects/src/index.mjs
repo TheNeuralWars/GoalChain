@@ -4,7 +4,7 @@
  * Menu-vote curation & product proposals backed by Cloudflare D1.
  * Strict Phase 0 guards:
  * - Free menu vote (no prizes, no checkout, community does not set prices/canon).
- * - Anti-abuse: 1 vote per device/session hash per candidate + D1 sliding rate limit.
+ * - Anti-abuse: 1 vote per salted CF-Connecting-IP hash per candidate + atomic D1 rate limits + Turnstile.
  * - Director sign-off ("Firma de Nico") required before Printful draft creation.
  * - PRINTFUL_API_KEY optional: dry-run payload when absent, draft-only sync product when set.
  */
@@ -14,32 +14,32 @@ export const ALLOWED_PRODUCTS = {
     type: "poster_matte",
     label: "Matte Art Poster (18×24″)",
     short_label: "Art Poster",
-    printful_product_id: 1,
-    printful_variant_id: 1349,
+    provider_product_id: 1,
+    provider_variant_id: 1349,
     placement: "default"
   },
   tee_unisex: {
     type: "tee_unisex",
     label: "Unisex Cotton Tee",
     short_label: "Unisex Tee",
-    printful_product_id: 71,
-    printful_variant_id: 4017,
+    provider_product_id: 71,
+    provider_variant_id: 4017,
     placement: "front"
   },
   mug_ceramic: {
     type: "mug_ceramic",
     label: "Panoramic Ceramic Mug (11 oz)",
     short_label: "Ceramic Mug",
-    printful_product_id: 19,
-    printful_variant_id: 1320,
+    provider_product_id: 19,
+    provider_variant_id: 1320,
     placement: "default"
   },
   sticker_kiss_cut: {
     type: "sticker_kiss_cut",
     label: "Die-Cut Vinyl Sticker (4×4″)",
     short_label: "Vinyl Sticker",
-    printful_product_id: 358,
-    printful_variant_id: 10164,
+    provider_product_id: 358,
+    provider_variant_id: 10164,
     placement: "default"
   }
 };
@@ -53,17 +53,44 @@ export const ALLOWED_CURRENTS = new Set([
   "nostalgicos"
 ]);
 
-const BANNED_PROPOSAL_RE = /\b(?:invest(?:ment|ors?)?|revenue[- ]share|play[- ]to[- ]earn|buyback|ai voices?|neo[- ]veridia|giveaway|lottery|raffle)\b/i;
+const BANNED_PROPOSAL_RE = /\b(?:invest(?:ment|ments|ors?)?|revenue[- ]share|play[- ]to[- ]earn|buyback|ai voices?|neo[- ]veridia|giveaway|lottery|raffle|profits?|profitable|roi|pre[- ]?sales?|token[- ]+values?)\b/i;
+
+export const APPROVED_ARTWORKS = Object.freeze({
+  "Neo Citania Glass": "keyart_web_book2/KA01_loc_neo_citania_glass_16x9.png",
+  "D6 Quartz Oak Twilight": "keyart_web_book2/KA08_cov_d6_quartz_oak_twilight_2x3.png",
+  "Post Severing Dawn": "keyart_web_book2/KA10_b2_post_severing_dawn_16x9.png",
+  "Kora Portrait": "vertical_keyart_9x16/VKA07_kora_portrait_9x16.png"
+});
+
+const PUBLIC_CANDIDATE_COLUMNS = [
+  "id", "title", "artwork_title", "current_key", "chapter_ref", "product_type",
+  "product_label", "mockup_url", "proposer_alias", "status", "votes_count", "created_at"
+];
+
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self' https://app.kit.com",
+  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self' data:",
+  "media-src 'self' https://goalworld.fun",
+  "connect-src 'self' https://app.kit.com https://challenges.cloudflare.com",
+  "frame-src https://challenges.cloudflare.com"
+].join("; ");
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(data), {
+  return new Response(status === 204 ? null : JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Device-Id",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
       ...extraHeaders
     }
   });
@@ -77,14 +104,24 @@ export async function sha256Hex(input) {
     .join("");
 }
 
-function timingSafeEqual(a, b) {
+async function timingSafeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
-  if (a.length !== b.length) return false;
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b))
+  ]);
+  const x = new Uint8Array(ha), y = new Uint8Array(hb);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
+}
+
+function canonicalArtwork(ref) {
+  for (const [title, path] of Object.entries(APPROVED_ARTWORKS)) {
+    if (ref === title || ref === path) return title;
+  }
+  return null;
 }
 
 export function validateProposal(body) {
@@ -97,10 +134,10 @@ export function validateProposal(body) {
   const alias = String(body.proposer_alias || "Anonymous Node").trim().slice(0, 40) || "Anonymous Node";
   const note = String(body.note || "").trim();
 
-  if (!artworkRef || artworkRef.length > 120) {
+  if (typeof body.artwork_ref !== "string" || !artworkRef || artworkRef.length > 120) {
     return { ok: false, error: "Choose an approved artwork reference (1–120 chars)." };
   }
-  if (!ALLOWED_PRODUCTS[productType]) {
+  if (!Object.hasOwn(ALLOWED_PRODUCTS, productType)) {
     return { ok: false, error: "Product type must be chosen from the approved v0 menu." };
   }
   if (!ALLOWED_CURRENTS.has(currentKey)) {
@@ -113,10 +150,14 @@ export function validateProposal(body) {
   if (BANNED_PROPOSAL_RE.test(combined)) {
     return { ok: false, error: "Proposal contains restricted canon or policy language." };
   }
+  const approvedArtwork = canonicalArtwork(artworkRef);
+  if (!approvedArtwork) {
+    return { ok: false, error: "Choose an approved artwork reference." };
+  }
   return {
     ok: true,
     clean: {
-      artwork_ref: artworkRef,
+      artwork_ref: approvedArtwork,
       product_type: productType,
       current_key: currentKey,
       proposer_alias: alias,
@@ -126,32 +167,22 @@ export function validateProposal(body) {
 }
 
 export async function checkRateLimit(db, bucketKey, maxRequests, windowSeconds, nowSec = Math.floor(Date.now() / 1000)) {
-  const row = await db
-    .prepare("SELECT window_start, count FROM rate_limits WHERE bucket_key = ?")
-    .bind(bucketKey)
-    .first();
+  const row = await db.prepare(
+    "INSERT INTO rate_limits (bucket_key, window_start, count) VALUES (?, ?, 1) " +
+    "ON CONFLICT(bucket_key) DO UPDATE SET " +
+    "count = CASE WHEN ? - rate_limits.window_start >= ? THEN 1 ELSE MIN(rate_limits.count + 1, ?) END, " +
+    "window_start = CASE WHEN ? - rate_limits.window_start >= ? THEN ? ELSE rate_limits.window_start END " +
+    "RETURNING window_start, count"
+  ).bind(bucketKey, nowSec, nowSec, windowSeconds, maxRequests + 1, nowSec, windowSeconds, nowSec).first();
 
-  if (!row || nowSec - Number(row.window_start) >= windowSeconds) {
-    await db
-      .prepare("INSERT OR REPLACE INTO rate_limits (bucket_key, window_start, count) VALUES (?, ?, 1)")
-      .bind(bucketKey, nowSec)
-      .run();
-    return { allowed: true, remaining: maxRequests - 1 };
+  const count = Number(row.count);
+  if (count > maxRequests) {
+    return { allowed: false, remaining: 0, retry_after: Math.max(1, windowSeconds - (nowSec - Number(row.window_start))) };
   }
-
-  const nextCount = Number(row.count) + 1;
-  if (nextCount > maxRequests) {
-    return { allowed: false, remaining: 0, retry_after: windowSeconds - (nowSec - Number(row.window_start)) };
-  }
-
-  await db
-    .prepare("UPDATE rate_limits SET count = ? WHERE bucket_key = ?")
-    .bind(nextCount, bucketKey)
-    .run();
-  return { allowed: true, remaining: maxRequests - nextCount };
+  return { allowed: true, remaining: maxRequests - count };
 }
 
-export function buildPrintfulPayload(candidate, phase0 = true) {
+export function buildPrintfulPayload(candidate) {
   const product = ALLOWED_PRODUCTS[candidate.product_type];
   if (!product) {
     throw new Error("Unsupported product_type: " + candidate.product_type);
@@ -161,14 +192,14 @@ export function buildPrintfulPayload(candidate, phase0 = true) {
       external_id: candidate.id,
       name: candidate.title + " (Made with AI)",
       thumbnail: candidate.mockup_url,
-      is_ignored: Boolean(phase0)
+      is_ignored: true
     },
     sync_variants: [
       {
         external_id: candidate.id + "_v1",
-        variant_id: product.printful_variant_id,
-        retail_price: phase0 ? "0.00" : "24.00",
-        is_ignored: Boolean(phase0),
+        variant_id: product.provider_variant_id,
+        retail_price: "0.00",
+        is_ignored: true,
         files: [
           {
             type: product.placement,
@@ -180,45 +211,89 @@ export function buildPrintfulPayload(candidate, phase0 = true) {
   };
 }
 
-function checkAdminAuth(request, env) {
+async function checkAdminAuth(request, env) {
   if (!env.ADMIN_TOKEN) {
     return { ok: false, status: 503, error: "Director sign-off token (ADMIN_TOKEN) is not configured on this preview." };
   }
   const auth = request.headers.get("Authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!timingSafeEqual(token, String(env.ADMIN_TOKEN))) {
+  if (!await timingSafeEqual(token, String(env.ADMIN_TOKEN))) {
     return { ok: false, status: 401, error: "Unauthorized director sign-off token." };
   }
   return { ok: true };
 }
 
-async function getVoterIdentity(request, env, bodyDeviceId = "") {
-  const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "local";
-  const deviceId = String(bodyDeviceId || request.headers.get("X-Device-Id") || "").trim().slice(0, 80);
-  const salt = String(env.VOTER_SALT || "goalworld-resonance-phase0");
-  const ipHash = await sha256Hex("ip:" + ip + ":" + salt);
-  const voterHash = await sha256Hex("voter:" + (deviceId || ip) + ":" + ip + ":" + salt);
-  return { ipHash: ipHash.slice(0, 24), voterHash: voterHash.slice(0, 32) };
+async function hmacHex(secret, value) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", key, enc.encode(value));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function handleApiRequest(request, env, fetchImpl = fetch) {
+async function getVoterIdentity(request, env) {
+  if (typeof env.VOTER_SALT !== "string" || !env.VOTER_SALT.trim()) {
+    return { error: jsonResponse({ ok: false, error: "Voting is temporarily unavailable." }, 503) };
+  }
+  const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
+  if (!ip) {
+    return { error: jsonResponse({ ok: false, error: "Client address is unavailable." }, 400) };
+  }
+  // Client-supplied device identifiers never affect voter identity.
+  const ipHash = await hmacHex(env.VOTER_SALT, "ip:" + ip);
+  const voterHash = await hmacHex(env.VOTER_SALT, "voter:" + (env.ROUND_ID || "round-00-preview") + ":" + ip);
+  return { ip, ipHash, voterHash };
+}
+
+function turnstileRequired(env) {
+  return String(env.TURNSTILE_REQUIRED || "").toLowerCase() === "true" ||
+    Boolean(env.TURNSTILE_SECRET_KEY || env.TURNSTILE_SITE_KEY);
+}
+
+async function verifyTurnstile(body, action, identity, request, env, fetchImpl) {
+  if (!turnstileRequired(env)) return null;
+  if (!env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY) {
+    return jsonResponse({ ok: false, error: "Verification is temporarily unavailable." }, 503);
+  }
+  const token = body?.turnstile_token;
+  if (typeof token !== "string" || !token || token.length > 2048) {
+    return jsonResponse({ ok: false, error: "Complete the verification and try again." }, 403);
+  }
+  try {
+    const form = new URLSearchParams({
+      secret: env.TURNSTILE_SECRET_KEY,
+      response: token,
+      remoteip: identity.ip
+    });
+    const resp = await fetchImpl("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      body: form
+    });
+    const data = await resp.json();
+    if (!resp.ok || data?.success !== true ||
+        data.hostname !== new URL(request.url).hostname ||
+        data.action !== action) {
+      return jsonResponse({ ok: false, error: "Verification failed. Please try again." }, 403);
+    }
+  } catch {
+    return jsonResponse({ ok: false, error: "Verification is temporarily unavailable." }, 503);
+  }
+  return null;
+}
+
+async function routeApiRequest(request, env, fetchImpl = fetch) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
   if (method === "OPTIONS") {
-    return jsonResponse({ ok: true }, 204);
+    return jsonResponse(null, 204);
   }
-
-  const phase0 = String(env.PHASE_0_NO_CHECKOUT ?? "true").toLowerCase() !== "false";
 
   if (method === "GET" && path === "/api/objects/health") {
     return jsonResponse({
       ok: true,
-      phase: phase0 ? "phase0_no_checkout" : "phase1_commerce",
-      round_id: env.ROUND_ID || "round-00-preview",
-      printful_configured: Boolean(env.PRINTFUL_API_KEY),
-      admin_configured: Boolean(env.ADMIN_TOKEN)
+      phase: "phase0_no_checkout",
+      round_id: env.ROUND_ID || "round-00-preview"
     });
   }
 
@@ -229,15 +304,17 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
   if (method === "GET" && path === "/api/objects/candidates") {
     const current = url.searchParams.get("current") || "";
     const productType = url.searchParams.get("product_type") || "";
-    const { voterHash } = await getVoterIdentity(request, env);
+    const identity = await getVoterIdentity(request, env);
+    if (identity.error) return identity.error;
+    const { voterHash } = identity;
 
-    let sql = "SELECT * FROM candidates WHERE 1=1";
+    let sql = "SELECT " + PUBLIC_CANDIDATE_COLUMNS.join(", ") + " FROM candidates WHERE 1=1";
     const params = [];
     if (current && ALLOWED_CURRENTS.has(current)) {
       sql += " AND current_key = ?";
       params.push(current);
     }
-    if (productType && ALLOWED_PRODUCTS[productType]) {
+    if (productType && Object.hasOwn(ALLOWED_PRODUCTS, productType)) {
       sql += " AND product_type = ?";
       params.push(productType);
     }
@@ -249,10 +326,12 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
 
     return jsonResponse({
       ok: true,
-      phase: phase0 ? "phase0_no_checkout" : "phase1_commerce",
+      phase: "phase0_no_checkout",
       round_id: env.ROUND_ID || "round-00-preview",
-      catalog: Object.values(ALLOWED_PRODUCTS),
-      candidates: listRes.results || [],
+      catalog: Object.values(ALLOWED_PRODUCTS).map(({ type, label, short_label }) => ({ type, label, short_label })),
+      candidates: (listRes.results || []).map((row) => Object.fromEntries(PUBLIC_CANDIDATE_COLUMNS.map((k) => [k, row[k]]))),
+      turnstile_site_key: turnstileRequired(env) ? (env.TURNSTILE_SITE_KEY || null) : null,
+      turnstile_required: turnstileRequired(env),
       voted_ids: (votedRes.results || []).map((r) => r.candidate_id),
       proposals_count: Number(proposalsRes?.cnt || 0)
     });
@@ -270,7 +349,9 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
       return jsonResponse({ ok: false, error: "candidate_id is required." }, 400);
     }
 
-    const { ipHash, voterHash } = await getVoterIdentity(request, env, body?.device_id);
+    const identity = await getVoterIdentity(request, env);
+    if (identity.error) return identity.error;
+    const { ipHash, voterHash } = identity;
     const rl = await checkRateLimit(env.DB, "vote:" + ipHash, 15, 600);
     if (!rl.allowed) {
       return jsonResponse({ ok: false, error: "Rate limit exceeded. Try again shortly.", retry_after: rl.retry_after }, 429);
@@ -284,11 +365,32 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
       return jsonResponse({ ok: false, error: "Voting is closed for this candidate (status: " + cand.status + ")." }, 409);
     }
 
+    const cap = await checkRateLimit(env.DB, "vote-candidate:" + ipHash + ":" + candidateId, 3, 86400);
+    if (!cap.allowed) {
+      return jsonResponse({ ok: false, error: "Vote attempt limit reached for this candidate. Try again later.", retry_after: cap.retry_after }, 429);
+    }
+
+    const verification = await verifyTurnstile(body, "vote", identity, request, env, fetchImpl);
+    if (verification) return verification;
+
+    const existing = await env.DB.prepare("SELECT id FROM votes WHERE candidate_id = ? AND voter_hash = ?")
+      .bind(candidateId, voterHash).first();
+    if (existing) {
+      return jsonResponse({ ok: false, error: "You already voted for this candidate in this round." }, 409);
+    }
+
     const nowIso = new Date().toISOString();
+    let results;
     try {
-      await env.DB.prepare("INSERT INTO votes (candidate_id, voter_hash, created_at) VALUES (?, ?, ?)")
-        .bind(candidateId, voterHash, nowIso)
-        .run();
+      // D1 executes every batch as a transaction.
+      results = await env.DB.batch([
+        env.DB.prepare("INSERT INTO votes (candidate_id, voter_hash, created_at) SELECT id, ?, ? FROM candidates WHERE id = ? AND status = 'voting'")
+          .bind(voterHash, nowIso, candidateId),
+        env.DB.prepare("UPDATE candidates SET votes_count = votes_count + 1 WHERE id = ? AND changes() = 1")
+          .bind(candidateId),
+        env.DB.prepare("SELECT id, votes_count, status FROM candidates WHERE id = ?")
+          .bind(candidateId)
+      ]);
     } catch (err) {
       if (/UNIQUE|constraint/i.test(String(err))) {
         return jsonResponse({ ok: false, error: "You already voted for this candidate in this round." }, 409);
@@ -296,12 +398,10 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
       throw err;
     }
 
-    await env.DB.prepare("UPDATE candidates SET votes_count = votes_count + 1 WHERE id = ?")
-      .bind(candidateId)
-      .run();
-
-    const updated = await env.DB.prepare("SELECT id, votes_count, status FROM candidates WHERE id = ?").bind(candidateId).first();
-    return jsonResponse({ ok: true, candidate: updated });
+    if (!Number(results[0]?.meta?.changes || 0)) {
+      return jsonResponse({ ok: false, error: "Voting is closed for this candidate." }, 409);
+    }
+    return jsonResponse({ ok: true, candidate: results[2]?.results?.[0] });
   }
 
   if (method === "POST" && path === "/api/objects/proposals") {
@@ -317,11 +417,16 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
       return jsonResponse({ ok: false, error: check.error }, 400);
     }
 
-    const { ipHash, voterHash } = await getVoterIdentity(request, env, body?.device_id);
+    const identity = await getVoterIdentity(request, env);
+    if (identity.error) return identity.error;
+    const { ipHash, voterHash } = identity;
     const rl = await checkRateLimit(env.DB, "prop:" + ipHash, 5, 3600);
     if (!rl.allowed) {
       return jsonResponse({ ok: false, error: "Proposal limit reached for this hour.", retry_after: rl.retry_after }, 429);
     }
+
+    const verification = await verifyTurnstile(body, "proposal", identity, request, env, fetchImpl);
+    if (verification) return verification;
 
     const pid = "prop_" + (await sha256Hex(voterHash + ":" + Date.now() + ":" + check.clean.artwork_ref)).slice(0, 12);
     const nowIso = new Date().toISOString();
@@ -348,7 +453,7 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
   }
 
   if (method === "POST" && path === "/api/objects/admin/sign") {
-    const auth = checkAdminAuth(request, env);
+    const auth = await checkAdminAuth(request, env);
     if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
 
     let body;
@@ -380,7 +485,7 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
   }
 
   if (method === "POST" && path === "/api/objects/admin/publish") {
-    const auth = checkAdminAuth(request, env);
+    const auth = await checkAdminAuth(request, env);
     if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
 
     let body;
@@ -401,48 +506,58 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
       }, 409);
     }
 
-    const payload = buildPrintfulPayload(cand, phase0);
+    const payload = buildPrintfulPayload(cand);
 
     if (env.PRINTFUL_API_KEY) {
-      const resp = await fetchImpl("https://api.printful.com/store/products", {
-        method: "POST",
-        headers: {
+      let data;
+      try {
+        const headers = {
           "Authorization": "Bearer " + env.PRINTFUL_API_KEY,
           "Content-Type": "application/json",
           "User-Agent": "GoalWorld-Resonance-Worker/0.1"
-        },
-        body: JSON.stringify(payload)
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        return jsonResponse({ ok: false, error: "Printful API error", details: data }, 502);
+        };
+        if (env.PRINTFUL_STORE_ID) headers["X-PF-Store-Id"] = String(env.PRINTFUL_STORE_ID);
+        const resp = await fetchImpl("https://api.printful.com/store/products", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload)
+        });
+        if (!resp.ok) {
+          return jsonResponse({ ok: false, error: "Could not create the draft product." }, 502);
+        }
+        data = await resp.json();
+        if (data?.result?.id === undefined || data?.result?.id === null) {
+          throw new Error("Missing product identifier");
+        }
+      } catch {
+        return jsonResponse({ ok: false, error: "Could not create the draft product." }, 502);
       }
-      const syncId = String(data?.result?.id || "printful_draft");
-      const nextStatus = phase0 ? "published_draft" : "live_for_sale";
-      await env.DB.prepare("UPDATE candidates SET status = ?, printful_sync_id = ? WHERE id = ?")
+      const syncId = String(data.result.id);
+      const nextStatus = "published_draft";
+      await env.DB.prepare("UPDATE candidates SET status = ?, provider_sync_id = ? WHERE id = ?")
         .bind(nextStatus, syncId, candidateId)
         .run();
       return jsonResponse({
         ok: true,
-        mode: phase0 ? "printful_live_draft" : "printful_live",
-        phase_0_no_checkout: phase0,
+        mode: "provider_live_draft",
+        phase_0_no_checkout: true,
         candidate_id: candidateId,
-        printful_sync_id: syncId,
+        provider_sync_id: syncId,
         status: nextStatus
       });
     }
 
     const drySyncId = "dryrun_" + candidateId;
-    await env.DB.prepare("UPDATE candidates SET status = 'published_draft_dryrun', printful_sync_id = ? WHERE id = ?")
+    await env.DB.prepare("UPDATE candidates SET status = 'published_draft_dryrun', provider_sync_id = ? WHERE id = ?")
       .bind(drySyncId, candidateId)
       .run();
 
     return jsonResponse({
       ok: true,
       mode: "dry_run",
-      phase_0_no_checkout: phase0,
+      phase_0_no_checkout: true,
       candidate_id: candidateId,
-      printful_sync_id: drySyncId,
+      provider_sync_id: drySyncId,
       status: "published_draft_dryrun",
       payload
     });
@@ -451,15 +566,74 @@ export async function handleApiRequest(request, env, fetchImpl = fetch) {
   return jsonResponse({ ok: false, error: "Not found" }, 404);
 }
 
+function isAdminPath(path) {
+  return /^\/(?:api\/objects\/)?admin(?:\/|$)/i.test(path);
+}
+
+function secureResponse(response, admin = false) {
+  const res = new Response(response.body, response);
+  res.headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  res.headers.set("X-Content-Type-Options", "nosniff");
+  res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.headers.set("X-Frame-Options", "DENY");
+  if (admin) {
+    for (const key of [...res.headers.keys()]) {
+      if (key.toLowerCase().startsWith("access-control-")) res.headers.delete(key);
+    }
+    res.headers.set("Cache-Control", "no-store");
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
+  return res;
+}
+
+export async function handleApiRequest(request, env, fetchImpl = fetch) {
+  const admin = isAdminPath(new URL(request.url).pathname);
+  try {
+    return secureResponse(await routeApiRequest(request, env, fetchImpl), admin);
+  } catch {
+    return secureResponse(jsonResponse({ ok: false, error: "Request could not be completed." }, 500), admin);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/objects/admin" || url.pathname === "/admin" || url.pathname === "/admin/") {
+      if (request.method === "GET") {
+        return secureResponse(new Response(ADMIN_HTML, {
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        }), true);
+      }
+      return secureResponse(jsonResponse(null, request.method === "OPTIONS" ? 204 : 405), true);
+    }
     if (url.pathname.startsWith("/api/objects")) {
       return handleApiRequest(request, env);
     }
-    if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith("/admin")) {
+      return secureResponse(jsonResponse({ ok: false, error: "Not found" }, 404), true);
     }
-    return new Response("Not found", { status: 404 });
+    if (env.ASSETS) {
+      return secureResponse(await env.ASSETS.fetch(request));
+    }
+    return secureResponse(jsonResponse({ ok: false, error: "Not found" }, 404));
   }
 };
+
+// Separate director page. Actions require the ADMIN_TOKEN bearer token.
+const ADMIN_HTML = [
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+  '<meta name="robots" content="noindex,nofollow"><title>Director Sign-Off — GoalWorld</title>',
+  '<style>body{font-family:system-ui,sans-serif;background:#0c0f18;color:#eee;max-width:42rem;margin:3rem auto;padding:0 1rem}label{display:grid;gap:.4rem;margin:1.2rem 0}input,select,button{font:inherit;padding:.7rem}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>',
+  '</head><body><h1>Director Sign-Off (Phase 0)</h1>',
+  '<p>Publishing creates a draft only. There is no checkout.</p>',
+  '<label>Director token <input id="token" type="password" autocomplete="off"></label>',
+  '<button id="load">Load candidates</button>',
+  '<label>Candidate <select id="candidate"></select></label>',
+  '<button id="sign">1. Director Sign-Off</button> <button id="publish">2. Create Phase 0 Draft</button>',
+  '<pre id="output" aria-live="polite"></pre><script>',
+  'const el=id=>document.getElementById(id);',
+  'el("load").onclick=async()=>{try{const r=await fetch("/api/objects/candidates");const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load candidates.");el("candidate").replaceChildren(...d.candidates.map(c=>new Option(c.title+" ["+c.status+"]",c.id)));el("output").textContent="";}catch(e){el("output").textContent=String(e.message||e);}};',
+  'async function act(action){const token=el("token").value,cid=el("candidate").value;if(!token||!cid){el("output").textContent="Enter the director token and select a candidate.";return;}try{const r=await fetch("/api/objects/admin/"+action,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({candidate_id:cid})});el("output").textContent=JSON.stringify(await r.json(),null,2);}catch(e){el("output").textContent="Director service unavailable.";}}',
+  'el("sign").onclick=()=>act("sign");el("publish").onclick=()=>act("publish");',
+  '</script></body></html>'
+].join("\n");

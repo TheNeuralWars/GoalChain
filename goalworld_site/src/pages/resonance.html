@@ -278,24 +278,7 @@
       </form>
     </div>
 
-    <details class="card" style="margin-top:1.25rem">
-      <summary class="small" style="cursor:pointer;color:var(--muted)"><strong>Director Sign-Off Gate (Phase 0 Admin Preview)</strong> &mdash; sign winning objects &amp; run draft sync</summary>
-      <div style="margin-top:1rem;display:grid;gap:.75rem">
-        <p class="small muted" style="margin:0">
-          Requires the preview <code>ADMIN_TOKEN</code>. Signing marks an object <code>approved_nico</code>. Publishing
-          in Phase 0 creates a draft product only &mdash; checkout remains closed.
-        </p>
-        <div class="grid grid-2" style="gap:.75rem">
-          <input id="admin-token" type="password" placeholder="Director ADMIN_TOKEN" style="padding:.55rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)" />
-          <select id="admin-cand-id" style="padding:.55rem .75rem;border-radius:10px;border:1px solid var(--border);background:rgba(8,10,16,.75);color:var(--text)"></select>
-        </div>
-        <div class="btn-row" style="gap:.6rem">
-          <button type="button" class="btn btn-secondary" id="admin-sign-btn">1. Director Sign-Off</button>
-          <button type="button" class="btn btn-ghost" id="admin-publish-btn">2. Create Phase 0 Draft</button>
-        </div>
-        <pre id="admin-output" class="small muted" style="margin:0;white-space:pre-wrap;word-break:break-word"></pre>
-      </div>
-    </details>
+    <div id="obj-turnstile" style="margin-top:1rem" aria-live="polite"></div>
   </div>
 </section>
 
@@ -590,7 +573,7 @@
   });
 
   /* ===== Step 4: Community Objects (Phase 0 Menu Vote & Proposals) ===== */
-  var FALLBACK_OBJECTS = [{"id":"obj_a312ef45d4a1","title":"Neo Citania Glass — Ceramic Mug","artwork_title":"Neo Citania Glass","current_key":"europa","chapter_ref":"Ch. 02 · Geneva & Neo-Citania","product_type":"mug_ceramic","product_label":"Panoramic Ceramic Mug (11 oz)","render_path":"keyart_web_book2/KA01_loc_neo_citania_glass_16x9.png","mockup_url":"/assets/img/resonance-objects/obj_a312ef45d4a1_mug_ceramic.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_473321ed946f","title":"Neo Citania Glass — Art Poster","artwork_title":"Neo Citania Glass","current_key":"europa","chapter_ref":"Ch. 02 · Geneva & Neo-Citania","product_type":"poster_matte","product_label":"Matte Art Poster (18×24″)","render_path":"keyart_web_book2/KA01_loc_neo_citania_glass_16x9.png","mockup_url":"/assets/img/resonance-objects/obj_473321ed946f_poster_matte.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_0f27329c0d51","title":"D6 Quartz Oak Twilight — Art Poster","artwork_title":"D6 Quartz Oak Twilight","current_key":"ubuntu","chapter_ref":"Ch. 09 · The 158th Leaf","product_type":"poster_matte","product_label":"Matte Art Poster (18×24″)","render_path":"keyart_web_book2/KA08_cov_d6_quartz_oak_twilight_2x3.png","mockup_url":"/assets/img/resonance-objects/obj_0f27329c0d51_poster_matte.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_a5a6d4947dde","title":"D6 Quartz Oak Twilight — Vinyl Sticker","artwork_title":"D6 Quartz Oak Twilight","current_key":"ubuntu","chapter_ref":"Ch. 09 · The 158th Leaf","product_type":"sticker_kiss_cut","product_label":"Die-Cut Vinyl Sticker (4×4″)","render_path":"keyart_web_book2/KA08_cov_d6_quartz_oak_twilight_2x3.png","mockup_url":"/assets/img/resonance-objects/obj_a5a6d4947dde_sticker_kiss_cut.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_6f1554793574","title":"Post Severing Dawn — Ceramic Mug","artwork_title":"Post Severing Dawn","current_key":"antartica","chapter_ref":"Ch. 01 · Post-Severing Dawn","product_type":"mug_ceramic","product_label":"Panoramic Ceramic Mug (11 oz)","render_path":"keyart_web_book2/KA10_b2_post_severing_dawn_16x9.png","mockup_url":"/assets/img/resonance-objects/obj_6f1554793574_mug_ceramic.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_8f8a9ccf24ed","title":"Post Severing Dawn — Art Poster","artwork_title":"Post Severing Dawn","current_key":"antartica","chapter_ref":"Ch. 01 · Post-Severing Dawn","product_type":"poster_matte","product_label":"Matte Art Poster (18×24″)","render_path":"keyart_web_book2/KA10_b2_post_severing_dawn_16x9.png","mockup_url":"/assets/img/resonance-objects/obj_8f8a9ccf24ed_poster_matte.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:11Z"},{"id":"obj_b146013dda51","title":"Kora Portrait — Unisex Tee","artwork_title":"Kora Portrait","current_key":"armonia","chapter_ref":"Ch. 03 · Kora Vega 528 Hz","product_type":"tee_unisex","product_label":"Unisex Cotton Tee","render_path":"vertical_keyart_9x16/VKA07_kora_portrait_9x16.png","mockup_url":"/assets/img/resonance-objects/obj_b146013dda51_tee_unisex.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:12Z"},{"id":"obj_9bb2789f92ae","title":"Kora Portrait — Vinyl Sticker","artwork_title":"Kora Portrait","current_key":"armonia","chapter_ref":"Ch. 03 · Kora Vega 528 Hz","product_type":"sticker_kiss_cut","product_label":"Die-Cut Vinyl Sticker (4×4″)","render_path":"vertical_keyart_9x16/VKA07_kora_portrait_9x16.png","mockup_url":"/assets/img/resonance-objects/obj_9bb2789f92ae_sticker_kiss_cut.webp","mockup_mode":"local_dry_run","proposer_alias":"Studio Canon Vault","status":"voting","votes_count":0,"made_with_ai":true,"printful_sync_id":null,"nico_signed_at":null,"created_at":"2027-01-02T00:34:12Z"}];
+  var FALLBACK_OBJECTS = [{"id": "obj_a312ef45d4a1", "title": "Neo Citania Glass — Ceramic Mug", "artwork_title": "Neo Citania Glass", "current_key": "europa", "chapter_ref": "Ch. 02 · Geneva & Neo-Citania", "product_type": "mug_ceramic", "product_label": "Panoramic Ceramic Mug (11 oz)", "mockup_url": "/assets/img/resonance-objects/obj_a312ef45d4a1_mug_ceramic.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_473321ed946f", "title": "Neo Citania Glass — Art Poster", "artwork_title": "Neo Citania Glass", "current_key": "europa", "chapter_ref": "Ch. 02 · Geneva & Neo-Citania", "product_type": "poster_matte", "product_label": "Matte Art Poster (18×24″)", "mockup_url": "/assets/img/resonance-objects/obj_473321ed946f_poster_matte.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_0f27329c0d51", "title": "D6 Quartz Oak Twilight — Art Poster", "artwork_title": "D6 Quartz Oak Twilight", "current_key": "ubuntu", "chapter_ref": "Ch. 09 · The 158th Leaf", "product_type": "poster_matte", "product_label": "Matte Art Poster (18×24″)", "mockup_url": "/assets/img/resonance-objects/obj_0f27329c0d51_poster_matte.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_a5a6d4947dde", "title": "D6 Quartz Oak Twilight — Vinyl Sticker", "artwork_title": "D6 Quartz Oak Twilight", "current_key": "ubuntu", "chapter_ref": "Ch. 09 · The 158th Leaf", "product_type": "sticker_kiss_cut", "product_label": "Die-Cut Vinyl Sticker (4×4″)", "mockup_url": "/assets/img/resonance-objects/obj_a5a6d4947dde_sticker_kiss_cut.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_6f1554793574", "title": "Post Severing Dawn — Ceramic Mug", "artwork_title": "Post Severing Dawn", "current_key": "antartica", "chapter_ref": "Ch. 01 · Post-Severing Dawn", "product_type": "mug_ceramic", "product_label": "Panoramic Ceramic Mug (11 oz)", "mockup_url": "/assets/img/resonance-objects/obj_6f1554793574_mug_ceramic.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_8f8a9ccf24ed", "title": "Post Severing Dawn — Art Poster", "artwork_title": "Post Severing Dawn", "current_key": "antartica", "chapter_ref": "Ch. 01 · Post-Severing Dawn", "product_type": "poster_matte", "product_label": "Matte Art Poster (18×24″)", "mockup_url": "/assets/img/resonance-objects/obj_8f8a9ccf24ed_poster_matte.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:11Z"}, {"id": "obj_b146013dda51", "title": "Kora Portrait — Unisex Tee", "artwork_title": "Kora Portrait", "current_key": "armonia", "chapter_ref": "Ch. 03 · Kora Vega 528 Hz", "product_type": "tee_unisex", "product_label": "Unisex Cotton Tee", "mockup_url": "/assets/img/resonance-objects/obj_b146013dda51_tee_unisex.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:12Z"}, {"id": "obj_9bb2789f92ae", "title": "Kora Portrait — Vinyl Sticker", "artwork_title": "Kora Portrait", "current_key": "armonia", "chapter_ref": "Ch. 03 · Kora Vega 528 Hz", "product_type": "sticker_kiss_cut", "product_label": "Die-Cut Vinyl Sticker (4×4″)", "mockup_url": "/assets/img/resonance-objects/obj_9bb2789f92ae_sticker_kiss_cut.webp", "proposer_alias": "Studio Canon Vault", "status": "voting", "votes_count": 0, "created_at": "2027-01-02T00:34:12Z"}];
   var CURRENT_LABELS = {
     europa: "European Federation",
     ubuntu: "Ubuntu Movement",
@@ -600,24 +583,71 @@
     nostalgicos: "Link Nostalgics"
   };
 
-  function getDeviceId() {
-    try {
-      var id = localStorage.getItem("gw_res_device_id");
-      if (!id) {
-        id = "dev_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-        localStorage.setItem("gw_res_device_id", id);
-      }
-      return id;
-    } catch (e) {
-      return "dev_ephemeral";
+  var turnstileLoading = null;
+  var turnstileQueue = Promise.resolve();
+
+  function loadTurnstile() {
+    if (window.turnstile) return Promise.resolve(window.turnstile);
+    if (!turnstileLoading) {
+      turnstileLoading = new Promise(function (resolve, reject) {
+        var script = document.createElement("script");
+        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        script.async = true;
+        script.onload = function () {
+          if (window.turnstile) resolve(window.turnstile);
+          else { turnstileLoading = null; script.remove(); reject(new Error("Verification unavailable.")); }
+        };
+        script.onerror = function () {
+          turnstileLoading = null; script.remove();
+          reject(new Error("Verification unavailable. Please try again."));
+        };
+        document.head.appendChild(script);
+      });
     }
+    return turnstileLoading;
+  }
+
+  function getTurnstileToken(action) {
+    var task = turnstileQueue.then(function () {
+      if (!objState.turnstileRequired) return "";
+      if (!objState.turnstileSiteKey) throw new Error("Verification unavailable.");
+      return loadTurnstile().then(function (ts) {
+        return new Promise(function (resolve, reject) {
+          var container = document.getElementById("obj-turnstile");
+          var widget = null, done = false, timer = null;
+          function finish(err, token) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            try { if (widget !== null) ts.remove(widget); } catch (e) {}
+            if (err) reject(err); else resolve(token);
+          }
+          timer = setTimeout(function () { finish(new Error("Verification timed out. Please try again.")); }, 120000);
+          try {
+            widget = ts.render(container, {
+              sitekey: objState.turnstileSiteKey,
+              action: action,
+              theme: "dark",
+              callback: function (token) { finish(null, token); },
+              "error-callback": function () { finish(new Error("Verification failed. Please try again.")); },
+              "expired-callback": function () { finish(new Error("Verification expired. Please try again.")); }
+            });
+            if (container) container.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          } catch (e) { finish(e); }
+        });
+      });
+    });
+    turnstileQueue = task.catch(function () {});
+    return task;
   }
 
   var objState = {
     candidates: FALLBACK_OBJECTS.slice(),
     votedIds: {},
     filterType: "",
-    apiLive: false
+    apiLive: false,
+    turnstileRequired: false,
+    turnstileSiteKey: null
   };
 
   function loadLocalVoted() {
@@ -635,7 +665,6 @@
 
   var objGrid = document.getElementById("obj-grid");
   var objStatusBar = document.getElementById("obj-status-bar");
-  var adminSelect = document.getElementById("admin-cand-id");
 
   function renderObjects() {
     if (!objGrid) return;
@@ -665,16 +694,6 @@
       objGrid.appendChild(fig);
     });
 
-    if (adminSelect) {
-      adminSelect.innerHTML = "";
-      objState.candidates.forEach(function (c) {
-        var opt = document.createElement("option");
-        opt.value = c.id;
-        opt.textContent = c.title + " [" + c.status + "]";
-        adminSelect.appendChild(opt);
-      });
-    }
-
     objGrid.querySelectorAll(".obj-vote-btn").forEach(function (btn) {
       btn.addEventListener("click", function () {
         castObjectVote(btn.getAttribute("data-cid"));
@@ -684,14 +703,14 @@
 
   async function refreshObjectsFromApi() {
     try {
-      var res = await fetch("/api/objects/candidates", {
-        headers: { "X-Device-Id": getDeviceId() }
-      });
+      var res = await fetch("/api/objects/candidates");
       if (!res.ok) throw new Error("HTTP " + res.status);
       var data = await res.json();
       if (data && data.ok && Array.isArray(data.candidates)) {
         objState.candidates = data.candidates.length ? data.candidates : FALLBACK_OBJECTS.slice();
         objState.apiLive = true;
+        objState.turnstileRequired = Boolean(data.turnstile_required);
+        objState.turnstileSiteKey = data.turnstile_site_key || null;
         (data.voted_ids || []).forEach(function (id) { objState.votedIds[id] = true; });
         saveLocalVoted(objState.votedIds);
         if (objStatusBar) {
@@ -703,46 +722,47 @@
     } catch (e) {
       objState.apiLive = false;
       if (objStatusBar) {
-        objStatusBar.textContent = "Static preview mode (" + objState.candidates.length + " candidates). Votes save locally until connected to the preview API.";
+        objStatusBar.textContent = "Static preview mode (" + objState.candidates.length + " candidates). Voting is unavailable until connected to the preview API.";
       }
     }
     renderObjects();
   }
 
+  var pendingObjectVotes = {};
   async function castObjectVote(cid) {
-    if (!cid || objState.votedIds[cid]) return;
-    if (objState.apiLive) {
-      try {
-        var res = await fetch("/api/objects/vote", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Device-Id": getDeviceId() },
-          body: JSON.stringify({ candidate_id: cid, device_id: getDeviceId() })
-        });
-        var data = await res.json();
-        if (!res.ok) {
-          if (objStatusBar) objStatusBar.textContent = data.error || "Vote could not be recorded.";
-          if (res.status === 409) {
-            objState.votedIds[cid] = true;
-            saveLocalVoted(objState.votedIds);
-            renderObjects();
-          }
-          return;
-        }
-        objState.votedIds[cid] = true;
-        saveLocalVoted(objState.votedIds);
-        objState.candidates.forEach(function (c) {
-          if (c.id === cid && data.candidate) c.votes_count = data.candidate.votes_count;
-        });
-        if (objStatusBar) objStatusBar.textContent = "Vote recorded for this round (1 vote per device/session).";
-        renderObjects();
-        return;
-      } catch (e) {}
+    if (!cid || objState.votedIds[cid] || pendingObjectVotes[cid]) return;
+    if (!objState.apiLive) {
+      if (objStatusBar) objStatusBar.textContent = "Voting is unavailable until the preview is connected.";
+      return;
     }
-    objState.votedIds[cid] = true;
-    saveLocalVoted(objState.votedIds);
-    objState.candidates.forEach(function (c) { if (c.id === cid) c.votes_count = Number(c.votes_count || 0) + 1; });
-    if (objStatusBar) objStatusBar.textContent = "Local preview vote saved.";
-    renderObjects();
+    pendingObjectVotes[cid] = true;
+    try {
+      var verification = await getTurnstileToken("vote");
+      var res = await fetch("/api/objects/vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ candidate_id: cid, turnstile_token: verification })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        if (objStatusBar) objStatusBar.textContent = data.error || "Vote could not be recorded.";
+        if (res.status === 409) {
+          objState.votedIds[cid] = true;
+          saveLocalVoted(objState.votedIds);
+          renderObjects();
+        }
+        return;
+      }
+      objState.votedIds[cid] = true;
+      saveLocalVoted(objState.votedIds);
+      objState.candidates.forEach(function (c) { if (c.id === cid && data.candidate) c.votes_count = data.candidate.votes_count; });
+      if (objStatusBar) objStatusBar.textContent = "Vote recorded for this round (1 vote per network connection per object).";
+      renderObjects();
+    } catch (e) {
+      if (objStatusBar) objStatusBar.textContent = e.message || "Vote could not be recorded. Please try again.";
+    } finally {
+      delete pendingObjectVotes[cid];
+    }
   }
 
   document.querySelectorAll(".obj-filter").forEach(function (btn) {
@@ -765,60 +785,36 @@
         product_type: document.getElementById("prop-ptype").value,
         current_key: document.getElementById("prop-current").value,
         proposer_alias: document.getElementById("prop-alias").value || "Anonymous Node",
-        note: document.getElementById("prop-note").value || "",
-        device_id: getDeviceId()
+        note: document.getElementById("prop-note").value || ""
       };
-      if (objState.apiLive) {
-        try {
-          var res = await fetch("/api/objects/proposals", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Device-Id": getDeviceId() },
-            body: JSON.stringify(payload)
-          });
-          var data = await res.json();
-          if (res.ok && data.ok) {
-            propFb.style.color = "var(--green)";
-            propFb.textContent = "Proposal queued for Direction review (" + data.proposal.id + ").";
-            document.getElementById("prop-note").value = "";
-            refreshObjectsFromApi();
-            return;
-          }
-          propFb.style.color = "#f87171";
-          propFb.textContent = data.error || "Proposal rejected.";
-          return;
-        } catch (e) {}
+      if (!objState.apiLive) {
+        propFb.style.color = "#f87171";
+        propFb.textContent = "Proposals are unavailable until the preview is connected.";
+        return;
       }
-      propFb.style.color = "var(--green)";
-      propFb.textContent = "Preview proposal logged locally for " + payload.artwork_ref + " (" + payload.product_type + ").";
+      try {
+        payload.turnstile_token = await getTurnstileToken("proposal");
+        var res = await fetch("/api/objects/proposals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        var data = await res.json();
+        if (res.ok && data.ok) {
+          propFb.style.color = "var(--green)";
+          propFb.textContent = "Proposal queued for Direction review (" + data.proposal.id + ").";
+          document.getElementById("prop-note").value = "";
+          refreshObjectsFromApi();
+          return;
+        }
+        propFb.style.color = "#f87171";
+        propFb.textContent = data.error || "Proposal rejected.";
+      } catch (e) {
+        propFb.style.color = "#f87171";
+        propFb.textContent = e.message || "Proposal could not be sent. Please try again.";
+      }
     });
   }
-
-  async function runAdminAction(endpoint) {
-    var out = document.getElementById("admin-output");
-    var token = (document.getElementById("admin-token") || {}).value || "";
-    var cid = adminSelect ? adminSelect.value : "";
-    if (!token || !cid) {
-      if (out) out.textContent = "Enter ADMIN_TOKEN and select a candidate.";
-      return;
-    }
-    try {
-      var res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
-        body: JSON.stringify({ candidate_id: cid })
-      });
-      var data = await res.json();
-      if (out) out.textContent = JSON.stringify(data, null, 2);
-      if (res.ok) refreshObjectsFromApi();
-    } catch (e) {
-      if (out) out.textContent = "Admin API unavailable in static mode: " + String(e);
-    }
-  }
-
-  var signBtn = document.getElementById("admin-sign-btn");
-  var pubBtn = document.getElementById("admin-publish-btn");
-  if (signBtn) signBtn.addEventListener("click", function () { runAdminAction("/api/objects/admin/sign"); });
-  if (pubBtn) pubBtn.addEventListener("click", function () { runAdminAction("/api/objects/admin/publish"); });
 
   refreshObjectsFromApi();
 

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS candidates (
   proposer_alias TEXT NOT NULL DEFAULT 'Studio Canon Vault',
   status TEXT NOT NULL DEFAULT 'voting',
   votes_count INTEGER NOT NULL DEFAULT 0,
-  printful_sync_id TEXT,
+  provider_sync_id TEXT,
   nico_signed_at TEXT,
   created_at TEXT NOT NULL
 );

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any
 
 try:
@@ -199,9 +201,9 @@ def generate_printful_mockup(
     timeout_s: int = 60,
 ) -> list[str]:
     """Call Printful Mockup Generator API (requires PRINTFUL_API_KEY + public image_url)."""
-    product_id = product_cfg["printful_product_id"]
+    product_id = product_cfg["provider_product_id"]
     payload = {
-        "variant_ids": [product_cfg["printful_variant_id"]],
+        "variant_ids": [product_cfg["provider_variant_id"]],
         "format": "jpg",
         "files": [
             {
@@ -216,6 +218,8 @@ def generate_printful_mockup(
         "Content-Type": "application/json",
         "User-Agent": "GoalWorld-Resonance-Pipeline/0.1",
     }
+    if os.environ.get("PRINTFUL_STORE_ID"):
+        headers["X-PF-Store-Id"] = os.environ["PRINTFUL_STORE_ID"]
     req = urllib.request.Request(
         f"{PRINTFUL_API_BASE}/mockup-generator/create-task/{product_id}",
         data=json.dumps(payload).encode("utf-8"),
@@ -244,6 +248,28 @@ def generate_printful_mockup(
     raise TimeoutError(f"Printful mockup task {task_key} timed out after {timeout_s}s")
 
 
+def save_printful_mockup(urls: list[str], out_path: Path) -> Path:
+    """Persist a generated provider mockup; provider URLs are temporary."""
+    if not urls:
+        raise RuntimeError("The provider returned no mockup")
+    if Image is None:
+        raise RuntimeError("Pillow (PIL) is required to save provider mockups")
+    if not urls[0].startswith("https://"):
+        raise RuntimeError("The provider returned an invalid mockup URL")
+    req = urllib.request.Request(urls[0], headers={"User-Agent": "GoalWorld-Resonance-Pipeline/0.1"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = resp.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise RuntimeError("Provider mockup is too large")
+    with Image.open(io.BytesIO(data)) as im:
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        bg.alpha_composite(rgba)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        bg.convert("RGB").save(out_path, format="WEBP", quality=86, method=4)
+    return out_path
+
+
 def scan_renders(
     renders_dir: Path,
     manifest_path: Path,
@@ -269,9 +295,19 @@ def scan_renders(
         [p for p in renders_dir.rglob("*") if p.is_file() and is_approved_render(p, renders_dir)]
     )
 
+    if live and (not api_key or not public_image_base_url):
+        raise ValueError("Live mode requires PRINTFUL_API_KEY and --public-image-base-url")
+
     added = 0
+    upgraded = 0
+
+    def checkpoint() -> None:
+        manifest["updated_at"] = utc_now()
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + '\n', encoding="utf-8")
+
     for rpath in found_files:
-        if len(candidates) >= limit and all(
+        if not live and len(candidates) >= limit and all(
             make_candidate_id(str(rpath.relative_to(renders_dir)), pt) not in candidates
             for pt in products_by_type
         ):
@@ -291,10 +327,25 @@ def scan_renders(
         base_title = humanize_stem(rpath.stem)
 
         for ptype in chosen_types:
-            if len(candidates) >= limit:
-                break
             cid = make_candidate_id(rel, ptype)
+            if len(candidates) >= limit and not (live and cid in candidates):
+                break
             if cid in candidates:
+                existing = candidates[cid]
+                if live and existing.get("mockup_mode") != "printful_live":
+                    urls = generate_printful_mockup(
+                        api_key=api_key,
+                        image_url=f"{public_image_base_url.rstrip('/')}/{quote(rel)}",
+                        product_cfg=products_by_type[ptype],
+                        timeout_s=120,
+                    )
+                    filename = f"{cid}_{ptype}.webp"
+                    save_printful_mockup(urls, mockups_dir / filename)
+                    existing["mockup_url"] = f"{mockup_url_prefix.rstrip('/')}/{filename}?v=provider"
+                    existing["mockup_mode"] = "printful_live"
+                    existing["mockup_generated_at"] = utc_now()
+                    upgraded += 1
+                    checkpoint()
                 continue
 
             pcfg = products_by_type[ptype]
@@ -306,12 +357,12 @@ def scan_renders(
             if live and api_key and public_image_base_url:
                 urls = generate_printful_mockup(
                     api_key=api_key,
-                    image_url=f"{public_image_base_url.rstrip('/')}/{rel}",
+                    image_url=f"{public_image_base_url.rstrip('/')}/{quote(rel)}",
                     product_cfg=pcfg,
+                    timeout_s=120,
                 )
-                if urls:
-                    mockup_url = urls[0]
-                    mockup_mode = "printful_live"
+                save_printful_mockup(urls, mockup_file)
+                mockup_mode = "printful_live"
             else:
                 generate_local_mockup(rpath, ptype, mockup_file, title=base_title)
 
@@ -330,7 +381,7 @@ def scan_renders(
                 "status": "voting",
                 "votes_count": 0,
                 "made_with_ai": True,
-                "printful_sync_id": None,
+                "provider_sync_id": None,
                 "nico_signed_at": None,
                 "created_at": utc_now(),
             }
@@ -339,7 +390,10 @@ def scan_renders(
     manifest["updated_at"] = utc_now()
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return {"scanned_files": len(found_files), "added": added, "total_candidates": len(candidates)}
+    result = {"scanned_files": len(found_files), "added": added, "total_candidates": len(candidates)}
+    if live:
+        result["upgraded"] = upgraded
+    return result
 
 
 def sign_candidate(manifest_path: Path, candidate_id: str, signer: str = "Nico Pez") -> dict[str, Any]:
@@ -369,14 +423,14 @@ def build_printful_sync_payload(
             "external_id": candidate["id"],
             "name": f"{candidate['title']} (Made with AI)",
             "thumbnail": candidate["mockup_url"],
-            "is_ignored": bool(phase_0),  # Phase 0 guard: draft/unlisted, no public checkout
+            "is_ignored": True,  # Phase 0 guard: draft/unlisted, no public checkout
         },
         "sync_variants": [
             {
                 "external_id": f"{candidate['id']}_v1",
-                "variant_id": pcfg["printful_variant_id"],
-                "retail_price": "0.00" if phase_0 else "24.00",
-                "is_ignored": bool(phase_0),
+                "variant_id": pcfg["provider_variant_id"],
+                "retail_price": "0.00",
+                "is_ignored": True,
                 "files": [
                     {
                         "type": pcfg.get("placement", "default"),
@@ -415,6 +469,8 @@ def publish_candidate(
             "Content-Type": "application/json",
             "User-Agent": "GoalWorld-Resonance-Pipeline/0.1",
         }
+        if os.environ.get("PRINTFUL_STORE_ID"):
+            headers["X-PF-Store-Id"] = os.environ["PRINTFUL_STORE_ID"]
         req = urllib.request.Request(
             f"{PRINTFUL_API_BASE}/store/products",
             data=json.dumps(payload).encode("utf-8"),
@@ -424,19 +480,19 @@ def publish_candidate(
         with urllib.request.urlopen(req, timeout=20) as resp:
             created = json.loads(resp.read().decode("utf-8"))
         sync_id = str(created.get("result", {}).get("id", "unknown"))
-        cand["printful_sync_id"] = sync_id
-        cand["status"] = "published_draft" if phase_0 else "live_for_sale"
-        mode = "printful_live_draft" if phase_0 else "printful_live"
+        cand["provider_sync_id"] = sync_id
+        cand["status"] = "published_draft"
+        mode = "printful_live_draft"
     else:
-        cand["printful_sync_id"] = f"dryrun_{candidate_id}"
+        cand["provider_sync_id"] = f"dryrun_{candidate_id}"
         cand["status"] = "published_draft_dryrun"
-        cand["dry_run_printful_payload"] = payload
+        cand["dry_run_provider_payload"] = payload
         mode = "dry_run"
 
     cand["published_at"] = utc_now()
     manifest["updated_at"] = utc_now()
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return {"candidate_id": candidate_id, "mode": mode, "phase_0_no_checkout": phase_0, "status": cand["status"], "payload": payload}
+    return {"candidate_id": candidate_id, "mode": mode, "phase_0_no_checkout": True, "status": cand["status"], "payload": payload}
 
 
 def sql_escape(val: str | None) -> str:
@@ -451,8 +507,8 @@ def export_seed_sql(manifest_path: Path, out_sql_path: Path) -> int:
     count = 0
     for cid, c in manifest.get("candidates", {}).items():
         lines.append(
-            "INSERT OR IGNORE INTO candidates "
-            "(id, title, artwork_title, current_key, chapter_ref, product_type, product_label, render_path, mockup_url, proposer_alias, status, votes_count, printful_sync_id, nico_signed_at, created_at) VALUES ("
+            "INSERT INTO candidates "
+            "(id, title, artwork_title, current_key, chapter_ref, product_type, product_label, render_path, mockup_url, proposer_alias, status, votes_count, provider_sync_id, nico_signed_at, created_at) VALUES ("
             + ", ".join([
                 sql_escape(cid),
                 sql_escape(c["title"]),
@@ -466,11 +522,17 @@ def export_seed_sql(manifest_path: Path, out_sql_path: Path) -> int:
                 sql_escape(c.get("proposer_alias", "Studio Canon Vault")),
                 sql_escape(c["status"]),
                 str(int(c.get("votes_count", 0))),
-                sql_escape(c.get("printful_sync_id")),
+                sql_escape(c.get("provider_sync_id")),
                 sql_escape(c.get("nico_signed_at")),
                 sql_escape(c["created_at"]),
             ])
-            + ");"
+            + ") ON CONFLICT(id) DO UPDATE SET "
+            + ", ".join(
+                f"{col} = excluded.{col}"
+                for col in ("title", "artwork_title", "current_key", "chapter_ref",
+                            "product_type", "product_label", "render_path", "mockup_url")
+            )
+            + ";"
         )
         count += 1
     out_sql_path.parent.mkdir(parents=True, exist_ok=True)

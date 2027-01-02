@@ -6,11 +6,13 @@ workers_dev = true
 [assets]
 directory = "../../goalworld_site/dist"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = true
 
 [vars]
 PHASE_0_NO_CHECKOUT = "true"
 ROUND_ID = "round-00-preview"
+TURNSTILE_REQUIRED = "true"
+TURNSTILE_SITE_KEY = "0x4AAAAAAHNPrS_4ke3jD_fi"
 
 [[d1_databases]]
 binding = "DB"
