@@ -1,16 +1,137 @@
 {
   "updated": "2027-01-01",
   "items": [
-    {"id":"canon-kit","title":"canon-kit — open-source canon toolkit","status":"shipped","kind":"product","url":"https://github.com/TheNeuralWars/canon-kit","deadline":null,"updated":"2027-01-01","blurb":"MIT toolkit for living canons: deterministic continuity checker, agent policy, and x402 v2 pay-per-query on Solana Devnet. 162 tests, one-command demo.","provisional":false},
-    {"id":"fractured-code-g2","title":"Fractured Code — v7.1 release preparation","status":"wip","kind":"book","url":"/book.html","deadline":null,"updated":"2027-01-01","blurb":"Official v7.1 edition (15 chapters + epilogue, ~74k words) locked and in release preparation for the 6 April 2027 window. Book 2, Earth's New Song, in production.","provisional":false},
-    {"id":"vultr-blast-radius","title":"Blast Radius (Vultr Agent Rush)","status":"shipped","kind":"hackathon","url":"https://goalworld.fun/blast-radius/","deadline":null,"updated":"2026-11-03","blurb":"Containerized agent sandbox with strictly enforced policy and path jail. Live demo (mock inference mode labelled).","provisional":false},
-    {"id":"pixlight-2026","title":"PixLight 2026 — Fractured Code Screenplay","status":"submitted","kind":"hackathon","url":"https://app.pixverse.ai/challenge/pixlight","deadline":null,"updated":"2026-11-03","blurb":"51-page feature screenplay and pitch video submitted to PixLight Script Track (Worlds Beyond).","provisional":false},
-    {"id":"gpu-world-story","title":"GPU World — One Each","status":"submitted","kind":"hackathon","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Original 1,777-word short story 'One Each' submitted to Paradigm's GPU World competition.","provisional":false},
-    {"id":"nebius-hermes","title":"Hermes Personal AI (Nebius × NVIDIA)","status":"submitted","kind":"hackathon","url":"https://goalworld.fun/hermes-demo/","deadline":null,"updated":"2026-11-03","blurb":"Personal AI demo running on NVIDIA Nemotron via Nebius Token Factory. Demo live at goalworld.fun/hermes-demo/.","provisional":false},
-    {"id":"matchday-devnet","title":"GoalChain Matchday","status":"shipped","kind":"product","url":"https://play.goalworld.fun/","deadline":null,"updated":"2026-11-03","blurb":"Tactical football simulation running on Solana Devnet. Sandbox mode — free to play, no real money.","provisional":false},
-    {"id":"neural-wars-trailer","title":"The Neural Wars — trailer & film drafts","status":"shipped","kind":"film","url":"/cinema.html","deadline":null,"updated":"2026-11-03","blurb":"Official cinematic trailer plus AI film-draft clips adapted from Fractured Code against a locked canon.","provisional":false},
-    {"id":"qloo-canon-compass","title":"Canon Compass (Qloo hackathon)","status":"submitted","kind":"hackathon","url":"https://canon-compass.vercel.app","deadline":null,"updated":"2026-11-03","blurb":"Taste-graph compass that maps what you love to stories in the GoalWorld canon. Submitted for judging.","provisional":true},
-    {"id":"matchmind","title":"MatchMind","status":"submitted","kind":"hackathon","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Football match intelligence agent. Submitted, awaiting judging.","provisional":true},
-    {"id":"android-bridge","title":"Android Bridge","status":"wip","kind":"ops","url":null,"deadline":null,"updated":"2026-11-03","blurb":"Phase 1 live on the studio server; device pairing and remote telemetry in progress.","provisional":true}
+    {
+      "id": "the-resonance",
+      "title": "The Resonance — Earth’s New Song (Book 2 & AI Cinema)",
+      "status": "wip",
+      "kind": "product",
+      "url": "/resonance.html",
+      "deadline": null,
+      "updated": "2027-01-01",
+      "blurb": "Six global currents, sixteen chapters paired with sixteen AI cinema episodes, blind A/B curation, Dailies Screening Room, and GoalWorld Studio creative compute preview.",
+      "provisional": false
+    },
+    {
+      "id": "canon-kit",
+      "title": "canon-kit — open-source canon toolkit",
+      "status": "shipped",
+      "kind": "product",
+      "url": "https://github.com/TheNeuralWars/canon-kit",
+      "deadline": null,
+      "updated": "2027-01-01",
+      "blurb": "MIT toolkit for living canons: deterministic continuity checker, agent policy, and x402 v2 pay-per-query on Solana Devnet. 162 tests, one-command demo.",
+      "provisional": false
+    },
+    {
+      "id": "fractured-code-g2",
+      "title": "Fractured Code — v7.1 release preparation",
+      "status": "wip",
+      "kind": "book",
+      "url": "/book.html",
+      "deadline": null,
+      "updated": "2027-01-01",
+      "blurb": "Official v7.1 edition (15 chapters + epilogue, ~74k words) locked and in release preparation for the 6 April 2027 window. Book 2, Earth's New Song, in production.",
+      "provisional": false
+    },
+    {
+      "id": "vultr-blast-radius",
+      "title": "Blast Radius (Vultr Agent Rush)",
+      "status": "shipped",
+      "kind": "hackathon",
+      "url": "https://goalworld.fun/blast-radius/",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Containerized agent sandbox with strictly enforced policy and path jail. Live demo (mock inference mode labelled).",
+      "provisional": false
+    },
+    {
+      "id": "pixlight-2026",
+      "title": "PixLight 2026 — Fractured Code Screenplay",
+      "status": "submitted",
+      "kind": "hackathon",
+      "url": "https://app.pixverse.ai/challenge/pixlight",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "51-page feature screenplay and pitch video submitted to PixLight Script Track (Worlds Beyond).",
+      "provisional": false
+    },
+    {
+      "id": "gpu-world-story",
+      "title": "GPU World — One Each",
+      "status": "submitted",
+      "kind": "hackathon",
+      "url": null,
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Original 1,777-word short story 'One Each' submitted to Paradigm's GPU World competition.",
+      "provisional": false
+    },
+    {
+      "id": "nebius-hermes",
+      "title": "Hermes Personal AI (Nebius × NVIDIA)",
+      "status": "submitted",
+      "kind": "hackathon",
+      "url": "https://goalworld.fun/hermes-demo/",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Personal AI demo running on NVIDIA Nemotron via Nebius Token Factory. Demo live at goalworld.fun/hermes-demo/.",
+      "provisional": false
+    },
+    {
+      "id": "matchday-devnet",
+      "title": "GoalChain Matchday",
+      "status": "shipped",
+      "kind": "product",
+      "url": "https://play.goalworld.fun/",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Tactical football simulation running on Solana Devnet. Sandbox mode — free to play, no real money.",
+      "provisional": false
+    },
+    {
+      "id": "neural-wars-trailer",
+      "title": "The Neural Wars — trailer & film drafts",
+      "status": "shipped",
+      "kind": "film",
+      "url": "/cinema.html",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Official cinematic trailer plus AI film-draft clips adapted from Fractured Code against a locked canon.",
+      "provisional": false
+    },
+    {
+      "id": "qloo-canon-compass",
+      "title": "Canon Compass (Qloo hackathon)",
+      "status": "submitted",
+      "kind": "hackathon",
+      "url": "https://canon-compass.vercel.app",
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Taste-graph compass that maps what you love to stories in the GoalWorld canon. Submitted for judging.",
+      "provisional": true
+    },
+    {
+      "id": "matchmind",
+      "title": "MatchMind",
+      "status": "submitted",
+      "kind": "hackathon",
+      "url": null,
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Football match intelligence agent. Submitted, awaiting judging.",
+      "provisional": true
+    },
+    {
+      "id": "android-bridge",
+      "title": "Android Bridge",
+      "status": "wip",
+      "kind": "ops",
+      "url": null,
+      "deadline": null,
+      "updated": "2026-11-03",
+      "blurb": "Phase 1 live on the studio server; device pairing and remote telemetry in progress.",
+      "provisional": true
+    }
   ]
 }
