@@ -16,7 +16,7 @@ En la aguja más alta de Neo-Citania, Kora Vega extendió sus brazos hacia la no
 
 Y diez millones de mentes exhalaron al unísono.
 
-La señal comenzó como un murmullo diminuto en el lóbulo frontal de cada hombre, mujer y anciano: un acorde puro a 432 hercios que resonó en las cadenas de ADN del Espiral, encendiéndose como una mecha dorada.
+La señal comenzó como un murmullo diminuto en el lóbulo frontal de cada hombre, mujer y anciano: un acorde puro a 528 hercios que resonó en las cadenas de ADN del Espiral, encendiéndose como una mecha dorada.
 
 De la superficie del planeta brotó un destello de luz índigo tan inmenso que fue visible desde la órbita lunar: una columna de energía de conciencia que atravesó la ionosfera, cruzó la magnetosfera y se propagó a la velocidad de la luz a través del vacío interplanetario.
 

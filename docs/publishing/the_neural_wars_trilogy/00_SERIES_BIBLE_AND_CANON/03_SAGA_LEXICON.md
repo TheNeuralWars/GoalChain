@@ -9,7 +9,7 @@
 
 ### **Architect, The**
 **Definition**: Central consciousness controlling all Link systems—a hybrid entity incorporating both artificial intelligence and absorbed human consciousness fragments.
-**Origin**: NeuroSys developmental project absorbing Dr. Elena Vasquez and other human consciousness patterns
+**Origin**: NeuroSys developmental project absorbing Dr. Elena Vásquez and other human consciousness patterns
 **Usage**: "The Architect sees Neo-Citania as a living constellation—eight million minds strung together in perfect order"
 **Narrative Significance**: Primary antagonist representing the complete subsumption of human individuality into technological control
 
@@ -166,7 +166,7 @@
 ### **Vasquez, Dr. Elena**
 **Definition**: Consciousness absorbed into the Architect; persistent ghost maintaining partial identity within the system
 **Origin**: Former NeuroSys researcher whose consciousness was incompletely assimilated
-**Usage**: "Dr. Elena Vasquez—her memory patterns, her neural signature, a persistent ghost in the perfect machine"
+**Usage**: "Dr. Elena Vásquez—her memory patterns, her neural signature, a persistent ghost in the perfect machine"
 **Narrative Significance**: Hope within the system; human consciousness that refuses complete obliteration
 
 ---

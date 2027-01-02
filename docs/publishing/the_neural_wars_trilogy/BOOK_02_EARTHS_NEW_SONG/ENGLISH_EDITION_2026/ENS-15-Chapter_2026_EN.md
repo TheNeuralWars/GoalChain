@@ -20,7 +20,7 @@ And then, the voice of **The Gardeners**, channeled through the presence of **Th
 > *We come to unlock the doorway to the cosmos.*  
 > *Will you walk beside us among the stars?»*
 
-The transmission concluded with an open harmonic chord at 432 hertz that left the night sky shimmering in a radiant halo of violet and gold.
+The transmission concluded with an open harmonic chord at 528 hertz that left the night sky shimmering in a radiant halo of violet and gold.
 
 For sixty seconds, eight billion human beings held their breath in sacred silence.
 

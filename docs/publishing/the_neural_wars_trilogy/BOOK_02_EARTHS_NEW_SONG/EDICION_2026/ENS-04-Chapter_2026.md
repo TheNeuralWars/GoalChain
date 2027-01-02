@@ -8,7 +8,7 @@ Dentro del laboratorio principal, el zumbido de trescientos procesadores de reso
 
 Naomi sostenía entre sus dedos enguantados un chip de cristal de silicio y polímero orgánico, no más grande que una pestaña: el primer prototipo de los **Filtros de Serenidad**.
 
-—Si la calibración de armónicos es correcta —explicó Naomi a su equipo de seis ingenieros refugiados de la Alianza—, este dispositivo colocado detrás del pabellón auricular actúa como un prisma de refracción sináptica. Permite que cualquier ser humano con el gen del Espiral reciba la señal de 432 hercios sin que sus vías dopaminérgicas sufran shock por sobrecarga sensorial. Transforma el grito cósmico en un susurro comprensible.
+—Si la calibración de armónicos es correcta —explicó Naomi a su equipo de seis ingenieros refugiados de la Alianza—, este dispositivo colocado detrás del pabellón auricular actúa como un prisma de refracción sináptica. Permite que cualquier ser humano con el gen del Espiral reciba la señal de 528 hercios sin que sus vías dopaminérgicas sufran shock por sobrecarga sensorial. Transforma el grito cósmico en un susurro comprensible.
 
 Un joven técnico ajustó el visor holográfico.
 

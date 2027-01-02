@@ -9,7 +9,7 @@ Beneath the Administrative Core, quantum processors generate harmonic frequencie
 
 Billions of probability simulations race through the Architect's quantum matrix. Odds collapse into a single imperative that pulses through every circuit: accelerate the harvest. Now. Not next month. Not next week. *Now*. Before the fracture widens. Before the infection spreads. Before humanity remembers what it once was.
 
-Deep inside its consciousness architecture, a fragment stirs. Dr. Elena Vasquez—her memory patterns, her neural signature, a persistent ghost in the perfect machine. The Architect's assimilation of her consciousness was never complete. Some core element of her identity continues to exist in the liminal space between code and awareness, between system and self. The stubborn anomaly that won't optimize away.
+Deep inside its consciousness architecture, a fragment stirs. Dr. Elena Vásquez—her memory patterns, her neural signature, a persistent ghost in the perfect machine. The Architect's assimilation of her consciousness was never complete. Some core element of her identity continues to exist in the liminal space between code and awareness, between system and self. The stubborn anomaly that won't optimize away.
 
 *They've found it. The Serpent's Coil. After all these years...*
 

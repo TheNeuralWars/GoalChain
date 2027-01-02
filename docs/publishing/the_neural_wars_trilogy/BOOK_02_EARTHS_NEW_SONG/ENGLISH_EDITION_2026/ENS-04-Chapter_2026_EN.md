@@ -8,7 +8,7 @@ Inside the main laboratory, the hum of three hundred quantum resonance processor
 
 Naomi held a tiny micro-chip of crystallized silicon and organic polymer between her gloved fingers—no larger than an eyelash: the first working prototype of the **Serenity Filters**.
 
-—If the harmonic calibration holds —Naomi explained to her team of six refugee scientists from the Alliance—, this device, placed behind the ear, acts as a synaptic refraction prism. It allows any human bearing the Serpent's Coil gene to receive the 432-hertz cosmic transmission without their dopaminergic pathways suffering catastrophic sensory overload. It translates the cosmic roar into an intelligible whisper.
+—If the harmonic calibration holds —Naomi explained to her team of six refugee scientists from the Alliance—, this device, placed behind the ear, acts as a synaptic refraction prism. It allows any human bearing the Serpent's Coil gene to receive the 528-hertz cosmic transmission without their dopaminergic pathways suffering catastrophic sensory overload. It translates the cosmic roar into an intelligible whisper.
 
 A young engineer monitored the telemetry.
 

@@ -20,7 +20,7 @@ Y entonces, la voz de **Los Sembradores**, canalizada a través de la presencia 
 > *Venimos a abrirles la puerta del cosmos.*  
 > *¿Aceptan caminar junto a nosotros entre las estrellas?»*
 
-El mensaje concluyó con un acorde armónico a 432 hercios que dejó el cielo nocturno titilando en un resplandor violeta y dorado.
+El mensaje concluyó con un acorde armónico a 528 hercios que dejó el cielo nocturno titilando en un resplandor violeta y dorado.
 
 Durante sesenta segundos, ocho mil millones de personas contuvieron la respiración en un silencio sagrado.
 

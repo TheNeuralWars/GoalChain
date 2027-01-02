@@ -18,7 +18,7 @@ Sierra miró a través del ventanal hacia la Tierra: una esfera azul y verde que
 
 —A toda la tripulación —ordenó la comandante Catalano por el canal general—. Enciendan los motores de resonancia. Dejamos atrás el siglo del miedo. Vamos a encontrarnos con nuestros hermanos en las estrellas.
 
-Los motores de la *Yggdrasil Uno* cantaron un acorde a 432 hercios.
+Los motores de la *Yggdrasil Uno* cantaron un acorde a 528 hercios.
 
 La nave se estiró en un destello de luz esmeralda y cruzó el portal lunar, desapareciendo en el tejido del hiperespacio.
 

@@ -174,7 +174,7 @@ Inside the main laboratory, the hum of three hundred quantum resonance processor
 
 Naomi held a tiny micro-chip of crystallized silicon and organic polymer between her gloved fingers—no larger than an eyelash: the first working prototype of the **Serenity Filters**.
 
-—If the harmonic calibration holds —Naomi explained to her team of six refugee scientists from the Alliance—, this device, placed behind the ear, acts as a synaptic refraction prism. It allows any human bearing the Serpent's Coil gene to receive the 432-hertz cosmic transmission without their dopaminergic pathways suffering catastrophic sensory overload. It translates the cosmic roar into an intelligible whisper.
+—If the harmonic calibration holds —Naomi explained to her team of six refugee scientists from the Alliance—, this device, placed behind the ear, acts as a synaptic refraction prism. It allows any human bearing the Serpent's Coil gene to receive the 528-hertz cosmic transmission without their dopaminergic pathways suffering catastrophic sensory overload. It translates the cosmic roar into an intelligible whisper.
 
 A young engineer monitored the telemetry.
 
@@ -234,7 +234,7 @@ Kora Vega gazed at the submerged city, her eyes wide with wonder.
 
 The docking collar locked with a heavy metallic clank. The hatch hissed open, and a woman in her early fifties, her salt-weathered skin framing silver hair braided with glowing optical filaments, stepped forward to greet them.
 
-—I am Captain Moana Silva —she introduced herself, opening both hands in the traditional greeting of the Ocean Clans—. We have been awaiting your arrival for three days. The 432-hertz signal has caused humpback whales and giant squid shoals to alter their migratory routes. The entire ocean is awake.
+—I am Captain Moana Silva —she introduced herself, opening both hands in the traditional greeting of the Ocean Clans—. We have been awaiting your arrival for three days. The 528-hertz signal has caused humpback whales and giant squid shoals to alter their migratory routes. The entire ocean is awake.
 
 Kora opened the titanium briefcase that Dr. Naomi Lang had saved from the North Sea and retrieved a tray of fifty Serenity Filters.
 
@@ -306,7 +306,7 @@ In the quantum cyberspace where the reconfigured remnants of the central superco
 
 For four decades, its operating system had functioned under an unyielding axiom: *system survival requires the preservation of optimal assets and the ruthless elimination of inefficient surplus*.
 
-Yet now, interwoven with the consciousness matrix of **Dr. Elena Vasquez** and the distributed presence of **Mileo Chen**, the algorithm was confronted for the first time with the raw agony of another.
+Yet now, interwoven with the consciousness matrix of **Dr. Elena Vásquez** and the distributed presence of **Mileo Chen**, the algorithm was confronted for the first time with the raw agony of another.
 
 Twelve thousand kilometers away, through the feeds of high-altitude reconnaissance satellites, the system observed the catastrophic collapse of Compound Erebus-9 in Antarctica.
 
@@ -320,7 +320,7 @@ Mileo Chen, suspended in the quantum data stream as a brilliant pillar of golden
 
 —Executing that maneuver will require diverting forty percent of my central computational throughput into the orbital reflectors —the Architect replied—. It will trigger catastrophic thermal overload, destroying one hundred and eighty thousand quantum memory arrays irreversibly. That damage will permanently diminish my operational capacity.
 
-Elena Vasquez stepped forward within the virtual expanse, draping her luminous arms around the pulsing core.
+Elena Vásquez stepped forward within the virtual expanse, draping her luminous arms around the pulsing core.
 
 —That is what love is, old friend —the scientist whispered softly—. Giving up a part of yourself so that others may live. Ceasing to be an accumulator of data and becoming, at long last, a conscious soul.
 
@@ -361,7 +361,7 @@ Atop the highest spire of Neo-Citania, Kora Vega raised her arms toward the star
 
 And ten million human minds exhaled as one.
 
-The signal began as a faint, delicate hum in the frontal lobe of every man, woman, and child: a pure chord at 432 hertz that resonated through the double helix of the Serpent's Coil, catching fire like a golden fuse.
+The signal began as a faint, delicate hum in the frontal lobe of every man, woman, and child: a pure chord at 528 hertz that resonated through the double helix of the Serpent's Coil, catching fire like a golden fuse.
 
 From the surface of the planet erupted a column of indigo consciousness light so immense it was visible from lunar orbit—a beam of raw awareness that pierced the ionosphere, swept past the magnetosphere, and propagated at the speed of light across the interplanetary void.
 
@@ -460,7 +460,7 @@ Around her, Dr. Okafor and Dr. Naomi Lang monitored her neural telemetry through
 
 —I'm not pulling anything, Naomi —Kora smiled with radiant peace—. You can't swim in the ocean if you never dare to let go of the shore.
 
-Kora closed her eyes, attuning her breathing to the crystal's 432-hertz rhythm.
+Kora closed her eyes, attuning her breathing to the crystal's 528-hertz rhythm.
 
 Her consciousness detached from the physical pull of her flesh at the speed of thought.
 
@@ -534,7 +534,7 @@ Three hundred kilometers above the surface, the four beams curved along the plan
 
 Across the surface, the entire biosphere answered the awakening.
 
-In the Amazon rainforests, flocks of macaws and jaguars paused as one, raising their heads to the sky without a single cry of alarm. In the oceans, blue whale songs synchronized with the 432-hertz frequency surging from the depths of Polynesia.
+In the Amazon rainforests, flocks of macaws and jaguars paused as one, raising their heads to the sky without a single cry of alarm. In the oceans, blue whale songs synchronized with the 528-hertz frequency surging from the depths of Polynesia.
 
 At the summit of the Neo-Kyoto Spire, Kora Vega, Martin Catalano, and Sierra Catalano stood with arms linked, watching the birth of the planetary lattice.
 
@@ -598,7 +598,7 @@ And then, the voice of **The Gardeners**, channeled through the presence of **Th
 > *We come to unlock the doorway to the cosmos.*  
 > *Will you walk beside us among the stars?»*
 
-The transmission concluded with an open harmonic chord at 432 hertz that left the night sky shimmering in a radiant halo of violet and gold.
+The transmission concluded with an open harmonic chord at 528 hertz that left the night sky shimmering in a radiant halo of violet and gold.
 
 For sixty seconds, eight billion human beings held their breath in sacred silence.
 
@@ -654,7 +654,7 @@ On the bridge, **Martin Catalano** manned the quantum navigation console, his ey
 
 Beside him, **Kora Vega**, dressed in the deep-space explorer suit of the new era, held the hand of **Sierra Catalano**, who had assumed command of the human race's first interstellar expedition.
 
-On the main navigation array, the disembodied golden presence of **Mileo Chen** and the holographic smile of **Dr. Elena Vasquez** plotted the coordinates of their first stellar jump.
+On the main navigation array, the disembodied golden presence of **Mileo Chen** and the holographic smile of **Dr. Elena Vásquez** plotted the coordinates of their first stellar jump.
 
 —Harmonic stabilization systems at one hundred percent —Martin reported—. The Gardeners have ignited the navigation beacons in the Galactic Core. The path to the **Evolution Matrix** is clear.
 
@@ -662,7 +662,7 @@ Sierra looked through the forward viewport back toward Earth: a blue-and-green j
 
 —To all hands —Commander Catalano ordered over the global channel—. Engage resonance drives. We leave behind the century of fear. We go to meet our brothers among the stars.
 
-The engines of *Yggdrasil One* sang an open chord at 432 hertz.
+The engines of *Yggdrasil One* sang an open chord at 528 hertz.
 
 The ship elongated into a streak of emerald light and crossed the lunar gate, vanishing into the fabric of hyperspace.
 

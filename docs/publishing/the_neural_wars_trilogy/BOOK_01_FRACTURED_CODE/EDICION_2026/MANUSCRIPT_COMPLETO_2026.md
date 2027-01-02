@@ -792,7 +792,7 @@ Kora no retrocedió ni un milímetro. Estaba de pie junto a Mileo, con una sincr
 
 —No vamos a destruir el Proyecto Renacimiento —rebatió Kora con voz firme, cargada de una extraña serenidad—. Vamos a reescribir su arquitectura. Vamos a convertir la cosecha en una red de liberación. Vamos a devolverle la Red Yggdrasil a la humanidad.
 
-—¿Y pretendes que nos fiemos del fantasma de Elena Vasquez? —intervino Elias, ajustándose las gafas de aumento con dedos temblorosos—. ¡Una conciencia parcialmente asimilada por el núcleo del Arquitecto! ¡Podría ser un señuelo algorítmico diseñado para atraer a nuestros dos mejores activos hacia la trituradora!
+—¿Y pretendes que nos fiemos del fantasma de Elena Vásquez? —intervino Elias, ajustándose las gafas de aumento con dedos temblorosos—. ¡Una conciencia parcialmente asimilada por el núcleo del Arquitecto! ¡Podría ser un señuelo algorítmico diseñado para atraer a nuestros dos mejores activos hacia la trituradora!
 
 Mileo dio un paso al frente. El especialista se desabrochó el cuello de la túnica, dejando a la vista el microchip de datos que guardaba junto a la clavícula.
 

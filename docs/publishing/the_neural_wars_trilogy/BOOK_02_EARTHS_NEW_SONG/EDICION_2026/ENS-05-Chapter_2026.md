@@ -16,7 +16,7 @@ Kora Vega contemplaba la ciudad submarina con los ojos muy abiertos.
 
 La escotilla de atraque selló con un estruendo metálico. La compuerta se abrió y una mujer de unos cincuenta años, de piel curtida por la sal marina y cabello plateado trenzado con fibras ópticas, les dio la bienvenida.
 
-—Soy la Capitana Moana Silva —se presentó, extendiendo ambas manos abiertas en el saludo tradicional de los Clanes del Océano—. Llevábamos tres días esperando su llegada. La señal de 432 hercios ha hecho que las ballenas jorobadas y los bancos de calamares gigantes cambien sus rutas migratorias. El océano entero está despierto.
+—Soy la Capitana Moana Silva —se presentó, extendiendo ambas manos abiertas en el saludo tradicional de los Clanes del Océano—. Llevábamos tres días esperando su llegada. La señal de 528 hercios ha hecho que las ballenas jorobadas y los bancos de calamares gigantes cambien sus rutas migratorias. El océano entero está despierto.
 
 Kora abrió el maletín de titanio que la doctora Naomi Lang había rescatado del Mar del Norte y extrajo una bandeja con cincuenta Filtros de Serenidad.
 

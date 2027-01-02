@@ -378,7 +378,7 @@ She touches the scar at her temple where her Link once connected—the habit per
 
 Sierra pivots with tactical precision, hand dropping to her weapon. Combat training engaging automatically, threat assessment immediate and absolute.
 
-There stands Elena Vasquez. Older than her records indicated, eyes bright with something that isn't entirely human—a depth and awareness that extends beyond individual consciousness. The air around her shimmers with quantum distortion, reality bending around a presence that shouldn't be possible. Not hologram, not recording, not normal matter, but something between states—consciousness manifesting through technological interface.
+There stands Elena Vásquez. Older than her records indicated, eyes bright with something that isn't entirely human—a depth and awareness that extends beyond individual consciousness. The air around her shimmers with quantum distortion, reality bending around a presence that shouldn't be possible. Not hologram, not recording, not normal matter, but something between states—consciousness manifesting through technological interface.
 
 Sierra feels the hair rise on her arms, a primal response to something that violates natural law. The air between them seems to hum with electrical potential, the faint smell of ozone rising as Vasquez's form stabilizes.
 

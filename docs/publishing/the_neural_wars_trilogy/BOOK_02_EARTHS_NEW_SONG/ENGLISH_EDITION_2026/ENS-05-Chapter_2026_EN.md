@@ -16,7 +16,7 @@ Kora Vega gazed at the submerged city, her eyes wide with wonder.
 
 The docking collar locked with a heavy metallic clank. The hatch hissed open, and a woman in her early fifties, her salt-weathered skin framing silver hair braided with glowing optical filaments, stepped forward to greet them.
 
-—I am Captain Moana Silva —she introduced herself, opening both hands in the traditional greeting of the Ocean Clans—. We have been awaiting your arrival for three days. The 432-hertz signal has caused humpback whales and giant squid shoals to alter their migratory routes. The entire ocean is awake.
+—I am Captain Moana Silva —she introduced herself, opening both hands in the traditional greeting of the Ocean Clans—. We have been awaiting your arrival for three days. The 528-hertz signal has caused humpback whales and giant squid shoals to alter their migratory routes. The entire ocean is awake.
 
 Kora opened the titanium briefcase that Dr. Naomi Lang had saved from the North Sea and retrieved a tray of fifty Serenity Filters.
 

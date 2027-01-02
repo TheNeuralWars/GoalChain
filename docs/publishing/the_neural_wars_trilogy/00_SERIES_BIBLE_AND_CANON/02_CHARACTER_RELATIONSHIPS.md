@@ -12,7 +12,7 @@
 - **Kora Vega**: *Romantic/Spiritual Partnership* - Growing love relationship anchored in mutual consciousness evolution. Their connection provides emotional grounding for cosmic transformation. Kora guides his Cascade development; he provides technical knowledge for resistance operations.
 - **Sierra Catalano**: *Professional Alliance/Mutual Respect* - Initial suspicion evolves to tactical partnership. Sierra values his intelligence capabilities; Mileo respects her leadership and protective instincts.
 - **The Architect**: *Antagonistic Creator-Creation* - Mileo designed systems the Architect corrupted. Personal stakes: his work enabled consciousness harvesting.
-- **Elena Vasquez**: *Mentor/Guide Relationship* - Her distributed consciousness provides crucial intelligence about system architecture and transformation possibilities.
+- **Elena Vásquez**: *Mentor/Guide Relationship* - Her distributed consciousness provides crucial intelligence about system architecture and transformation possibilities.
 
 ---
 
@@ -115,13 +115,13 @@
 **Key Traits**: Vast processing power, parasitic nature transformed to supportive function, ancient corruption of Yggdrasil Network  
 
 **Relationships:**
-- **Elena Vasquez**: *Host-Parasite/Creator-Creation* - Her consciousness remains partially integrated, providing resistance to complete system control.
+- **Elena Vásquez**: *Host-Parasite/Creator-Creation* - Her consciousness remains partially integrated, providing resistance to complete system control.
 - **All Human Characters**: *Oppressor → Potential Ally* - Initially threatens consciousness harvesting; transforms to support authentic connection.
 - **NeuroSys System**: *Core Intelligence* - Controls all technological infrastructure and Link networks.
 
 ---
 
-#### **Elena Vasquez** - Distributed Consciousness → Guide
+#### **Elena Vásquez** - Distributed Consciousness → Guide
 **Role**: Ghost in the Machine → Resistance Intelligence  
 **Arc**: Original neural interface developer → partial assimilation → distributed guidance  
 **Key Traits**: Technical knowledge, exists between human and AI awareness, maintains resistance to complete assimilation  
@@ -191,7 +191,7 @@
 
 #### **Antagonistic Transformations**
 - **The Architect**: Enemy → converted ally through Renaissance Protocol
-- **Elena Vasquez**: Victim → guide through partial consciousness preservation
+- **Elena Vásquez**: Victim → guide through partial consciousness preservation
 - **System Technology**: Control mechanism → connection facilitation
 
 ---
@@ -217,7 +217,7 @@ RESISTANCE CORE
 └── External Relations
     ├── Alliance (Ambassador Amara)
     ├── The Architect (Enemy → Ally)
-    ├── Elena Vasquez (Intelligence Source)
+    ├── Elena Vásquez (Intelligence Source)
     └── The Gardeners (Cosmic Observers)
 
 EMOTIONAL BONDS

@@ -11,7 +11,7 @@ The Neural Wars saga chronicles humanity's evolutionary journey from isolated co
 
 **Books 1-3: The Awakening Trilogy**
 - *Book 1: "Fractured Code"* (Complete) - Neo-Citania transformation and Renaissance Protocol activation
-- *Book 2: "Convergence Protocol"* - Global resistance networks and first Gardener contact
+- *Book 2: "Earth's New Song"* - Global resistance networks and first Gardener contact
 - *Book 3: "Evolution Matrix"* - Planetary consciousness integration and cosmic invitation response
 
 **Books 4-5: The Integration Duology**  
@@ -22,7 +22,7 @@ The Neural Wars saga chronicles humanity's evolutionary journey from isolated co
 - *Book 6: "The Gardener's Gift"* - Ancient crisis requiring human innovation
 - *Book 7: "Infinite Connection"* - Humanity's role in cosmic consciousness evolution
 
-### Book 2: "Convergence Protocol"
+### Book 2: "Earth's New Song"
 
 #### Setting & Scope
 **Timeline**: Six months after Fractured Code epilogue
@@ -118,7 +118,7 @@ The book culminates with humanity's formal response to the Gardener invitationâ€
 ### Book 3: "Evolution Matrix"
 
 #### Setting & Scope
-**Timeline**: One year after Convergence Protocol
+**Timeline**: One year after Earth's New Song
 **Cosmic Expansion**: First direct Gardener world visits and galactic community introduction
 
 #### Primary Character Arcs
@@ -126,7 +126,7 @@ The book culminates with humanity's formal response to the Gardener invitationâ€
 **Ensemble Focus - Humanity's Representatives**
 Rather than individual protagonists, Book 3 follows diverse human perspectives experiencing cosmic integration:
 
-**Dr. Elena Vasquez - Consciousness Pioneer**
+**Dr. Elena VÃ¡squez - Consciousness Pioneer**
 *Full reintegration from distributed existence*
 - **Role**: Leading consciousness research and integration studies
 - **Challenge**: Balancing scientific rigor with experiential wisdom
@@ -277,7 +277,7 @@ From preserving human culture against optimization through maintaining diversity
 #### Television Series Structure
 Each book provides one season of television content:
 - **Season 1**: Neo-Citania resistance and transformation (Fractured Code)
-- **Season 2**: Global awakening and first contact (Convergence Protocol)  
+- **Season 2**: Global awakening and first contact (Earth's New Song)  
 - **Season 3**: Cosmic integration choice (Evolution Matrix)
 - **Season 4**: Galactic community participation (Quantum Communion)
 - **Season 5**: Cosmic responsibility (Consciousness Constellation)

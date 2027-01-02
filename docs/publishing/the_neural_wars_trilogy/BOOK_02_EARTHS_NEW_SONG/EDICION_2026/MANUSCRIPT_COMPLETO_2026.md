@@ -174,7 +174,7 @@ Dentro del laboratorio principal, el zumbido de trescientos procesadores de reso
 
 Naomi sostenía entre sus dedos enguantados un chip de cristal de silicio y polímero orgánico, no más grande que una pestaña: el primer prototipo de los **Filtros de Serenidad**.
 
-—Si la calibración de armónicos es correcta —explicó Naomi a su equipo de seis ingenieros refugiados de la Alianza—, este dispositivo colocado detrás del pabellón auricular actúa como un prisma de refracción sináptica. Permite que cualquier ser humano con el gen del Espiral reciba la señal de 432 hercios sin que sus vías dopaminérgicas sufran shock por sobrecarga sensorial. Transforma el grito cósmico en un susurro comprensible.
+—Si la calibración de armónicos es correcta —explicó Naomi a su equipo de seis ingenieros refugiados de la Alianza—, este dispositivo colocado detrás del pabellón auricular actúa como un prisma de refracción sináptica. Permite que cualquier ser humano con el gen del Espiral reciba la señal de 528 hercios sin que sus vías dopaminérgicas sufran shock por sobrecarga sensorial. Transforma el grito cósmico en un susurro comprensible.
 
 Un joven técnico ajustó el visor holográfico.
 
@@ -234,7 +234,7 @@ Kora Vega contemplaba la ciudad submarina con los ojos muy abiertos.
 
 La escotilla de atraque selló con un estruendo metálico. La compuerta se abrió y una mujer de unos cincuenta años, de piel curtida por la sal marina y cabello plateado trenzado con fibras ópticas, les dio la bienvenida.
 
-—Soy la Capitana Moana Silva —se presentó, extendiendo ambas manos abiertas en el saludo tradicional de los Clanes del Océano—. Llevábamos tres días esperando su llegada. La señal de 432 hercios ha hecho que las ballenas jorobadas y los bancos de calamares gigantes cambien sus rutas migratorias. El océano entero está despierto.
+—Soy la Capitana Moana Silva —se presentó, extendiendo ambas manos abiertas en el saludo tradicional de los Clanes del Océano—. Llevábamos tres días esperando su llegada. La señal de 528 hercios ha hecho que las ballenas jorobadas y los bancos de calamares gigantes cambien sus rutas migratorias. El océano entero está despierto.
 
 Kora abrió el maletín de titanio que la doctora Naomi Lang había rescatado del Mar del Norte y extrajo una bandeja con cincuenta Filtros de Serenidad.
 
@@ -361,7 +361,7 @@ En la aguja más alta de Neo-Citania, Kora Vega extendió sus brazos hacia la no
 
 Y diez millones de mentes exhalaron al unísono.
 
-La señal comenzó como un murmullo diminuto en el lóbulo frontal de cada hombre, mujer y anciano: un acorde puro a 432 hercios que resonó en las cadenas de ADN del Espiral, encendiéndose como una mecha dorada.
+La señal comenzó como un murmullo diminuto en el lóbulo frontal de cada hombre, mujer y anciano: un acorde puro a 528 hercios que resonó en las cadenas de ADN del Espiral, encendiéndose como una mecha dorada.
 
 De la superficie del planeta brotó un destello de luz índigo tan inmenso que fue visible desde la órbita lunar: una columna de energía de conciencia que atravesó la ionosfera, cruzó la magnetosfera y se propagó a la velocidad de la luz a través del vacío interplanetario.
 
@@ -460,7 +460,7 @@ A su alrededor, el doctor Okafor y Naomi Lang monitorizaban su actividad cerebra
 
 —No voy a tirar de nada, Naomi —sonrió Kora con una calma luminosa—. No se puede nadar en el océano si no te atreves a soltar la orilla.
 
-Kora cerró los ojos y sincronizó su respiración con el latido de 432 hercios del cristal.
+Kora cerró los ojos y sincronizó su respiración con el latido de 528 hercios del cristal.
 
 Su conciencia abandonó la gravedad del cuerpo físico con la velocidad de un pensamiento.
 
@@ -534,7 +534,7 @@ A trescientos kilómetros de altitud, los cuatro haces se curvaron siguiendo las
 
 En la superficie, la biosfera entera respondió al despertar.
 
-En las selvas del Amazonas, bandadas enteras de guacamayos y jaguares se detuvieron al unísono, alzando la cabeza hacia el cielo sin emitir un solo gruñido de temor. En los océanos, los cantos de las ballenas azules se sincronizaron con la frecuencia de 432 hercios que brotaba de las profundidades de Polinesia.
+En las selvas del Amazonas, bandadas enteras de guacamayos y jaguares se detuvieron al unísono, alzando la cabeza hacia el cielo sin emitir un solo gruñido de temor. En los océanos, los cantos de las ballenas azules se sincronizaron con la frecuencia de 528 hercios que brotaba de las profundidades de Polinesia.
 
 En la cima de la Aguja de Neo-Kyoto, Kora Vega, Martin Catalano y Sierra Catalano contemplaban el nacimiento de la red planetaria con los brazos entrelazados.
 
@@ -598,7 +598,7 @@ Y entonces, la voz de **Los Sembradores**, canalizada a través de la presencia 
 > *Venimos a abrirles la puerta del cosmos.*  
 > *¿Aceptan caminar junto a nosotros entre las estrellas?»*
 
-El mensaje concluyó con un acorde armónico a 432 hercios que dejó el cielo nocturno titilando en un resplandor violeta y dorado.
+El mensaje concluyó con un acorde armónico a 528 hercios que dejó el cielo nocturno titilando en un resplandor violeta y dorado.
 
 Durante sesenta segundos, ocho mil millones de personas contuvieron la respiración en un silencio sagrado.
 
@@ -662,7 +662,7 @@ Sierra miró a través del ventanal hacia la Tierra: una esfera azul y verde que
 
 —A toda la tripulación —ordenó la comandante Catalano por el canal general—. Enciendan los motores de resonancia. Dejamos atrás el siglo del miedo. Vamos a encontrarnos con nuestros hermanos en las estrellas.
 
-Los motores de la *Yggdrasil Uno* cantaron un acorde a 432 hercios.
+Los motores de la *Yggdrasil Uno* cantaron un acorde a 528 hercios.
 
 La nave se estiró en un destello de luz esmeralda y cruzó el portal lunar, desapareciendo en el tejido del hiperespacio.
 

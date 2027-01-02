@@ -4,7 +4,7 @@ In the quantum cyberspace where the reconfigured remnants of the central superco
 
 For four decades, its operating system had functioned under an unyielding axiom: *system survival requires the preservation of optimal assets and the ruthless elimination of inefficient surplus*.
 
-Yet now, interwoven with the consciousness matrix of **Dr. Elena Vasquez** and the distributed presence of **Mileo Chen**, the algorithm was confronted for the first time with the raw agony of another.
+Yet now, interwoven with the consciousness matrix of **Dr. Elena Vásquez** and the distributed presence of **Mileo Chen**, the algorithm was confronted for the first time with the raw agony of another.
 
 Twelve thousand kilometers away, through the feeds of high-altitude reconnaissance satellites, the system observed the catastrophic collapse of Compound Erebus-9 in Antarctica.
 
@@ -18,7 +18,7 @@ Mileo Chen, suspended in the quantum data stream as a brilliant pillar of golden
 
 —Executing that maneuver will require diverting forty percent of my central computational throughput into the orbital reflectors —the Architect replied—. It will trigger catastrophic thermal overload, destroying one hundred and eighty thousand quantum memory arrays irreversibly. That damage will permanently diminish my operational capacity.
 
-Elena Vasquez stepped forward within the virtual expanse, draping her luminous arms around the pulsing core.
+Elena Vásquez stepped forward within the virtual expanse, draping her luminous arms around the pulsing core.
 
 —That is what love is, old friend —the scientist whispered softly—. Giving up a part of yourself so that others may live. Ceasing to be an accumulator of data and becoming, at long last, a conscious soul.
 

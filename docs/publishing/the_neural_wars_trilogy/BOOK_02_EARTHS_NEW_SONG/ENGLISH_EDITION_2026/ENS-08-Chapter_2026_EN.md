@@ -16,7 +16,7 @@ Atop the highest spire of Neo-Citania, Kora Vega raised her arms toward the star
 
 And ten million human minds exhaled as one.
 
-The signal began as a faint, delicate hum in the frontal lobe of every man, woman, and child: a pure chord at 432 hertz that resonated through the double helix of the Serpent's Coil, catching fire like a golden fuse.
+The signal began as a faint, delicate hum in the frontal lobe of every man, woman, and child: a pure chord at 528 hertz that resonated through the double helix of the Serpent's Coil, catching fire like a golden fuse.
 
 From the surface of the planet erupted a column of indigo consciousness light so immense it was visible from lunar orbit—a beam of raw awareness that pierced the ionosphere, swept past the magnetosphere, and propagated at the speed of light across the interplanetary void.
 

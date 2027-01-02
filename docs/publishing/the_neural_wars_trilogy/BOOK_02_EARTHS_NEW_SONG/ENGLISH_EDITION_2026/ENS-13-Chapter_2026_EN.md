@@ -8,7 +8,7 @@ Three hundred kilometers above the surface, the four beams curved along the plan
 
 Across the surface, the entire biosphere answered the awakening.
 
-In the Amazon rainforests, flocks of macaws and jaguars paused as one, raising their heads to the sky without a single cry of alarm. In the oceans, blue whale songs synchronized with the 432-hertz frequency surging from the depths of Polynesia.
+In the Amazon rainforests, flocks of macaws and jaguars paused as one, raising their heads to the sky without a single cry of alarm. In the oceans, blue whale songs synchronized with the 528-hertz frequency surging from the depths of Polynesia.
 
 At the summit of the Neo-Kyoto Spire, Kora Vega, Martin Catalano, and Sierra Catalano stood with arms linked, watching the birth of the planetary lattice.
 

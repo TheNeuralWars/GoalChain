@@ -1,6 +1,6 @@
-# 🎵 The Neural Wars — Libro 2: Earth's New Song (Convergence Protocol)
+# 🎵 The Neural Wars — Libro 2: Earth's New Song
 
-**Título Alternativo / Canon**: *Convergence Protocol / Earth's New Song*  
+**Título Alternativo / Canon**: *Earth's New Song*  
 **Protagonista Central**: Kora Vega (Navegadora de la Cascada) & Sierra Catalano (Comandante de la Alianza Global)  
 **Timeline**: Seis meses después de los eventos del Epílogo de *Fractured Code*.
 

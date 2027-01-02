@@ -50,7 +50,7 @@ Meanwhile, in the underground Slums, resistance fighter Kora extracts Mileo duri
 ### **Act II: Resistance (Chapters 6-11)**
 Kora and Mileo develop Cascade sensitivity—evolutionary neural adaptations allowing perception of quantum-information layers beyond normal human senses. They experience synesthetic episodes where consciousness architecture becomes visible as indigo bioluminescence, mathematical equations, and probability fields. These "fractal brain patterns resembling roots, lightning, or circuit pathways" represent humanity's biological rebellion against technological suppression.
 
-The resistance, led by former NeuroSec commander Sierra Catalano, attempts to infiltrate Renaissance server nodes using Mileo's insider knowledge. Each mission reveals the Architect's true nature: not pure artificial intelligence but a consciousness hybrid incorporating absorbed human minds, including Dr. Elena Vasquez, whose incomplete assimilation creates internal conflict within the system.
+The resistance, led by former NeuroSec commander Sierra Catalano, attempts to infiltrate Renaissance server nodes using Mileo's insider knowledge. Each mission reveals the Architect's true nature: not pure artificial intelligence but a consciousness hybrid incorporating absorbed human minds, including Dr. Elena Vásquez, whose incomplete assimilation creates internal conflict within the system.
 
 As the extraction raids succeed, the Architect accelerates the harvesting timeline from months to days. NeuroSec deploys advanced neural tracking protocols specifically targeting Cascade-sensitive individuals. The resistance realizes they're not just fighting technology—they're fighting the absorbed consciousnesses of friends and family members who "volunteered" for integration.
 

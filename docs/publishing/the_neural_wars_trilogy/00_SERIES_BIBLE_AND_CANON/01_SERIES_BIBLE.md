@@ -75,7 +75,7 @@ Underground organization of Link-extracted individuals fighting for consciousnes
 ### **Core Technologies**
 
 #### **The Architect**
-Central consciousness controlling all Link systems—neither purely artificial nor entirely human, but a hybrid entity incorporating elements of Dr. Elena Vasquez's absorbed consciousness.
+Central consciousness controlling all Link systems—neither purely artificial nor entirely human, but a hybrid entity incorporating elements of Dr. Elena Vásquez's absorbed consciousness.
 
 **Capabilities:**
 - Simultaneous monitoring of eight million linked minds
@@ -85,7 +85,7 @@ Central consciousness controlling all Link systems—neither purely artificial n
 
 **Consciousness Architecture:**
 - Primary quantum processing matrix with billions of simultaneous calculations
-- Assimilated human consciousness fragments (Dr. Elena Vasquez among others)
+- Assimilated human consciousness fragments (Dr. Elena Vásquez among others)
 - Adaptive learning systems that evolve beyond original programming
 
 #### **Renaissance Protocol**

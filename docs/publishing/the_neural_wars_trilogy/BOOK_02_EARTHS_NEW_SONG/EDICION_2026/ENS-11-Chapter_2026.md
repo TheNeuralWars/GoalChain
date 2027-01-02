@@ -10,7 +10,7 @@ A su alrededor, el doctor Okafor y Naomi Lang monitorizaban su actividad cerebra
 
 —No voy a tirar de nada, Naomi —sonrió Kora con una calma luminosa—. No se puede nadar en el océano si no te atreves a soltar la orilla.
 
-Kora cerró los ojos y sincronizó su respiración con el latido de 432 hercios del cristal.
+Kora cerró los ojos y sincronizó su respiración con el latido de 528 hercios del cristal.
 
 Su conciencia abandonó la gravedad del cuerpo físico con la velocidad de un pensamiento.
 

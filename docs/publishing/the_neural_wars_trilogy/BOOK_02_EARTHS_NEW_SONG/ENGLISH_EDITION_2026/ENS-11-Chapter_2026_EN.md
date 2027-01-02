@@ -10,7 +10,7 @@ Around her, Dr. Okafor and Dr. Naomi Lang monitored her neural telemetry through
 
 —I'm not pulling anything, Naomi —Kora smiled with radiant peace—. You can't swim in the ocean if you never dare to let go of the shore.
 
-Kora closed her eyes, attuning her breathing to the crystal's 432-hertz rhythm.
+Kora closed her eyes, attuning her breathing to the crystal's 528-hertz rhythm.
 
 Her consciousness detached from the physical pull of her flesh at the speed of thought.
 

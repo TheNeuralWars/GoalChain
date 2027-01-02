@@ -1,7 +1,7 @@
 # 🎵 THE NEURAL WARS — LIBRO 2: EARTH'S NEW SONG (LA NUEVA CANCIÓN DE LA TIERRA)
 ## Escaleta Maestra Detallada de Capítulos (Edición 2026)
 
-**Subtítulo de la Obra**: *Convergence Protocol*  
+**Título Canónico**: *Earth's New Song*  
 **Lema**: *«El silencio cósmico era solo nuestra propia sordera. Ahora, la Tierra canta»*.  
 **Línea Temporal**: 6 meses después de la caída de la colmena de Neo-Citania.
 
@@ -9,7 +9,7 @@
 
 ### 🌌 PRÓLOGO: EL SUSURRO DEL CINTURÓN DE KUIPER
 * **Punto de vista**: El Testigo (Los Sembradores) / Observatorio Orbital DeepSpace-9.
-* **Trama**: Los telescopios de la Alianza detectan un objeto no gravitacional de estructura cristalina atravesando el Cinturón de Kuiper con trayectoria decelerada hacia la órbita de la Tierra. Emite una frecuencia constante en 432 Hz que resuena exclusivamente en cerebros humanos con el gen del Espiral.
+* **Trama**: Los telescopios de la Alianza detectan un objeto no gravitacional de estructura cristalina atravesando el Cinturón de Kuiper con trayectoria decelerada hacia la órbita de la Tierra. Emite una frecuencia constante en 528 Hz que resuena exclusivamente en cerebros humanos con el gen del Espiral.
 
 ---
 

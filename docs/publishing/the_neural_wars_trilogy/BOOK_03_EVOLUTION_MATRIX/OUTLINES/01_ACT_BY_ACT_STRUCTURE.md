@@ -1,7 +1,7 @@
 # 🌌 The Neural Wars — Libro 3: Evolution Matrix (Cosmic Renaissance)
 
 **Título Alternativo / Canon**: *Evolution Matrix / Cosmic Renaissance*  
-**Protagonistas**: Dra. Elena Vasquez, Amara Lin, Riv Rivera y el Enjambre de Conciencia Humana  
+**Protagonistas**: Dra. Elena Vásquez, Amara Lin, Riv Rivera y el Enjambre de Conciencia Humana  
 **Timeline**: Un año después de los eventos de *Earth's New Song*.
 
 ---
@@ -17,7 +17,7 @@ La humanidad ha recibido la invitación de los *Gardeners* para unirse a la red 
 ### Acto I: El Umbral Galáctico (Capítulos 1 a 4)
 * **Capítulo 1**: Primeras delegaciones humanas en el espacio orbital cuántico.
 * **Capítulo 2**: Las facciones tradicionales intentan sabotear el Enlace de la Conciencia.
-* **Capítulo 3**: La Dra. Elena Vasquez cartografía la arquitectura mental de los Gardeners.
+* **Capítulo 3**: La Dra. Elena Vásquez cartografía la arquitectura mental de los Gardeners.
 * **Capítulo 4**: La elección personal: la libertad de desconectarse o conectarse.
 
 ### Acto II: El Vórtice de la Singularidad (Capítulos 5 a 8)
