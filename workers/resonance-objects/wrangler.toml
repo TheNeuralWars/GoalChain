@@ -1,0 +1,18 @@
+name = "goalworld-resonance-objects-preview"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "../../goalworld_site/dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[vars]
+PHASE_0_NO_CHECKOUT = "true"
+ROUND_ID = "round-00-preview"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "goalworld-resonance-objects-preview"
+database_id = "95784f35-5ca1-4d9c-b61e-5b39f49a4e80"
