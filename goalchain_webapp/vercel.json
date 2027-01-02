@@ -95,7 +95,7 @@
     },
     {
       "source": "/reader/(.*)",
-      "destination": "/index.html"
+      "destination": "/reader.html"
     }
   ]
 }

@@ -21,6 +21,7 @@ import {
   ReadState,
   READ_SCROLL_THRESHOLD,
 } from './readerProgress';
+import { parseChapterParam, chapterSharePath } from './readerShare';
 
 export type ReaderTheme = 'dark' | 'sepia' | 'light' | 'cosmic';
 export type ReaderFont = 'serif' | 'sans' | 'mono';
@@ -122,13 +123,19 @@ const LIBRARY_CHAPTER_COUNTS: Record<string, number> = Object.fromEntries(
 
 interface KindleReaderProps {
   initialBookId?: string;
-  initialChapterIndex?: number;
+  // Raw `:chapter` URL segment (1-based). Present = explicit chapter deep link:
+  // the reader mounts on that chapter and the resume card yields to it.
+  initialChapterParam?: string;
+  // Keep the address bar on the shareable /reader/:bookId/:chapter link while
+  // reading (standalone route mount only — the portal tab mount passes nothing).
+  syncAddressBar?: boolean;
   onBackToPortal?: () => void;
 }
 
 export function KindleReader({
   initialBookId = 'the-neural-wars-book-1',
-  initialChapterIndex = 0,
+  initialChapterParam,
+  syncAddressBar = false,
   onBackToPortal,
 }: KindleReaderProps) {
   // Reader chrome strings live in the app i18n dictionaries (reader_* keys) and
@@ -143,7 +150,16 @@ export function KindleReader({
   // Once the reader's own ES/EN toggle is used, it owns the reading language;
   // until then the app language switcher drives it.
   const contentLangLocked = useRef(false);
-  const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(initialChapterIndex);
+  // Chapter deep link (auto-improve 2027-01-02): the `:chapter` URL segment is
+  // parsed/clamped at mount against the starting book's chapter list (the same
+  // language formula the render uses below). No segment -> chapter 1.
+  const hasExplicitChapter = initialChapterParam !== undefined;
+  const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(() => {
+    const startBook =
+      THE_NEURAL_WARS_BOOKS.find((b) => b.id === initialBookId) || THE_NEURAL_WARS_BOOKS[0];
+    const startChapters = startBook.chapters[language] || startBook.chapters.es;
+    return parseChapterParam(initialChapterParam, startChapters.length);
+  });
   const [isTocOpen, setIsTocOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
@@ -191,10 +207,13 @@ export function KindleReader({
     if (!p) return null;
     const differs =
       p.bookId !== initialBookId ||
-      p.chapterIndex !== initialChapterIndex ||
+      p.chapterIndex !== currentChapterIndex ||
       p.lang !== language ||
       p.progress > 0;
-    return { pos: p, visible: differs };
+    // An explicit chapter deep link IS the destination the visitor chose — the
+    // resume card yields to it (the saved place stays intact; a plain /reader
+    // visit still offers it). Book-level and plain mounts keep the card.
+    return { pos: p, visible: differs && !hasExplicitChapter };
   });
   const savedPos = resume ? resume.pos : null;
   const showResumeCard = Boolean(resume && resume.visible);
@@ -241,6 +260,48 @@ export function KindleReader({
   const markCurrentChapterRead = () => {
     setReadState((prev) => markChapterRead(prev, selectedBook.id, currentChapterIndex, chapters.length));
   };
+  // Chapter share link (auto-improve 2027-01-02): the reader is shareable per
+  // chapter. The copy button in the chapter footer copies the canonical
+  // /reader/:bookId/:chapter URL for the chapter on screen (built from state —
+  // never a stale address bar) and acknowledges success/failure inline.
+  const [shareState, setShareState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const shareTimerRef = useRef<number | null>(null);
+  const copyChapterLink = async () => {
+    const url = `${window.location.origin}${chapterSharePath(selectedBook.id, currentChapterIndex)}`;
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    setShareState(copied ? 'copied' : 'failed');
+    if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = window.setTimeout(() => setShareState('idle'), 2200);
+  };
+  const shareLabel =
+    shareState === 'copied'
+      ? t('reader_share_copied')
+      : shareState === 'failed'
+        ? t('reader_share_failed')
+        : t('reader_share_link');
+  const shareIcon = shareState === 'copied' ? '✓' : '🔗';
+  useEffect(
+    () => () => {
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    },
+    [],
+  );
+  // Shareable address bar: keep the URL on the canonical
+  // /reader/:bookId/:chapter form whenever the visible book/chapter changes
+  // (history.replaceState — no router navigation, no re-render, no history
+  // spam). Route mounts only; the portal tab mount passes no syncAddressBar.
+  useEffect(() => {
+    if (!syncAddressBar) return;
+    window.history.replaceState(null, '', chapterSharePath(selectedBook.id, currentChapterIndex));
+  }, [syncAddressBar, selectedBook.id, currentChapterIndex]);
   // End-of-book continuation (auto-improve 2026-12-25): the last chapter used to
   // dead-end at "End of this book!". The next volume in library order (if any)
   // gets a one-tap CTA below the chapter navigation.
@@ -1822,6 +1883,7 @@ export function KindleReader({
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: '1rem',
+              flexWrap: 'wrap',
             }}
           >
             {currentChapterIndex > 0 ? (
@@ -1842,6 +1904,30 @@ export function KindleReader({
                 {t('reader_prev_chapter')}
               </button>
             ) : <div />}
+
+            {/* Share (auto-improve 2027-01-02): copy the canonical chapter link */}
+            <button
+              onClick={copyChapterLink}
+              title={t('reader_share_link')}
+              aria-label={t('reader_share_link')}
+              style={{
+                background: 'rgba(255,255,255,0.06)',
+                border: `1px solid ${activeTheme.border}`,
+                color: activeTheme.muted,
+                padding: '12px 16px',
+                borderRadius: '10px',
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                transition: 'all 0.2s',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+              }}
+            >
+              <span aria-hidden="true">{shareIcon}</span>
+              <span aria-live="polite">{shareLabel}</span>
+            </button>
 
             {currentChapterIndex < chapters.length - 1 ? (
               <button
