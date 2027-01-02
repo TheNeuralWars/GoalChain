@@ -36,6 +36,15 @@ ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 EXCLUDED_DIR_PARTS = {"qc_frames", "_backup", "tmp", "__pycache__", "proposals"}
 PRINTFUL_API_BASE = "https://api.printful.com"
 
+# Print areas (px) from the Printful printfiles endpoint, store 19327780.
+# The poster area is portrait 18x24; landscape renders are fitted with side margins.
+PRINT_POSITIONS = {
+    "poster_matte": {"area_width": 5400, "area_height": 7200, "width": 5400, "height": 7200, "top": 0, "left": 0},
+    "tee_unisex": {"area_width": 1800, "area_height": 2400, "width": 1800, "height": 2400, "top": 0, "left": 0},
+    "mug_ceramic": {"area_width": 2700, "area_height": 1050, "width": 2700, "height": 1050, "top": 0, "left": 0},
+    "sticker_kiss_cut": {"area_width": 1200, "area_height": 1200, "width": 1200, "height": 1200, "top": 0, "left": 0},
+}
+
 RENDER_METADATA_HINTS: dict[str, dict[str, str]] = {
     "neo_citania": {"current": "europa", "chapter": "Ch. 02 · Geneva & Neo-Citania"},
     "underbelly": {"current": "nostalgicos", "chapter": "Ch. 04 · Underbelly 432 Hz"},
@@ -194,6 +203,25 @@ def generate_local_mockup(
     return out_path
 
 
+def _urlopen_json(req: urllib.request.Request, timeout: int = 20, retries: int = 6) -> dict[str, Any]:
+    """Open a Printful request, waiting out HTTP 429 rate limits."""
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < retries - 1:
+                wait = 40
+                try:
+                    wait = int(e.headers.get("Retry-After") or wait)
+                except ValueError:
+                    pass
+                time.sleep(min(max(wait, 5), 90) + 2)
+                continue
+            raise
+    raise RuntimeError("Printful rate limit did not clear")
+
+
 def generate_printful_mockup(
     api_key: str,
     image_url: str,
@@ -209,7 +237,7 @@ def generate_printful_mockup(
             {
                 "placement": product_cfg.get("placement", "default"),
                 "image_url": image_url,
-                "position": {"area_width": 1800, "area_height": 2400, "width": 1800, "height": 1800, "top": 300, "left": 0},
+                "position": dict(product_cfg.get("print_position") or PRINT_POSITIONS[product_cfg["type"]]),
             }
         ],
     }
@@ -226,8 +254,7 @@ def generate_printful_mockup(
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        created = json.loads(resp.read().decode("utf-8"))
+    created = _urlopen_json(req, timeout=20)
     task_key = created["result"]["task_key"]
 
     deadline = time.time() + timeout_s
@@ -237,8 +264,7 @@ def generate_printful_mockup(
             headers=headers,
             method="GET",
         )
-        with urllib.request.urlopen(poll_req, timeout=20) as resp:
-            status_data = json.loads(resp.read().decode("utf-8"))
+        status_data = _urlopen_json(poll_req, timeout=20)
         res = status_data.get("result", {})
         if res.get("status") == "completed":
             return [m["mockup_url"] for m in res.get("mockups", []) if m.get("mockup_url")]
