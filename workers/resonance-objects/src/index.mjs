@@ -15,7 +15,7 @@ export const ALLOWED_PRODUCTS = {
     label: "Matte Art Poster (18×24″)",
     short_label: "Art Poster",
     provider_product_id: 1,
-    provider_variant_id: 1349,
+    provider_variant_id: 1,
     placement: "default"
   },
   tee_unisex: {
@@ -62,6 +62,10 @@ export const APPROVED_ARTWORKS = Object.freeze({
   "Kora Portrait": "vertical_keyart_9x16/VKA07_kora_portrait_9x16.png"
 });
 
+export const PUBLIC_CANDIDATE_STATES = ["voting", "winner_pending_sign", "approved_nico", "published_draft", "published_draft_dryrun"];
+const PUBLIC_STATE_SQL = PUBLIC_CANDIDATE_STATES.map((state) => "'" + state + "'").join(", ");
+export const MAX_BODY_BYTES = 8 * 1024;
+
 const PUBLIC_CANDIDATE_COLUMNS = [
   "id", "title", "artwork_title", "current_key", "chapter_ref", "product_type",
   "product_label", "mockup_url", "proposer_alias", "status", "votes_count", "created_at"
@@ -73,7 +77,7 @@ export const CONTENT_SECURITY_POLICY = [
   "object-src 'none'",
   "frame-ancestors 'none'",
   "form-action 'self' https://app.kit.com",
-  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+  "script-src 'self' https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: https:",
   "font-src 'self' data:",
@@ -230,23 +234,80 @@ async function hmacHex(secret, value) {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export function normalizeVoterIp(ip) {
+  if (!ip.includes(":")) return ip;
+  let host;
+  try {
+    host = new URL("http://[" + ip + "]/").hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+  const halves = host.split("::");
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+  const parts = halves.length > 1
+    ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right]
+    : left;
+  if (parts.length !== 8) return null;
+  const nums = parts.map((part) => parseInt(part, 16));
+  if (nums.some((n) => !Number.isInteger(n))) return null;
+  // IPv4-mapped IPv6 addresses represent individual IPv4 clients.
+  if (nums.slice(0, 5).every((n) => n === 0) && nums[5] === 0xffff) {
+    return [nums[6] >> 8, nums[6] & 255, nums[7] >> 8, nums[7] & 255].join(".");
+  }
+  return nums.slice(0, 4).map((n) => n.toString(16)).join(":") + "::/64";
+}
+
 async function getVoterIdentity(request, env) {
   if (typeof env.VOTER_SALT !== "string" || !env.VOTER_SALT.trim()) {
     return { error: jsonResponse({ ok: false, error: "Voting is temporarily unavailable." }, 503) };
   }
   const ip = (request.headers.get("CF-Connecting-IP") || "").trim();
-  if (!ip) {
+  const network = ip ? normalizeVoterIp(ip) : null;
+  if (!network) {
     return { error: jsonResponse({ ok: false, error: "Client address is unavailable." }, 400) };
   }
   // Client-supplied device identifiers never affect voter identity.
-  const ipHash = await hmacHex(env.VOTER_SALT, "ip:" + ip);
-  const voterHash = await hmacHex(env.VOTER_SALT, "voter:" + (env.ROUND_ID || "round-00-preview") + ":" + ip);
+  const ipHash = await hmacHex(env.VOTER_SALT, "ip:" + network);
+  const voterHash = await hmacHex(env.VOTER_SALT, "voter:" + (env.ROUND_ID || "round-00-preview") + ":" + network);
   return { ip, ipHash, voterHash };
 }
 
+async function readPublicJson(request) {
+  const tooLarge = () => ({ response: jsonResponse({ ok: false, error: "Request body is too large (maximum 8 KB)." }, 413) });
+  if (Number(request.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) return tooLarge();
+  let text;
+  try {
+    if (!request.body) throw new Error("Empty body");
+    const reader = request.body.getReader();
+    const chunks = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        try { await reader.cancel(); } catch {}
+        return tooLarge();
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { body: JSON.parse(text) };
+  } catch {
+    return { response: jsonResponse({ ok: false, error: "Invalid JSON body." }, 400) };
+  }
+}
+
 function turnstileRequired(env) {
-  return String(env.TURNSTILE_REQUIRED || "").toLowerCase() === "true" ||
-    Boolean(env.TURNSTILE_SECRET_KEY || env.TURNSTILE_SITE_KEY);
+  // Only automated tests may set this explicit flag. Never configure it in a deployed Worker.
+  return env.TURNSTILE_DISABLE_FOR_TESTS !== "true";
 }
 
 async function verifyTurnstile(body, action, identity, request, env, fetchImpl) {
@@ -308,7 +369,7 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
     if (identity.error) return identity.error;
     const { voterHash } = identity;
 
-    let sql = "SELECT " + PUBLIC_CANDIDATE_COLUMNS.join(", ") + " FROM candidates WHERE 1=1";
+    let sql = "SELECT " + PUBLIC_CANDIDATE_COLUMNS.join(", ") + " FROM candidates WHERE status IN (" + PUBLIC_STATE_SQL + ")";
     const params = [];
     if (current && ALLOWED_CURRENTS.has(current)) {
       sql += " AND current_key = ?";
@@ -321,7 +382,7 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
     sql += " ORDER BY votes_count DESC, created_at ASC";
 
     const listRes = await env.DB.prepare(sql).bind(...params).all();
-    const votedRes = await env.DB.prepare("SELECT candidate_id FROM votes WHERE voter_hash = ?").bind(voterHash).all();
+    const votedRes = await env.DB.prepare("SELECT candidate_id FROM votes WHERE voter_hash = ? AND candidate_id IN (SELECT id FROM candidates WHERE status IN (" + PUBLIC_STATE_SQL + "))").bind(voterHash).all();
     const proposalsRes = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM proposals").first();
 
     return jsonResponse({
@@ -338,12 +399,9 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
   }
 
   if (method === "POST" && path === "/api/objects/vote") {
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400);
-    }
+    const parsed = await readPublicJson(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body;
     const candidateId = String(body?.candidate_id || "").trim();
     if (!candidateId) {
       return jsonResponse({ ok: false, error: "candidate_id is required." }, 400);
@@ -352,13 +410,16 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
     const identity = await getVoterIdentity(request, env);
     if (identity.error) return identity.error;
     const { ipHash, voterHash } = identity;
+    const verification = await verifyTurnstile(body, "vote", identity, request, env, fetchImpl);
+    if (verification) return verification;
+
     const rl = await checkRateLimit(env.DB, "vote:" + ipHash, 15, 600);
     if (!rl.allowed) {
       return jsonResponse({ ok: false, error: "Rate limit exceeded. Try again shortly.", retry_after: rl.retry_after }, 429);
     }
 
     const cand = await env.DB.prepare("SELECT id, status, votes_count FROM candidates WHERE id = ?").bind(candidateId).first();
-    if (!cand) {
+    if (!cand || !PUBLIC_CANDIDATE_STATES.includes(cand.status)) {
       return jsonResponse({ ok: false, error: "Candidate not found." }, 404);
     }
     if (cand.status !== "voting") {
@@ -367,11 +428,8 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
 
     const cap = await checkRateLimit(env.DB, "vote-candidate:" + ipHash + ":" + candidateId, 3, 86400);
     if (!cap.allowed) {
-      return jsonResponse({ ok: false, error: "Vote attempt limit reached for this candidate. Try again later.", retry_after: cap.retry_after }, 429);
+      return jsonResponse({ ok: false, error: "Límite de 3 intentos por objeto. / You have used your 3 attempts for this object. Try again later.", retry_after: cap.retry_after }, 429);
     }
-
-    const verification = await verifyTurnstile(body, "vote", identity, request, env, fetchImpl);
-    if (verification) return verification;
 
     const existing = await env.DB.prepare("SELECT id FROM votes WHERE candidate_id = ? AND voter_hash = ?")
       .bind(candidateId, voterHash).first();
@@ -405,12 +463,9 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
   }
 
   if (method === "POST" && path === "/api/objects/proposals") {
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ ok: false, error: "Invalid JSON body." }, 400);
-    }
+    const parsed = await readPublicJson(request);
+    if (parsed.response) return parsed.response;
+    const body = parsed.body;
 
     const check = validateProposal(body);
     if (!check.ok) {
@@ -420,15 +475,15 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
     const identity = await getVoterIdentity(request, env);
     if (identity.error) return identity.error;
     const { ipHash, voterHash } = identity;
+    const verification = await verifyTurnstile(body, "proposal", identity, request, env, fetchImpl);
+    if (verification) return verification;
+
     const rl = await checkRateLimit(env.DB, "prop:" + ipHash, 5, 3600);
     if (!rl.allowed) {
       return jsonResponse({ ok: false, error: "Proposal limit reached for this hour.", retry_after: rl.retry_after }, 429);
     }
 
-    const verification = await verifyTurnstile(body, "proposal", identity, request, env, fetchImpl);
-    if (verification) return verification;
-
-    const pid = "prop_" + (await sha256Hex(voterHash + ":" + Date.now() + ":" + check.clean.artwork_ref)).slice(0, 12);
+    const pid = "prop_" + (await sha256Hex(voterHash + ":" + Date.now() + ":" + crypto.randomUUID() + ":" + check.clean.artwork_ref)).slice(0, 12);
     const nowIso = new Date().toISOString();
 
     await env.DB.prepare(
@@ -450,6 +505,13 @@ async function routeApiRequest(request, env, fetchImpl = fetch) {
       ok: true,
       proposal: { id: pid, ...check.clean, status: "pending_review", created_at: nowIso }
     }, 201);
+  }
+
+  if (method === "GET" && path === "/api/objects/admin/candidates") {
+    const auth = await checkAdminAuth(request, env);
+    if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    const result = await env.DB.prepare("SELECT " + PUBLIC_CANDIDATE_COLUMNS.join(", ") + " FROM candidates ORDER BY created_at ASC").all();
+    return jsonResponse({ ok: true, candidates: result.results || [] });
   }
 
   if (method === "POST" && path === "/api/objects/admin/sign") {
@@ -570,9 +632,11 @@ function isAdminPath(path) {
   return /^\/(?:api\/objects\/)?admin(?:\/|$)/i.test(path);
 }
 
-function secureResponse(response, admin = false) {
+function secureResponse(response, admin = false, nonce = null) {
   const res = new Response(response.body, response);
-  res.headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  res.headers.set("Content-Security-Policy", nonce
+    ? CONTENT_SECURITY_POLICY.replace("script-src 'self'", "script-src 'self' 'nonce-" + nonce + "'")
+    : CONTENT_SECURITY_POLICY);
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("X-Frame-Options", "DENY");
@@ -600,9 +664,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/objects/admin" || url.pathname === "/admin" || url.pathname === "/admin/") {
       if (request.method === "GET") {
-        return secureResponse(new Response(ADMIN_HTML, {
+        const nonce = crypto.randomUUID().replaceAll("-", "");
+        const html = ADMIN_HTML.replace("<script>", '<script nonce="' + nonce + '">');
+        return secureResponse(new Response(html, {
           headers: { "Content-Type": "text/html; charset=utf-8" }
-        }), true);
+        }), true, nonce);
       }
       return secureResponse(jsonResponse(null, request.method === "OPTIONS" ? 204 : 405), true);
     }
@@ -632,7 +698,7 @@ const ADMIN_HTML = [
   '<button id="sign">1. Director Sign-Off</button> <button id="publish">2. Create Phase 0 Draft</button>',
   '<pre id="output" aria-live="polite"></pre><script>',
   'const el=id=>document.getElementById(id);',
-  'el("load").onclick=async()=>{try{const r=await fetch("/api/objects/candidates");const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load candidates.");el("candidate").replaceChildren(...d.candidates.map(c=>new Option(c.title+" ["+c.status+"]",c.id)));el("output").textContent="";}catch(e){el("output").textContent=String(e.message||e);}};',
+  'el("load").onclick=async()=>{try{const token=el("token").value;if(!token)throw new Error("Enter the director token.");const r=await fetch("/api/objects/admin/candidates",{headers:{"Authorization":"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not load candidates.");el("candidate").replaceChildren(...d.candidates.map(c=>new Option(c.title+" ["+c.status+"]",c.id)));el("output").textContent="";}catch(e){el("output").textContent=String(e.message||e);}};',
   'async function act(action){const token=el("token").value,cid=el("candidate").value;if(!token||!cid){el("output").textContent="Enter the director token and select a candidate.";return;}try{const r=await fetch("/api/objects/admin/"+action,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},body:JSON.stringify({candidate_id:cid})});el("output").textContent=JSON.stringify(await r.json(),null,2);}catch(e){el("output").textContent="Director service unavailable.";}}',
   'el("sign").onclick=()=>act("sign");el("publish").onclick=()=>act("publish");',
   '</script></body></html>'

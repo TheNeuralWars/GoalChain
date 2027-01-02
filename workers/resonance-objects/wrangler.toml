@@ -11,10 +11,10 @@ run_worker_first = true
 [vars]
 PHASE_0_NO_CHECKOUT = "true"
 ROUND_ID = "round-00-preview"
-TURNSTILE_REQUIRED = "true"
 TURNSTILE_SITE_KEY = "0x4AAAAAAHNPrS_4ke3jD_fi"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "goalworld-resonance-objects-preview"
 database_id = "95784f35-5ca1-4d9c-b61e-5b39f49a4e80"
+migrations_dir = "migrations"

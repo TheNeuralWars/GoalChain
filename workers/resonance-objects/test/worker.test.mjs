@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import worker, { handleApiRequest, validateProposal, buildPrintfulPayload, checkRateLimit, APPROVED_ARTWORKS } from "../src/index.mjs";
+import worker, { handleApiRequest, validateProposal, buildPrintfulPayload, checkRateLimit, APPROVED_ARTWORKS, normalizeVoterIp, PUBLIC_CANDIDATE_STATES, MAX_BODY_BYTES } from "../src/index.mjs";
 
 const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../migrations/0001_neutral_provider_column.sql", import.meta.url), "utf8");
@@ -93,7 +93,7 @@ function adaptBatch(db) {
 
 function setup(overrides = {}, rows = [SAMPLE]) {
   const db = adaptBatch(makeDB(rows));
-  return { db, env: { DB: db, VOTER_SALT: "test-only-salt", ADMIN_TOKEN: "secret-admin-test", PHASE_0_NO_CHECKOUT: "true", ...overrides } };
+  return { db, env: { DB: db, TURNSTILE_DISABLE_FOR_TESTS: "true", VOTER_SALT: "test-only-salt", ADMIN_TOKEN: "secret-admin-test", PHASE_0_NO_CHECKOUT: "true", ...overrides } };
 }
 
 function req(path, body, { ip = "1.2.3.4", headers = {}, method } = {}) {
@@ -185,7 +185,7 @@ test("vote and counter are atomic", async () => {
 });
 
 test("Turnstile is verified server-side for votes and proposals", async () => {
-  const { db, env } = setup({ TURNSTILE_REQUIRED: "true", TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "test-secret" });
+  const { db, env } = setup({ TURNSTILE_DISABLE_FOR_TESTS: undefined, TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "test-secret" });
   assert.equal((await vote(env)).status, 403);
 
   const verify = (data) => async (url, init) => {
@@ -206,7 +206,7 @@ test("Turnstile is verified server-side for votes and proposals", async () => {
     verify({ success: true, hostname: "preview.workers.dev", action: "proposal" }));
   assert.equal(good.status, 201);
 
-  const missing = setup({ TURNSTILE_REQUIRED: "true" });
+  const missing = setup({ TURNSTILE_DISABLE_FOR_TESTS: undefined });
   assert.equal((await vote(missing.env, { turnstile_token: "x" })).status, 503);
 });
 
@@ -354,7 +354,8 @@ test("OPTIONS, admin CORS and security headers", async () => {
 });
 
 test("public source page contains neither admin controls nor provider fields", () => {
-  const html = readFileSync(new URL("../../../goalworld_site/src/pages/resonance.html", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../../../goalworld_site/src/pages/resonance.html", import.meta.url), "utf8") +
+    readFileSync(new URL("../../../goalworld_site/src/assets/js/resonance.js", import.meta.url), "utf8");
   assert.doesNotMatch(html, /admin-token|admin-sign-btn|runAdminAction|[/]api[/]objects[/]admin/);
   assert.doesNotMatch(html, /printful/i);
 });
@@ -368,4 +369,177 @@ test("migration renames provider column and preserves existing data", () => {
   assert.equal(row.provider_sync_id, "123");
   assert.equal(row.votes_count, 2);
   db.close();
+});
+
+const captchaEnv = {
+  TURNSTILE_DISABLE_FOR_TESTS: undefined,
+  TURNSTILE_SITE_KEY: "site",
+  TURNSTILE_SECRET_KEY: "test-secret"
+};
+const captcha = (ok = true) => async (_, init) => Response.json({
+  success: ok,
+  hostname: "preview.workers.dev",
+  action: init.body.get("response") || ""
+});
+
+test("Turnstile is mandatory unless the explicit test-only flag disables it", async () => {
+  for (const overrides of [
+    {},
+    { TURNSTILE_REQUIRED: "false" },
+    { TURNSTILE_SITE_KEY: "site" },
+    { TURNSTILE_SECRET_KEY: "test-secret" },
+    { TURNSTILE_DISABLE_FOR_TESTS: "" },
+    { TURNSTILE_DISABLE_FOR_TESTS: "false" }
+  ]) {
+    const { db, env } = setup({ TURNSTILE_DISABLE_FOR_TESTS: undefined, ...overrides });
+    const v = await vote(env);
+    const p = await handleApiRequest(req("/api/objects/proposals", proposal), env);
+    assert.equal(v.status, 503);
+    assert.equal(p.status, 503);
+    const list = await (await handleApiRequest(req("/api/objects/candidates"), env)).json();
+    assert.equal(list.turnstile_required, true);
+    assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM rate_limits").get().n, 0);
+  }
+  const { env } = setup(captchaEnv);
+  assert.equal((await vote(env)).status, 403);
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.doesNotMatch(config, /TURNSTILE_DISABLE_FOR_TESTS/);
+});
+
+test("failed captchas do not consume vote or proposal quotas", async () => {
+  const { db, env } = setup(captchaEnv);
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await vote(env)).status, 403);
+    assert.equal((await vote(env, { turnstile_token: "vote" }, {}, captcha(false))).status, 403);
+    assert.equal((await handleApiRequest(req("/api/objects/proposals", { ...proposal, turnstile_token: "proposal" }), env, captcha(false))).status, 403);
+  }
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM rate_limits").get().n, 0);
+
+  for (const expected of [200, 409, 409, 429]) {
+    const res = await vote(env, { turnstile_token: "vote" }, {}, captcha(true));
+    assert.equal(res.status, expected);
+    if (expected === 429) assert.match((await res.json()).error, /3 intentos/);
+  }
+  assert.equal((await handleApiRequest(req("/api/objects/proposals", { ...proposal, turnstile_token: "proposal" }), env, captcha(true))).status, 201);
+});
+
+test("public endpoint hides non-public states and admin can list all", async () => {
+  const states = [...PUBLIC_CANDIDATE_STATES, "candidate", "rejected", "hidden", "archived", "unknown"];
+  const rows = states.map((status, i) => ({ ...SAMPLE, id: "obj_" + i, status }));
+  const { db, env } = setup({}, rows);
+  const hidden = rows.find(r => r.status === "hidden");
+  const identityList = await (await handleApiRequest(req("/api/objects/candidates"), env)).json();
+  assert.deepEqual(identityList.candidates.map(c => c.status).sort(), [...PUBLIC_CANDIDATE_STATES].sort());
+  assert.equal((await vote(env, { candidate_id: hidden.id })).status, 404);
+
+  assert.equal((await handleApiRequest(req("/api/objects/admin/candidates"), env)).status, 401);
+  const all = await handleApiRequest(req("/api/objects/admin/candidates", undefined, { headers: admin }), env);
+  assert.equal(all.status, 200);
+  assert.equal(all.headers.get("Access-Control-Allow-Origin"), null);
+  assert.equal((await all.json()).candidates.length, rows.length);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM votes").get().n, 0);
+});
+
+test("vote and proposal bodies are limited to 8 KB", async () => {
+  const { db, env } = setup();
+  assert.equal(MAX_BODY_BYTES, 8192);
+  for (const [path, data] of [["/api/objects/vote", { candidate_id: SAMPLE.id }], ["/api/objects/proposals", proposal]]) {
+    const large = JSON.stringify({ ...data, padding: "a".repeat(8192) });
+    const declared = new Request("https://preview.workers.dev" + path, {
+      method: "POST", headers: { "CF-Connecting-IP": "1.2.3.4", "Content-Length": String(large.length) }, body: large
+    });
+    assert.equal((await handleApiRequest(declared, env)).status, 413);
+
+    const bytes = new TextEncoder().encode(large);
+    const streamed = new Request("https://preview.workers.dev" + path, {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "1.2.3.4", "Content-Length": "10" },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, 4000));
+          controller.enqueue(bytes.slice(4000));
+          controller.close();
+        }
+      }),
+      duplex: "half"
+    });
+    assert.equal((await handleApiRequest(streamed, env)).status, 413);
+  }
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM rate_limits").get().n, 0);
+
+  const base = JSON.stringify({ candidate_id: SAMPLE.id });
+  const exact = base + " ".repeat(MAX_BODY_BYTES - base.length);
+  const ok = new Request("https://preview.workers.dev/api/objects/vote", {
+    method: "POST", headers: { "CF-Connecting-IP": "1.2.3.4" }, body: exact
+  });
+  assert.equal((await handleApiRequest(ok, env)).status, 200);
+});
+
+test("IPv6 votes and rate limits are grouped by /64", async () => {
+  assert.equal(normalizeVoterIp("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+  assert.equal(normalizeVoterIp("2001:0DB8:0001:0002:ffff::9"), "2001:db8:1:2::/64");
+  assert.equal(normalizeVoterIp("::1"), "0:0:0:0::/64");
+  assert.equal(normalizeVoterIp("::ffff:192.0.2.1"), "192.0.2.1");
+  assert.equal(normalizeVoterIp("192.0.2.1"), "192.0.2.1");
+
+  const { db, env } = setup();
+  assert.equal((await vote(env, {}, { ip: "2001:db8:1:2::1" })).status, 200);
+  assert.equal((await vote(env, {}, { ip: "2001:db8:1:2:0:abcd::2" })).status, 409);
+  assert.equal((await vote(env, {}, { ip: "2001:db8:1:2:ffff:ffff:ffff:ffff" })).status, 409);
+  assert.equal((await vote(env, {}, { ip: "2001:db8:1:2::4" })).status, 429);
+  assert.equal((await vote(env, {}, { ip: "2001:db8:1:3::1" })).status, 200);
+  assert.equal(db.candidate().votes_count, 5);
+  assert.equal((await vote(env, {}, { ip: "invalid::ipv6::address" })).status, 400);
+
+  for (let i = 0; i < 6; i++) {
+    const res = await handleApiRequest(req("/api/objects/proposals", proposal, { ip: "2001:db8:9:9::" + (i + 1) }), env);
+    assert.equal(res.status, i < 5 ? 201 : 429);
+  }
+});
+
+test("public scripts are external and admin scripts use a nonce", async () => {
+  const page = readFileSync(new URL("../../../goalworld_site/src/pages/resonance.html", import.meta.url), "utf8");
+  assert.ok(!page.split('<script src="/assets/js/resonance.js"></script>').join("").toLowerCase().includes("<script"));
+  assert.ok(page.includes('<script src="/assets/js/resonance.js"></script>'));
+
+  const { env } = setup();
+  const assets = { fetch: async () => new Response("ok", { headers: { "Content-Type": "text/html" } }) };
+  const pub = await worker.fetch(req("/resonance"), { ...env, ASSETS: assets });
+  const dir = pub.headers.get("Content-Security-Policy").split(";").map(x => x.trim()).find(x => x.startsWith("script-src "));
+  assert.equal(dir, "script-src 'self' https://challenges.cloudflare.com");
+
+  const a = await worker.fetch(req("/admin"), env);
+  const b = await worker.fetch(req("/admin"), env);
+  const nonce = (await a.text()).match(/<script nonce="([^"]+)">/)[1];
+  assert.ok(a.headers.get("Content-Security-Policy").includes("'nonce-" + nonce + "'"));
+  assert.notEqual(a.headers.get("Content-Security-Policy"), b.headers.get("Content-Security-Policy"));
+});
+
+test("poster uses the 18x24 inch variant", () => {
+  const catalog = JSON.parse(readFileSync(new URL("../../../scripts/resonance_merch/catalog.json", import.meta.url), "utf8"));
+  assert.equal(catalog.products.find(p => p.type === "poster_matte").provider_variant_id, 1);
+  const payload = buildPrintfulPayload({ ...SAMPLE, product_type: "poster_matte" });
+  assert.equal(payload.sync_variants[0].variant_id, 1);
+});
+
+test("ordered migrations build the current schema and existing databases can be baselined", async () => {
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../migrations/", import.meta.url);
+  const db = new DatabaseSync(":memory:");
+  for (const file of readdirSync(dir).filter(f => f.endsWith(".sql")).sort()) {
+    db.exec(readFileSync(new URL(file, dir), "utf8"));
+  }
+  const current = new DatabaseSync(":memory:");
+  current.exec(schema);
+  for (const table of ["candidates", "votes", "proposals", "rate_limits"]) {
+    assert.deepEqual(db.prepare("PRAGMA table_info(" + table + ")").all(), current.prepare("PRAGMA table_info(" + table + ")").all());
+  }
+  const baseline = readFileSync(new URL("../baseline-existing.sql", import.meta.url), "utf8");
+  current.exec(baseline);
+  current.exec(baseline);
+  assert.equal(current.prepare("SELECT COUNT(*) AS n FROM d1_migrations").get().n, 2);
+  const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(config, /migrations_dir = "migrations"/);
+  db.close();
+  current.close();
 });
